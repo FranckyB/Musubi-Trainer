@@ -368,9 +368,9 @@ def run_steps_for_model(
                 optimization_lines.append(f"optimizer_args = {_toml_list(parsed)}")
 
         if unet_lr.strip():
-            optimization_lines.append(f"unet_lr = {_toml_scalar(unet_lr.strip())}")
+            optimization_lines.append(f"unet_lr = {float(unet_lr.strip())}")
         if text_encoder_lr.strip():
-            optimization_lines.append(f"text_encoder_lr = {_toml_scalar(text_encoder_lr.strip())}")
+            optimization_lines.append(f"text_encoder_lr = {float(text_encoder_lr.strip())}")
 
         resolved_workers = max_data_loader_n_workers
         if resolved_workers is None:

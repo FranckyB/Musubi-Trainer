@@ -19,7 +19,7 @@ from .app_settings import (
 
 DEFAULT_MODEL_VERSION = "klein-base-9b"
 _LTX_MODELS = {"ltx-2.3"}
-_SD_SCRIPTS_MODELS = {"sdxl", "pony", "illustrious"}
+_SD_SCRIPTS_MODELS = {"sdxl", "pony", "illustrious", "moss-image"}
 
 
 @dataclass(frozen=True)

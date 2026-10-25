@@ -468,6 +468,38 @@ MODELS: dict[str, dict[str, dict]] = {
         },
     },
 
+    # ── MOSS-Image (sd-scripts) ────────────────────────────────────────
+    # ComfyUI single files; *_int8_convrot files are detected as pre-quantized ConvRot INT8.
+    # The W4A8 GPTQ text encoder is not supported by sd-scripts.
+    "moss-image": {
+        "dit": {
+            "repo_id": "Comfy-Org/MOSS-Image",
+            "filename": "diffusion_models/moss_image_base_bf16.safetensors",
+            "alt_filenames": [
+                "diffusion_models/moss_image_base_int8_convrot.safetensors",
+                "diffusion_models/moss_image_sft_bf16.safetensors",
+                "diffusion_models/moss_image_sft_int8_convrot.safetensors",
+            ],
+            "shards": False,
+            "folder_name": "moss-image",
+        },
+        "vae": {
+            "repo_id": "Comfy-Org/MOSS-Image",
+            "filename": "vae/flux2-vae.safetensors",
+            "shards": False,
+            "folder_name": "flux2-vae",
+        },
+        "text_encoder": {
+            "repo_id": "Comfy-Org/MOSS-Image",
+            "filename": "text_encoders/qwen3.5_9b_bf16.safetensors",
+            "alt_filenames": [
+                "text_encoders/qwen3.5_9b_int8_convrot.safetensors",
+            ],
+            "shards": False,
+            "folder_name": "qwen3.5-9b",
+        },
+    },
+
     # ── LTX-2.3 ────────────────────────────────────────────────────────
     # Single combined checkpoint (no separate VAE file).
     # Text encoder: using the FP8 single-file Gemma variant (ltx_2.md).
@@ -504,6 +536,7 @@ MODEL_FAMILIES: dict[str, list[str]] = {
     "Krea2": ["krea2"],
     "LTX": ["ltx-2.3"],
     "MiniMax": ["minimax-h3"],
+    "MOSS-Image": ["moss-image"],
     "Wan": ["wan2.1-t2v-14b", "wan2.1-i2v-720p-14b", "wan2.1-i2v-480p-14b", "wan2.2-t2v-14b"],
     "Z-Image": ["zimage-de-turbo"],
     "Qwen-Image": ["qwen-image", "qwen-image-edit", "qwen-image-edit-2509", "qwen-image-edit-2511", "qwen-image-layered"],
@@ -519,7 +552,7 @@ COMPONENT_FRIENDLY_NAMES: dict[str, str] = {
     "illustrious-xl": "Illustrious XL Checkpoint",
     # FLUX.2
     "flux2-dev":    "FLUX.2-dev DiT",
-    "flux2-vae":    "FLUX.2 AE (ae.safetensors)",
+    "flux2-vae":    "FLUX.2 VAE",
     "qwen3-8b":     "Qwen3 8B Text Encoder",
     "qwen3-4b":     "Qwen3 4B Text Encoder",
     "mistral3":     "Mistral3 Text Encoder",
@@ -558,6 +591,9 @@ COMPONENT_FRIENDLY_NAMES: dict[str, str] = {
     "minimax-h3-fl2va":        "MiniMax-H3 FL2VA/T2VA DiT",
     "minimax-h3-vae":          "MiniMax-H3 Video/Audio VAE",
     "minimax-h3-text-encoder": "Qwen3-VL 32B MiniMax-H3 Text Encoder",
+    # MOSS-Image
+    "moss-image":          "MOSS-Image DiT",
+    "qwen3.5-9b":          "Qwen3.5 9B Text Encoder",
 }
 
 MODEL_DISPLAY_NAMES: dict[str, str] = {
@@ -582,6 +618,7 @@ MODEL_DISPLAY_NAMES: dict[str, str] = {
     "qwen-image-layered": "Qwen-Image Layered",
     "krea2": "Krea 2",
     "minimax-h3": "MiniMax H3",
+    "moss-image": "MOSS-Image",
 }
 
 # Optional per-model suffix used when Create Job auto-builds names like
@@ -609,6 +646,7 @@ JOB_NAME_EQUIVALENCE_BY_MODEL: dict[str, str] = {
     "qwen-image-layered": "Qwen",
     "krea2": "Krea2",
     "minimax-h3": "MiniMax",
+    "moss-image": "MOSS",
 }
 
 

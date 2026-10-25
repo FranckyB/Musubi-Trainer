@@ -72,15 +72,6 @@ def _network_settings(network_type: str, lora_module: str) -> tuple[str, bool]:
     return ("networks.lokr" if use_lokr else lora_module, use_lokr)
 
 
-def _normalize_convrot_int8_bwd(value: str) -> str:
-    normalized = (value or "bf16").strip().lower()
-    if normalized in {"fp16", "fp32"}:
-        normalized = "bf16"
-    if normalized not in {"bf16", "int8"}:
-        raise RuntimeError("Krea2 ConvRot int8 bwd must be one of: bf16, int8.")
-    return normalized
-
-
 def _validate_krea2_sampling_options(
     *,
     sample_prompts_path: Path | None,
@@ -206,8 +197,6 @@ def run_steps_for_model(
     turbo_dit_cache: bool = False,
     turbo_lora_path: Path | None = None,
     turbo_lora_multiplier: float = 1.0,
-    convrot_int8: bool = False,
-    convrot_int8_bwd: str = "bf16",
     train_steps: int,
     save_every_n_steps: int = DEFAULT_SAVE_EVERY_N_STEPS,
     enable_compile_optimizations: bool = False,
@@ -283,11 +272,11 @@ def run_steps_for_model(
         raise RuntimeError("Krea2 guidance_scale must be greater than 0.")
     if turbo_lora_path is not None and turbo_lora_multiplier <= 0:
         raise RuntimeError("Krea2 turbo_lora_multiplier must be greater than 0.")
-    convrot_int8_bwd = _normalize_convrot_int8_bwd(convrot_int8_bwd)
+    # Musubi only loads pre-quantized *_int8_convrot checkpoints when --convrot_int8 is set.
+    convrot_int8 = "convrot" in dit_path.name.lower()
+    logger(f"  precision: DiT {'ConvRot int8' if convrot_int8 else 'bf16'} (from model file name)")
     if convrot_int8 and enable_fp8_dit:
-        raise RuntimeError("Krea2 ConvRot int8 cannot be combined with FP8 DiT.")
-    if convrot_int8_bwd == "int8" and not convrot_int8:
-        raise RuntimeError("Krea2 ConvRot int8 bwd mode 'int8' requires ConvRot int8 to be enabled.")
+        raise RuntimeError("The ConvRot Krea2 DiT cannot be combined with FP8. Disable FP8.")
     _validate_krea2_sampling_options(
         sample_prompts_path=sample_prompts_path,
         sample_every_n_epochs=sample_every_n_epochs,
@@ -450,7 +439,6 @@ def run_steps_for_model(
             f"fp8_base = {'true' if enable_fp8_dit else 'false'}",
             f"fp8_scaled = {'true' if enable_fp8_dit else 'false'}",
             f"convrot_int8 = {'true' if convrot_int8 else 'false'}",
-            f"convrot_int8_bwd = {toml_quote(convrot_int8_bwd)}",
             f"compile = {'true' if compile_enabled else 'false'}",
             f"cuda_allow_tf32 = {'true' if (compile_enabled and enable_cuda_allow_tf32) else 'false'}",
             f"cuda_cudnn_benchmark = {'true' if (compile_enabled and enable_cuda_cudnn_benchmark) else 'false'}",
@@ -597,8 +585,6 @@ def run_job(
     turbo_dit_cache: bool = False,
     turbo_lora_path: Path | None = None,
     turbo_lora_multiplier: float = 1.0,
-    convrot_int8: bool = False,
-    convrot_int8_bwd: str = "bf16",
     generate_training_args_only: bool = False,
     save_every_n_steps: int = DEFAULT_SAVE_EVERY_N_STEPS,
     cancel_requested: Callable[[], bool] | None = None,
@@ -702,8 +688,6 @@ def run_job(
             turbo_dit_cache=turbo_dit_cache,
             turbo_lora_path=turbo_lora_path,
             turbo_lora_multiplier=turbo_lora_multiplier,
-            convrot_int8=convrot_int8,
-            convrot_int8_bwd=convrot_int8_bwd,
             train_steps=train_steps,
             save_every_n_steps=save_every_n_steps,
             enable_compile_optimizations=enable_compile_optimizations,

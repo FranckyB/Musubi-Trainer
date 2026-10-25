@@ -223,7 +223,6 @@ class DatasetEditorWindow:
         caption_path_by_widget: dict[Any, Path] = {}
         pending_save_by_widget: dict[Any, str] = {}
         caption_widget_by_path: dict[Path, Any] = {}
-        original_transformers_get_imports: Any = None
 
         def _hf_token_from_settings() -> str | None:
             settings = getattr(self, "settings_state", {})
@@ -245,21 +244,10 @@ class DatasetEditorWindow:
             location = str(settings.get(key, default_location) or default_location)
             return location
 
-        def _fixed_get_imports(filename: str | Path) -> list[str]:
-            if original_transformers_get_imports is None:
-                raise RuntimeError("Florence import patch is not initialized correctly.")
-
-            if not str(filename).endswith("modeling_florence2.py"):
-                return original_transformers_get_imports(filename)
-            imports = original_transformers_get_imports(filename)
-            try:
-                imports.remove("flash_attn")
-            except Exception:
-                pass
-            return imports
-
         def _resolve_florence_model_id() -> str:
-            return "MiaoshouAI/Florence-2-base-PromptGen-v2.0"
+            # Native-transformers conversion of MiaoshouAI/Florence-2-base-PromptGen-v2.0 (the original
+            # repo needs remote code that is incompatible with transformers 5).
+            return "Disty0/Florence-2-base-PromptGen-v2.0"
 
         def _ensure_florence_model_path(model_id: str, token: str | None) -> str:
             from huggingface_hub import snapshot_download
@@ -274,7 +262,7 @@ class DatasetEditorWindow:
                 ws_root = ws_root_fn()
             else:
                 ws_root = Path(__file__).resolve().parents[3]
-            model_name = model_id.rsplit("/", 1)[-1]
+            model_name = model_id.rsplit("/", 1)[-1] + "-native"
             model_path = ws_root / "Models" / model_name
             if model_path.exists() and model_path.is_dir():
                 return str(model_path)
@@ -283,7 +271,6 @@ class DatasetEditorWindow:
             snapshot_kwargs: dict[str, Any] = {
                 "repo_id": model_id,
                 "local_dir": str(model_path),
-                "local_dir_use_symlinks": False,
             }
             if token:
                 snapshot_kwargs["token"] = token
@@ -376,7 +363,6 @@ class DatasetEditorWindow:
                 )
 
             def worker() -> None:
-                nonlocal original_transformers_get_imports
                 model_obj: Any = None
                 try:
                     # Keep TensorFlow/absl noise from polluting the console during HF model load.
@@ -384,17 +370,10 @@ class DatasetEditorWindow:
                     os.environ.setdefault("TF_ENABLE_ONEDNN_OPTS", "0")
                     os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
                     warnings.filterwarnings("ignore", category=FutureWarning, message=r".*timm\.models\.layers.*")
-                    warnings.filterwarnings("ignore", message=r".*GenerationMixin.*")
 
                     import torch
                     from PIL import Image as PILImage
-                    from transformers import AutoModelForCausalLM, AutoProcessor
-                    from transformers import GenerationConfig
-                    from transformers.generation.utils import GenerationMixin
-                    from transformers.dynamic_module_utils import get_imports as transformers_get_imports
-                    from unittest.mock import patch
-
-                    original_transformers_get_imports = transformers_get_imports
+                    from transformers import AutoProcessor, Florence2ForConditionalGeneration
 
                     model_id = _resolve_florence_model_id()
                     token = _hf_token_from_settings()
@@ -409,94 +388,19 @@ class DatasetEditorWindow:
                         dtype = torch.float32
                     _terminal_log(f"Florence device={device}, dtype={dtype}")
 
-                    with patch("transformers.dynamic_module_utils.get_imports", _fixed_get_imports):
-                        load_kwargs: dict[str, Any] = {
-                            "trust_remote_code": True,
-                            "dtype": dtype,
-                        }
-                        # Some Florence remote-code variants trip over sdpa capability checks.
-                        # Prefer eager attention first, then fall back if the arg is unsupported.
-                        try:
-                            model_obj = AutoModelForCausalLM.from_pretrained(
-                                model_ref,
-                                attn_implementation="eager",
-                                **load_kwargs,
-                            )
-                        except TypeError:
-                            model_obj = AutoModelForCausalLM.from_pretrained(
-                                model_ref,
-                                **load_kwargs,
-                            )
-
-                    if not hasattr(model_obj, "_supports_sdpa"):
-                        try:
-                            setattr(type(model_obj), "_supports_sdpa", False)
-                        except Exception:
-                            pass
-                        try:
-                            setattr(model_obj, "_supports_sdpa", False)
-                        except Exception:
-                            pass
-
-                    language_model = getattr(model_obj, "language_model", None)
-                    if language_model is not None and not hasattr(language_model, "generate"):
-                        lm_cls = language_model.__class__
-                        patched_cls_name = f"{lm_cls.__name__}WithGenerationMixin"
-                        patched_cls = type(patched_cls_name, (lm_cls, GenerationMixin), {})
-                        language_model.__class__ = patched_cls
-                        self.log("[Dataset Editor] Applied Florence GenerationMixin compatibility patch.")
-
-                    if language_model is not None:
-                        generation_config = getattr(language_model, "generation_config", None)
-                        if generation_config is None:
-                            try:
-                                language_model.generation_config = GenerationConfig.from_model_config(language_model.config)
-                                self.log("[Dataset Editor] Initialized Florence language model generation_config.")
-                            except Exception:
-                                pass
-
-                    model_obj = model_obj.to(device)
-                    processor = AutoProcessor.from_pretrained(model_ref, trust_remote_code=True)
+                    model_obj = Florence2ForConditionalGeneration.from_pretrained(model_ref, dtype=dtype).to(device)
+                    processor = AutoProcessor.from_pretrained(model_ref)
                     prompt_token = _caption_prompt_token(mode)
 
                     def _generate_prompt_output(image: Any, prompt: str) -> str:
-                        inputs = processor(
-                            text=prompt,
-                            images=image,
-                            return_tensors="pt",
-                            do_rescale=False,
-                        ).to(dtype).to(device)
-
-                        try:
-                            generated_ids = model_obj.generate(
-                                input_ids=inputs["input_ids"],
-                                pixel_values=inputs["pixel_values"],
-                                max_new_tokens=1024,
-                                early_stopping=False,
-                                do_sample=False,
-                                num_beams=1,
-                                use_cache=False,
-                            )
-                        except AttributeError as generate_exc:
-                            if "_supports_sdpa" not in str(generate_exc):
-                                raise
-                            try:
-                                setattr(type(model_obj), "_supports_sdpa", False)
-                            except Exception:
-                                pass
-                            try:
-                                setattr(model_obj, "_supports_sdpa", False)
-                            except Exception:
-                                pass
-                            generated_ids = model_obj.generate(
-                                input_ids=inputs["input_ids"],
-                                pixel_values=inputs["pixel_values"],
-                                max_new_tokens=1024,
-                                early_stopping=False,
-                                do_sample=False,
-                                num_beams=1,
-                                use_cache=False,
-                            )
+                        inputs = processor(text=prompt, images=image, return_tensors="pt").to(device, dtype)
+                        generated_ids = model_obj.generate(
+                            input_ids=inputs["input_ids"],
+                            pixel_values=inputs["pixel_values"],
+                            max_new_tokens=1024,
+                            do_sample=False,
+                            num_beams=1,
+                        )
 
                         generated_text = processor.batch_decode(generated_ids, skip_special_tokens=False)[0]
                         parsed = processor.post_process_generation(

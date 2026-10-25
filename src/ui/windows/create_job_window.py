@@ -125,14 +125,6 @@ class CreateJobWindow:
             fam = _model_to_family.get(mn, "")
             return fam or mn
 
-        def _normalize_krea2_convrot_int8_bwd_ui(value: str) -> str:
-            normalized = str(value or "bf16").strip().lower()
-            if normalized in {"fp16", "fp32"}:
-                return "bf16"
-            if normalized not in {"bf16", "int8"}:
-                return "bf16"
-            return normalized
-
         _MODEL_UNSELECTED_LABEL = "-------------"
         model_var = self.tk.StringVar(value=(existing_job or {}).get("model", "").strip())
         network_type_var = self.tk.StringVar(value=str((existing_job or {}).get("network_type", "lora")).strip().lower() or "lora")
@@ -605,12 +597,6 @@ class CreateJobWindow:
         krea2_turbo_lora_multiplier_var = self.tk.StringVar(
             value=(existing_job or {}).get("krea2_turbo_lora_multiplier", "1.0")
         )
-        krea2_convrot_int8_var = self.tk.BooleanVar(
-            value=self.flag_to_bool((existing_job or {}).get("krea2_convrot_int8", self.bool_to_flag(False)))
-        )
-        krea2_convrot_int8_bwd_var = self.tk.StringVar(
-            value=_normalize_krea2_convrot_int8_bwd_ui((existing_job or {}).get("krea2_convrot_int8_bwd", "bf16"))
-        )
         ltx_lora_target_preset_var = self.tk.StringVar(value=(existing_job or {}).get("ltx_lora_target_preset", "full"))
         ltx_first_frame_conditioning_p_var = self.tk.StringVar(value=(existing_job or {}).get("ltx_first_frame_conditioning_p", "0.5"))
         ltx_gemma_load_in_4bit_var = self.tk.BooleanVar(
@@ -679,8 +665,6 @@ class CreateJobWindow:
                 "krea2_turbo_dit_cache": self.bool_to_flag(krea2_turbo_dit_cache_var.get()),
                 "krea2_turbo_lora_path": krea2_turbo_lora_path_var.get().strip(),
                 "krea2_turbo_lora_multiplier": krea2_turbo_lora_multiplier_var.get().strip(),
-                "krea2_convrot_int8": self.bool_to_flag(krea2_convrot_int8_var.get()),
-                "krea2_convrot_int8_bwd": krea2_convrot_int8_bwd_var.get().strip(),
                 "ltx_mode": _normalize_ltx_mode_ui(ltx_mode_var.get()),
                 "ltx_lora_target_preset": ltx_lora_target_preset_var.get().strip(),
                 "ltx_first_frame_conditioning_p": ltx_first_frame_conditioning_p_var.get().strip(),
@@ -765,10 +749,6 @@ class CreateJobWindow:
                 krea2_turbo_lora_path_var.set(values["krea2_turbo_lora_path"])
             if "krea2_turbo_lora_multiplier" in values:
                 krea2_turbo_lora_multiplier_var.set(values["krea2_turbo_lora_multiplier"])
-            if "krea2_convrot_int8" in values:
-                krea2_convrot_int8_var.set(self.flag_to_bool(values["krea2_convrot_int8"]))
-            if "krea2_convrot_int8_bwd" in values:
-                krea2_convrot_int8_bwd_var.set(_normalize_krea2_convrot_int8_bwd_ui(values["krea2_convrot_int8_bwd"]))
             if "ltx_mode" in values:
                 ltx_mode_var.set(_normalize_ltx_mode_ui(values["ltx_mode"]))
             if "ltx_lora_target_preset" in values:
@@ -1053,7 +1033,7 @@ class CreateJobWindow:
         _save_steps_entry.grid(row=2, column=1, sticky="ew", pady=(6, 0))
         _network_alpha_label = self.ttk.Label(options, text="Network alpha:")
         _network_alpha_label.grid(row=2, column=2, sticky="w", padx=(12, 8), pady=(6, 0))
-        _network_alpha_combo = self.ttk.Combobox(options, textvariable=train_network_alpha_var, values=self.TRAIN_DIM_ALPHA_CHOICES, state="readonly")
+        _network_alpha_combo = self.ttk.Combobox(options, textvariable=train_network_alpha_var, values=("1",) + tuple(self.TRAIN_DIM_ALPHA_CHOICES), state="readonly")
         _network_alpha_combo.grid(
             row=2, column=3, sticky="ew", pady=(6, 0)
         )
@@ -1462,22 +1442,6 @@ class CreateJobWindow:
             variable=krea2_turbo_dit_cache_var,
         )
 
-        _krea2_convrot_int8_check = self.ttk.Checkbutton(
-            krea2_specific_frame,
-            text="Enable ConvRot int8",
-            variable=krea2_convrot_int8_var,
-        )
-        _krea2_convrot_int8_check.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        _krea2_convrot_int8_bwd_label = self.ttk.Label(krea2_specific_frame, text="ConvRot int8 bwd:")
-        _krea2_convrot_int8_bwd_label.grid(row=4, column=2, sticky="w", padx=(12, 8), pady=(6, 0))
-        _krea2_convrot_int8_bwd_combo = self.ttk.Combobox(
-            krea2_specific_frame,
-            textvariable=krea2_convrot_int8_bwd_var,
-            values=("bf16", "int8"),
-            state="readonly",
-        )
-        _krea2_convrot_int8_bwd_combo.grid(row=4, column=3, sticky="ew", pady=(6, 0))
-
         def _sync_krea2_turbo_controls(*_args: object) -> None:
             turbo_mode = krea2_turbo_mode_var.get().strip()
 
@@ -1532,15 +1496,6 @@ class CreateJobWindow:
         _attach_field_tooltip(
             _krea2_turbo_lora_multiplier_entry,
             "Turbo LoRA strength for sample generation. 1.0 matches the upstream default.",
-        )
-        self.attach_hover_tooltip(
-            _krea2_convrot_int8_check,
-            "Enable int8 quantization for ConvRot linear layers. Compatible with blocks_to_swap and gradient checkpointing, but not Turbo DiT.",
-        )
-        _attach_field_tooltip(
-            _krea2_convrot_int8_bwd_label,
-            _krea2_convrot_int8_bwd_combo,
-            "Backward mode for ConvRot int8 linears. bf16 is the standard path; int8 reuses the fused int8 GEMM and requires ConvRot int8 to be enabled.",
         )
         krea2_turbo_mode_var.trace_add("write", _sync_krea2_turbo_controls)
         _sync_krea2_turbo_controls()
@@ -1649,6 +1604,40 @@ class CreateJobWindow:
             "SD-Scripts only. Optional Text Encoder learning-rate override. Leave blank to use defaults.",
         )
 
+        moss_specific_frame = self.ttk.Frame(model_specific)
+        moss_specific_frame.grid(row=3, column=0, columnspan=4, sticky="ew")
+        moss_specific_frame.columnconfigure(1, weight=1)
+        moss_specific_frame.columnconfigure(3, weight=1)
+
+        _moss_weighting_scheme_label = self.ttk.Label(moss_specific_frame, text="Weighting scheme:")
+        _moss_weighting_scheme_label.grid(row=0, column=0, sticky="w", padx=(0, 8), pady=(6, 0))
+        _moss_weighting_scheme_combo = self.ttk.Combobox(
+            moss_specific_frame,
+            textvariable=krea2_weighting_scheme_var,
+            values=("logit_normal", "none", "sigma_sqrt", "mode", "cosmap"),
+            state="readonly",
+        )
+        _moss_weighting_scheme_combo.grid(row=0, column=1, sticky="ew", pady=(6, 0))
+        _moss_discrete_flow_shift_label = self.ttk.Label(moss_specific_frame, text="Discrete flow shift:")
+        _moss_discrete_flow_shift_label.grid(row=0, column=2, sticky="w", padx=(12, 8), pady=(6, 0))
+        _moss_discrete_flow_shift_entry = self.ttk.Entry(
+            moss_specific_frame,
+            textvariable=krea2_discrete_flow_shift_var,
+            style="Flat.TEntry",
+        )
+        _moss_discrete_flow_shift_entry.grid(row=0, column=3, sticky="ew", pady=(6, 0))
+
+        _attach_field_tooltip(
+            _moss_weighting_scheme_label,
+            _moss_weighting_scheme_combo,
+            "MOSS-Image timestep weighting. With timestep sampling 'sigma', logit_normal reproduces the pre-training distribution.",
+        )
+        _attach_field_tooltip(
+            _moss_discrete_flow_shift_label,
+            _moss_discrete_flow_shift_entry,
+            "Flow shift used by timestep sampling 'sigma' or 'shift'. 1.0 is the MOSS-Image training grid; 'shift' with 3.0 is a simpler alternative.",
+        )
+
         flags = self.ttk.LabelFrame(training_tab, text="Advanced flags", padding=8)
         flags.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(10, 0))
         flags.columnconfigure(0, weight=1)
@@ -1663,7 +1652,7 @@ class CreateJobWindow:
         _fp8_check.grid(row=0, column=1, sticky="w", padx=(12, 0))
         _sdxl_grad_ckpt_check = self.ttk.Checkbutton(
             flags,
-            text="Enable SDXL Gradient Checkpointing (Low VRAM, Slower)",
+            text="Enable Gradient Checkpointing (Low VRAM, Slower)",
             variable=sdxl_grad_ckpt_var,
         )
         _sdxl_grad_ckpt_check.grid(row=1, column=0, sticky="w", pady=(6, 0))
@@ -1701,7 +1690,7 @@ class CreateJobWindow:
         self.attach_hover_tooltip(
             _sdxl_grad_ckpt_check,
             (
-                "SD-Scripts SDXL only. Reduces VRAM use by recomputing activations during backward pass.\n"
+                "SD-Scripts only. Reduces VRAM use by recomputing activations during backward pass.\n"
                 "Usually slower per step; disable on high-VRAM GPUs for higher throughput."
             ),
         )
@@ -1747,15 +1736,19 @@ class CreateJobWindow:
             _cudnn_check,
         ]
 
-        def _layout_visible_flags(is_sd_scripts: bool) -> None:
+        def _layout_visible_flags(is_sd_scripts: bool, is_moss: bool) -> None:
             for widget in _flag_display_order:
                 widget.grid_remove()
 
-            visible_flags: list[WidgetType] = [_compile_check, _fp8_check]
-            if is_sd_scripts:
-                visible_flags.extend([_sdxl_grad_ckpt_check, _gc_check])
+            if is_moss:
+                # MOSS-Image has no FP8 path (ConvRot int8 instead) and exposes the CUDA switches.
+                visible_flags: list[WidgetType] = [_compile_check, _sdxl_grad_ckpt_check, _gc_check, _tf32_check, _cudnn_check]
             else:
-                visible_flags.extend([_tf32_check, _gc_check, _cudnn_check])
+                visible_flags = [_compile_check, _fp8_check]
+                if is_sd_scripts:
+                    visible_flags.extend([_sdxl_grad_ckpt_check, _gc_check])
+                else:
+                    visible_flags.extend([_tf32_check, _gc_check, _cudnn_check])
 
             for index, widget in enumerate(visible_flags):
                 row = index // 2
@@ -1772,8 +1765,8 @@ class CreateJobWindow:
             model_name = model_var.get().strip()
             is_sd_scripts = self.backend_kind_for_model(model_name) == "sd-scripts"
             family_name = _model_to_family.get(model_name, "")
-            supports_blocks_to_swap = family_name in {"LTX", "Krea2", "MiniMax"}
-            supports_timestep_sampling = family_name in {"LTX", "Krea2"}
+            supports_blocks_to_swap = family_name in {"LTX", "Krea2", "MiniMax", "MOSS-Image"}
+            supports_timestep_sampling = family_name in {"LTX", "Krea2", "MOSS-Image"}
 
             for widget, enabled_state in _advanced_state_specs:
                 widget.configure(state=enabled_state)
@@ -1798,7 +1791,7 @@ class CreateJobWindow:
                 else:
                     widget.grid_remove()
 
-            _layout_visible_flags(is_sd_scripts)
+            _layout_visible_flags(is_sd_scripts, family_name == "MOSS-Image")
 
         def sync_optimizer_controls() -> None:
             optimizer_value = train_optimizer_var.get().strip().lower()
@@ -1813,6 +1806,7 @@ class CreateJobWindow:
             model_name = model_var.get().strip()
             is_ltx = _model_to_family.get(model_name, "") == "LTX"
             is_krea2 = _model_to_family.get(model_name, "") == "Krea2"
+            is_moss = _model_to_family.get(model_name, "") == "MOSS-Image"
             is_sd_scripts = self.backend_kind_for_model(model_name) == "sd-scripts"
             requires_audio_mode = _selected_datasets_require_audio_mode()
             if is_ltx:
@@ -1840,8 +1834,19 @@ class CreateJobWindow:
             if is_sd_scripts:
                 model_specific.grid()
                 sd_scripts_specific_frame.grid()
+                if is_moss:
+                    _sd_text_encoder_lr_label.grid_remove()
+                    _sd_text_encoder_lr_entry.grid_remove()
+                else:
+                    _sd_text_encoder_lr_label.grid()
+                    _sd_text_encoder_lr_entry.grid()
             else:
                 sd_scripts_specific_frame.grid_remove()
+
+            if is_moss:
+                moss_specific_frame.grid()
+            else:
+                moss_specific_frame.grid_remove()
 
             if not is_ltx and not is_krea2 and not is_sd_scripts:
                 model_specific.grid_remove()
@@ -2021,8 +2026,6 @@ class CreateJobWindow:
                 "krea2_turbo_dit_cache": "0",
                 "krea2_turbo_lora_path": "",
                 "krea2_turbo_lora_multiplier": "1.0",
-                "krea2_convrot_int8": "0",
-                "krea2_convrot_int8_bwd": "bf16",
                 "resolution": "1024",
                 "batch_size": "1",
                 "max_data_loader_n_workers": _recommended_data_loader_workers_text(),
@@ -2041,6 +2044,26 @@ class CreateJobWindow:
                 "blocks_to_swap": "32",
                 "timestep_sampling": "sigma",
                 "resolution": "512",
+                "batch_size": "1",
+                "max_data_loader_n_workers": _recommended_data_loader_workers_text(),
+            },
+            # Matches the sd-scripts MOSS-Image guide example (alpha 1 is what its 1e-4 LR assumes).
+            "MOSS-Image": {
+                "optimizer_type": "adamw8bit",
+                "optimizer_args": "",
+                "learning_rate": "1e-4",
+                "train_steps": str(self.DEFAULT_TRAIN_STEPS),
+                "save_every_n_steps": _default_save_every_from_settings,
+                "network_dim": "16",
+                "network_alpha": "1",
+                "lr_scheduler": "constant",
+                "lr_warmup_steps": "0",
+                "gradient_accumulation_steps": "1",
+                "blocks_to_swap": "0",
+                "timestep_sampling": "sigma",
+                "weighting_scheme": "logit_normal",
+                "discrete_flow_shift": "1.0",
+                "resolution": "1024",
                 "batch_size": "1",
                 "max_data_loader_n_workers": _recommended_data_loader_workers_text(),
             },
@@ -2166,8 +2189,6 @@ class CreateJobWindow:
             krea2_turbo_dit_cache_var.set(self.flag_to_bool(profile.get("krea2_turbo_dit_cache", "0")))
             krea2_turbo_lora_path_var.set(profile.get("krea2_turbo_lora_path", ""))
             krea2_turbo_lora_multiplier_var.set(profile.get("krea2_turbo_lora_multiplier", "1.0"))
-            krea2_convrot_int8_var.set(self.flag_to_bool(profile.get("krea2_convrot_int8", "0")))
-            krea2_convrot_int8_bwd_var.set(_normalize_krea2_convrot_int8_bwd_ui(profile.get("krea2_convrot_int8_bwd", "bf16")))
             train_resolution_var.set(profile["resolution"])
             train_batch_var.set(profile["batch_size"])
             train_data_loader_workers_var.set(
@@ -2690,11 +2711,8 @@ class CreateJobWindow:
                     parent=dialog,
                 )
                 return
-            krea2_convrot_int8_value = krea2_convrot_int8_var.get()
-            krea2_convrot_int8_bwd_value = _normalize_krea2_convrot_int8_bwd_ui(krea2_convrot_int8_bwd_var.get())
-            if krea2_convrot_int8_bwd_value not in {"bf16", "int8"}:
-                self.messagebox.showerror("Invalid value", "ConvRot int8 bwd must be bf16 or int8.", parent=dialog)
-                return
+            krea2_dit_name = Path(str(_mpaths_cj.get("krea2", {}).get("dit", "") or "")).name.lower()
+            krea2_convrot_int8_value = "convrot" in krea2_dit_name
 
             is_krea2_job = _model_to_family.get(selected_model_name, "") == "Krea2"
             if is_krea2_job:
@@ -2724,21 +2742,14 @@ class CreateJobWindow:
                 if krea2_turbo_mode_value == "turbo_dit" and krea2_convrot_int8_value:
                     self.messagebox.showerror(
                         "Invalid combination",
-                        "ConvRot int8 is not supported together with Turbo DiT sampling for Krea2.",
+                        "The ConvRot Krea2 DiT is not supported together with Turbo DiT sampling.",
                         parent=dialog,
                     )
                     return
                 if krea2_convrot_int8_value and fp8_var.get():
                     self.messagebox.showerror(
                         "Invalid combination",
-                        "ConvRot int8 cannot be combined with FP8 DiT for Krea2.",
-                        parent=dialog,
-                    )
-                    return
-                if krea2_convrot_int8_bwd_value == "int8" and not krea2_convrot_int8_value:
-                    self.messagebox.showerror(
-                        "Invalid combination",
-                        "ConvRot int8 bwd mode 'int8' requires ConvRot int8 to be enabled.",
+                        "The ConvRot Krea2 DiT cannot be combined with FP8. Disable FP8.",
                         parent=dialog,
                     )
                     return
@@ -2757,6 +2768,24 @@ class CreateJobWindow:
                             parent=dialog,
                         )
                         return
+            if _model_to_family.get(selected_model_name, "") == "MOSS-Image":
+                if timestep_sampling_value not in {"sigma", "uniform", "sigmoid", "shift", "flux_shift"}:
+                    self.messagebox.showerror(
+                        "Invalid value",
+                        "MOSS-Image timestep sampling must be one of: sigma, uniform, sigmoid, shift, flux_shift.",
+                        parent=dialog,
+                    )
+                    return
+                if blocks_to_swap_value > 40:
+                    self.messagebox.showerror("Invalid value", "MOSS-Image blocks to swap must be at most 40.", parent=dialog)
+                    return
+                if blocks_to_swap_value > 0 and gc_var.get():
+                    self.messagebox.showerror(
+                        "Invalid combination",
+                        "Blocks to swap cannot be combined with CPU offload checkpointing for MOSS-Image.",
+                        parent=dialog,
+                    )
+                    return
             ltx_mode_value = _normalize_ltx_mode_ui(ltx_mode_var.get())
             ltx_lora_target_preset_value = ltx_lora_target_preset_var.get().strip().lower()
             if ltx_mode_value == "audio":
@@ -2987,8 +3016,6 @@ class CreateJobWindow:
                     "krea2_turbo_dit_cache": self.bool_to_flag(krea2_turbo_dit_cache_var.get()),
                     "krea2_turbo_lora_path": krea2_turbo_lora_path_value,
                     "krea2_turbo_lora_multiplier": str(krea2_turbo_lora_multiplier_value),
-                    "krea2_convrot_int8": self.bool_to_flag(krea2_convrot_int8_value),
-                    "krea2_convrot_int8_bwd": krea2_convrot_int8_bwd_value,
                     "ltx_lora_target_preset": ltx_lora_target_preset_value,
                     "ltx_first_frame_conditioning_p": str(ltx_first_frame_conditioning_p_value),
                     "ltx_gemma_load_in_4bit": self.bool_to_flag(ltx_gemma_load_in_4bit_var.get()),

@@ -404,7 +404,7 @@ class SettingsWindow:
         self.ttk.Label(trainers_section, textvariable=sd_scripts_status_var).grid(row=6, column=1, sticky="w")
         self.ttk.Label(
             trainers_section,
-            text="Used for: ANIMA, FLUX, SDXL",
+            text="Used for: ANIMA, FLUX, MOSS-IMAGE, SDXL",
             foreground=self.fg_muted,
         ).grid(row=6, column=2, columnspan=2, sticky="w")
 

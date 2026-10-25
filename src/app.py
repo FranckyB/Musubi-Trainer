@@ -50,6 +50,7 @@ from .train_zimage import run_job as _run_job_zimage
 from .train_qwen import run_job as _run_job_qwen
 from .train_krea2 import run_job as _run_job_krea2
 from .train_minimax import run_job as _run_job_minimax
+from .train_moss import run_job as _run_job_moss
 from .lora_merge_utils import (
     compact_merge_selection_token,
     merge_preset_file_token,
@@ -100,6 +101,8 @@ _ZIMAGE_MODELS = {"zimage-de-turbo"}
 _QWEN_MODELS = {"qwen-image", "qwen-image-edit", "qwen-image-edit-2509", "qwen-image-edit-2511", "qwen-image-layered"}
 _KREA2_MODELS = {"krea2"}
 _MINIMAX_MODELS = {"minimax-h3"}
+_MOSS_MODELS = {"moss-image"}
+_SD_SCRIPTS_MODELS = _SDXL_MODELS | _MOSS_MODELS
 
 MUSUBI_MAIN_REPO_URL = "https://github.com/kohya-ss/musubi-tuner.git"
 MUSUBI_LTX_REPO_URL = "https://github.com/AkaneTendo25/musubi-tuner.git"
@@ -125,7 +128,17 @@ def _run_job_for_model(model_name: str):
         return _run_job_krea2
     if model_name in _MINIMAX_MODELS:
         return _run_job_minimax
+    if model_name in _MOSS_MODELS:
+        return _run_job_moss
     return None
+
+
+def _moss_run_job_kwargs(job: dict[str, str]) -> dict[str, object]:
+    return {
+        "timestep_sampling": str(job.get("timestep_sampling", "sigma") or "sigma"),
+        "weighting_scheme": str(job.get("weighting_scheme", "logit_normal") or "logit_normal"),
+        "discrete_flow_shift": str(job.get("discrete_flow_shift", "") or ""),
+    }
 
 
 def _load_model_paths_payload(settings: dict[str, str]) -> dict[str, dict[str, str]]:
@@ -1155,7 +1168,7 @@ def _launch_ui_impl() -> int:
         return has_project_marker and has_train_entry
 
     def backend_kind_for_model(model_name: str) -> str:
-        if model_name in _SDXL_MODELS:
+        if model_name in _SD_SCRIPTS_MODELS:
             return "sd-scripts"
         if model_name in _LTX_MODELS:
             return "musubi-ltx"
@@ -3084,7 +3097,7 @@ def _launch_ui_impl() -> int:
 
     def clear_sd_scripts_npz_for_job(job: dict[str, str], reason: str) -> None:
         model_name = str(job.get("model", "") or "").strip().lower()
-        if model_name not in _SDXL_MODELS:
+        if model_name not in _SD_SCRIPTS_MODELS:
             return
 
         removed = 0
@@ -3280,6 +3293,8 @@ def _launch_ui_impl() -> int:
             "text_encoder_lr": str(job.get("sd_text_encoder_lr", "") or ""),
             "enable_gradient_checkpointing": flag_to_bool(job.get("enable_grad_ckpt", "1")),
         }
+        if job_run_fn is _run_job_moss:
+            run_job_kwargs_all.update(_moss_run_job_kwargs(job))
 
         _raw_data_loader_workers = str(job.get("max_data_loader_n_workers", "") or "").strip()
         if _raw_data_loader_workers:
@@ -3727,6 +3742,8 @@ def _launch_ui_impl() -> int:
         inferred_model = ""
         if model_version:
             inferred_model = model_version
+        elif "pretrained_model_name_or_path" in parsed and "text_encoder" in parsed:
+            inferred_model = "moss-image"
         elif network_module.endswith("lora_krea2") or "lora_krea2" in network_module:
             inferred_model = "krea2"
         elif (
@@ -6046,8 +6063,6 @@ def _launch_ui_impl() -> int:
                                         )
                                     except ValueError:
                                         run_job_kwargs["turbo_lora_multiplier"] = 1.0
-                                run_job_kwargs["convrot_int8"] = flag_to_bool(job.get("krea2_convrot_int8", "0"))
-                                run_job_kwargs["convrot_int8_bwd"] = str(job.get("krea2_convrot_int8_bwd", "bf16") or "bf16")
                             elif job_run_fn is _run_job_minimax:
                                 try:
                                     model_paths_payload = json.loads(settings_state.get(app_settings.MODEL_PATHS_KEY, "{}") or "{}")
@@ -6068,6 +6083,14 @@ def _launch_ui_impl() -> int:
                                 run_job_kwargs["unet_lr"] = str(job.get("sd_unet_lr", "") or "")
                                 run_job_kwargs["text_encoder_lr"] = str(job.get("sd_text_encoder_lr", "") or "")
                                 run_job_kwargs["enable_gradient_checkpointing"] = flag_to_bool(job.get("enable_grad_ckpt", "1"))
+                            elif job_run_fn is _run_job_moss:
+                                run_job_kwargs["lr_scheduler"] = str(job.get("lr_scheduler", "constant") or "constant")
+                                run_job_kwargs["lr_warmup_steps"] = get_non_negative_int_setting(job, "lr_warmup_steps", 0)
+                                run_job_kwargs["gradient_accumulation_steps"] = get_positive_int_setting(job, "gradient_accumulation_steps", 1, minimum=1)
+                                run_job_kwargs["unet_lr"] = str(job.get("sd_unet_lr", "") or "")
+                                run_job_kwargs["enable_gradient_checkpointing"] = flag_to_bool(job.get("enable_grad_ckpt", "1"))
+                                run_job_kwargs["blocks_to_swap"] = get_non_negative_int_setting(job, "blocks_to_swap", 0)
+                                run_job_kwargs.update(_moss_run_job_kwargs(job))
 
                             exit_code = job_run_fn(job_runtime_config, **run_job_kwargs)
 
