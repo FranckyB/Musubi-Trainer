@@ -38,6 +38,7 @@ from .datasets import (
     dataset_detail,
     dataset_dir,
     edit_captions,
+    dataset_archive_dir,
     list_archives,
     list_datasets,
     mask_file,
@@ -77,7 +78,7 @@ def default_archives_root(datasets_root: Path | None = None) -> Path:
     if override:
         return Path(override).expanduser()
     root = datasets_root if datasets_root is not None else default_datasets_root()
-    return root.parent / "Archives" / "Datasets"
+    return root.parent / "Archives"
 
 
 class ToolJobs:
@@ -500,7 +501,7 @@ class TrainerHandler(BaseHTTPRequestHandler):
             self._json(200, {"datasets": list_datasets(app.datasets_root)})
             return
         if method == "GET" and parts == ["api", "archives"]:
-            self._json(200, {"datasets": list_archives(app.archives_root)})
+            self._json(200, {"datasets": list_archives(dataset_archive_dir(app.archives_root))})
             return
         if method == "GET" and parts == ["api", "captioners"]:
             self._json(200, {"captioners": list_captioners(), "choices": read_choices(), "default_model": default_model()})
@@ -652,14 +653,18 @@ class TrainerHandler(BaseHTTPRequestHandler):
             return
         if method == "POST" and parts == ["api", "jobs", "merge"]:
             body = self._body()
-            files = body.get("files", [])
-            if not isinstance(files, list):
+            if "files" in body and not isinstance(body.get("files"), list):
                 raise DatasetError("Choose the LoRA files to merge.")
+            raw_files = body.get("files")
+            files = [str(item) for item in raw_files] if isinstance(raw_files, list) and raw_files else None
+            comfy = str(read_model_settings().get("comfy_path") or "")
             self._json(200, app.queue.merge_loras(
                 str(body.get("name", "")),
-                [str(item) for item in files],
+                files,
                 str(body.get("preset", "balanced")),
                 str(body.get("mode", "beta")),
+                send_to_comfy=bool(body.get("send_to_comfy")),
+                comfy_path=comfy,
             ))
             return
         if method == "GET" and parts == ["api", "run"]:
@@ -752,12 +757,12 @@ class TrainerHandler(BaseHTTPRequestHandler):
         if method == "POST" and parts == ["api", "datasets", "archive"]:
             body = self._body()
             names = _names(body.get("names"))
-            self._json(200, {"archived": archive_datasets(app.datasets_root, app.archives_root, names)})
+            self._json(200, {"archived": archive_datasets(app.datasets_root, dataset_archive_dir(app.archives_root), names)})
             return
         if method == "POST" and parts == ["api", "datasets", "restore"]:
             body = self._body()
             names = _names(body.get("names"))
-            self._json(200, {"restored": restore_datasets(app.datasets_root, app.archives_root, names)})
+            self._json(200, {"restored": restore_datasets(app.datasets_root, dataset_archive_dir(app.archives_root), names)})
             return
         if method == "PUT" and len(parts) == 6 and parts[:2] == ["api", "datasets"] and parts[3:5] == ["images", "caption"]:
             # /api/datasets/{name}/images/caption/{stem} is awkward. Use the path below.

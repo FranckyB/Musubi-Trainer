@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import threading
@@ -23,6 +24,43 @@ from .train_view import parse_progress_line
 from .datasets import DatasetError
 
 Runner = Callable[[dict[str, str], Callable[[str], None], Callable[[], bool]], int]
+_CHECKPOINT_STEP = re.compile(r"step0*(\d+)", re.IGNORECASE)
+
+
+def job_archive_dirs(archives_root: Path) -> list[Path]:
+    """Job archives live in Archives/Jobs.
+
+    Older builds nested them in Archives/Datasets/Jobs. Those still restore,
+    and dataset restore does not list them.
+    """
+    primary = archives_root / "Jobs"
+    legacy = archives_root / "Datasets" / "Jobs"
+    folders = [primary]
+    try:
+        same = legacy.resolve() == primary.resolve()
+    except OSError:
+        same = False
+    if not same and legacy.is_dir():
+        folders.append(legacy)
+    return folders
+
+
+def checkpoint_step(filename: str) -> int | None:
+    """Step number in a checkpoint name, or None for the finished file."""
+    match = _CHECKPOINT_STEP.search(Path(filename).name)
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def comfy_loras_dir(comfy_path: str) -> Path:
+    raw = (comfy_path or "").strip()
+    if not raw:
+        raise DatasetError("Set the ComfyUI models folder in Settings before Send to Comfy.")
+    root = Path(raw).expanduser()
+    dest = root if root.name.casefold() == "loras" else root / "loras"
+    dest.mkdir(parents=True, exist_ok=True)
+    return dest
 
 
 def _text(value: object, default: str = "") -> str:
@@ -166,24 +204,31 @@ class TrainQueue:
         self._save_order([str(job["name"]) for job in self.list_jobs()])
 
     def list_archived(self, archives_root: Path) -> list[str]:
-        folder = archives_root / "Jobs"
-        if not folder.is_dir():
-            return []
-        return sorted(
-            (child.name for child in folder.iterdir() if (child / JOB_SETTINGS_FILE_NAME).is_file()),
-            key=str.casefold,
-        )
+        names: set[str] = set()
+        for folder in job_archive_dirs(archives_root):
+            if not folder.is_dir():
+                continue
+            for child in folder.iterdir():
+                if child.is_dir() and (child / JOB_SETTINGS_FILE_NAME).is_file():
+                    names.add(child.name)
+        return sorted(names, key=str.casefold)
+
+    def _archived_job(self, archives_root: Path, name: str) -> Path | None:
+        for folder in job_archive_dirs(archives_root):
+            source = folder / name
+            if (source / JOB_SETTINGS_FILE_NAME).is_file():
+                return source
+        return None
 
     def restore_jobs(self, archives_root: Path, names: list[str]) -> list[str]:
         restored: list[str] = []
-        source_root = archives_root / "Jobs"
         for raw in names:
             name = str(raw).strip()
             if not is_valid_folder_name(name):
                 raise DatasetError("That name is not allowed.")
-            source = source_root / name
+            source = self._archived_job(archives_root, name)
             target = self.jobs_root / name
-            if not (source / JOB_SETTINGS_FILE_NAME).is_file():
+            if source is None:
                 raise DatasetError(f"{name} is not in the archive.", 404)
             if target.exists():
                 raise DatasetError(f"{name} is already in the queue.")
@@ -228,19 +273,57 @@ class TrainQueue:
             key=str.casefold,
         )
 
-    def merge_loras(self, name: str, files: list[str], preset: str, mode: str) -> dict[str, str]:
+    def ema_checkpoint_files(self, name: str) -> list[str]:
+        """Every checkpoint that has a step number, earliest step first.
+
+        The finished LoRA (no step number in the name) is left out, and so are
+        earlier merges. Order is the training order, not a manual pick.
+        """
+        folder = self._output_dir(name)
+        if not folder.is_dir():
+            return []
+        ranked: list[tuple[int, str]] = []
+        for path in folder.iterdir():
+            if not path.is_file() or path.suffix.lower() != ".safetensors":
+                continue
+            step = checkpoint_step(path.name)
+            if step is None:
+                continue
+            ranked.append((step, path.name))
+        ranked.sort(key=lambda item: (item[0], item[1].casefold()))
+        return [filename for _, filename in ranked]
+
+    def merge_loras(
+        self,
+        name: str,
+        files: list[str] | None,
+        preset: str,
+        mode: str,
+        *,
+        send_to_comfy: bool = False,
+        comfy_path: str = "",
+    ) -> dict[str, str]:
         from ..lora_merge_utils import next_merged_output_path, post_hoc_ema_mode_args_for_preset
         from ..post_hoc_ema_compat import merge_lora_weights_with_post_hoc_ema
 
         folder = self._output_dir(name).resolve()
         chosen: list[Path] = []
-        for item in files:
-            path = (folder / Path(str(item)).name).resolve()
-            if path.parent != folder or not path.is_file():
-                raise DatasetError(f"{item} is not in this job's output.")
-            chosen.append(path)
+        keep_order = False
+        if files:
+            for item in files:
+                path = (folder / Path(str(item)).name).resolve()
+                if path.parent != folder or not path.is_file():
+                    raise DatasetError(f"{item} is not in this job's output.")
+                chosen.append(path)
+        else:
+            keep_order = True
+            for filename in self.ema_checkpoint_files(name):
+                path = (folder / filename).resolve()
+                if path.parent == folder and path.is_file():
+                    chosen.append(path)
         if len(chosen) < 2:
-            raise DatasetError("Choose at least two LoRA files.")
+            raise DatasetError("This job needs at least two step checkpoints to merge.")
+        dest_dir = comfy_loras_dir(comfy_path) if send_to_comfy else None
         modes = post_hoc_ema_mode_args_for_preset(preset or "balanced")
         tokens = list(modes.get(mode) or modes["beta"])
         beta1 = 0.9
@@ -263,13 +346,18 @@ class TrainQueue:
         output = next_merged_output_path(name, folder, mode or "beta", preset or "balanced", [path.name for path in chosen])
         merge_lora_weights_with_post_hoc_ema(
             [str(path) for path in chosen],
-            False,
+            keep_order,
             beta1,
             beta2,
             sigma,
             str(output),
         )
-        return {"file": output.name}
+        result = {"file": output.name}
+        if dest_dir is not None:
+            target = dest_dir / output.name
+            shutil.copy2(output, target)
+            result["comfy"] = str(target)
+        return result
 
     def output_folder(self, name: str) -> Path:
         """Absolute LoRA output folder for a job (created if missing)."""

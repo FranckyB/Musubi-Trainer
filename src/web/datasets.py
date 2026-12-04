@@ -25,6 +25,7 @@ from ..dataset_masks import (
 from ..dataset_audio import audio_files, discard_backup, has_backup, video_files
 from ..launcher_shared import (
     DATASET_NAME_PATTERN,
+    JOB_SETTINGS_FILE_NAME,
     VALID_AUDIO_EXTENSIONS,
     VALID_IMAGE_EXTENSIONS,
     VALID_VIDEO_EXTENSIONS,
@@ -437,8 +438,34 @@ def archive_datasets(root: Path, archives: Path, names: list[str]) -> list[str]:
     return moved
 
 
+def dataset_archive_dir(archives_root: Path) -> Path:
+    """Dataset archives live in Archives/Datasets, beside Archives/Jobs."""
+    return archives_root / "Datasets"
+
+
+def _is_archived_job(path: Path) -> bool:
+    return (path / JOB_SETTINGS_FILE_NAME).is_file()
+
+
+def _is_job_bucket(path: Path) -> bool:
+    """True for a Jobs folder whose children are archived jobs, not a dataset."""
+    if path.name != "Jobs" or not path.is_dir():
+        return False
+    try:
+        children = [child for child in path.iterdir() if child.is_dir()]
+    except OSError:
+        return False
+    return any(_is_archived_job(child) for child in children)
+
+
 def list_archives(archives: Path) -> list[dict[str, object]]:
-    return list_datasets(archives)
+    rows: list[dict[str, object]] = []
+    for item in list_datasets(archives):
+        path = archives / str(item["name"])
+        if _is_archived_job(path) or _is_job_bucket(path):
+            continue
+        rows.append(item)
+    return rows
 
 
 def restore_datasets(root: Path, archives: Path, names: list[str]) -> list[str]:
@@ -448,6 +475,8 @@ def restore_datasets(root: Path, archives: Path, names: list[str]) -> list[str]:
     root.mkdir(parents=True, exist_ok=True)
     for name in names:
         source = dataset_dir(archives, name)
+        if _is_archived_job(source) or _is_job_bucket(source):
+            raise DatasetError(f"{name} is an archived job, not a dataset.")
         if not source.is_dir():
             raise DatasetError(f"{name} is not in the archive.", 404)
         destination = dataset_dir(root, name)
