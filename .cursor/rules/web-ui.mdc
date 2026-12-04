@@ -9,13 +9,14 @@ alwaysApply: true
 A dialog is only as wide as what it asks. Pass a size to `openModal`.
 
 - `compact` (420px): a short question, a name, or a list of choices. Create dataset and Restore datasets use this.
-- `sheet` (560px): one tool. Captions, Masks, Edit text, and Duplicates use this.
+- `sheet` (560px): one tool. Captions, Masks, Edit text, Duplicates, and Auto-split use this.
+- `bench` (980px): the clip editor. The waveform, in/out times, and the fix actions need the width.
 - Wide (880px, the default): Settings and Create job only.
 
 Buttons sit at the end of that dialog, on the right. Do not leave a checkbox on the left of a wide empty window.
 
 Fields inside a dialog are one column and full width. The label sits above the field.
 
-The dataset toolbar is one row. On an image dataset, a mask icon on the left toggles Show masks and does not open a dialog. On the right: Masks, Captions, Edit text, Duplicates. Those open dialogs. On an audio or video dataset the mask toggle and the image tools are hidden, and Audio opens a sheet. Edit text stays. Do not put their fields back on the toolbar.
+The dataset toolbar is one row. On an image dataset, a mask icon on the left toggles Show masks and does not open a dialog. On the right: Masks, Captions, Edit text, Duplicates. Those open dialogs. On an audio dataset the mask toggle and the image tools are hidden, and Auto-split opens a sheet for every clip. On a video dataset that button is Extract audio. Edit text stays. A clip is edited from the tile: double-click or Edit opens the bench, and a right-click opens the clip menu. Do not put trim fields or a list of audio tools back on the toolbar or on the tile.
 
 A dataset click selects it. Edit and double-click open it, and double-click clears the selection. Nothing starts selected. Show masks stays off until it is clicked.
