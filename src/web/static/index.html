@@ -50,6 +50,7 @@
     background: #20242a;
   }
   .toolbar .toolbar-title { color: var(--muted); font-size: 12px; font-weight: 500; white-space: nowrap; margin-right: 2px; }
+  .toolbar .tool-btn, .toolbar .icon-btn, .toolbar .start { flex: 0 0 auto; }
   .dataset-scroll { flex: 1; min-height: 120px; overflow: auto; padding: 12px 14px 14px; }
   .cards { display: flex; flex-wrap: wrap; gap: 16px; align-content: flex-start; }
   .card { width: 188px; background: #1a1d22; border: 2px solid #2c3138; border-radius: 6px; overflow: hidden; text-align: left; padding: 0; position: relative; }
@@ -65,7 +66,7 @@
   .create-job { margin: 0 14px 10px; height: 34px; border: 0; border-radius: 3px; background: var(--blue); color: white; font-weight: 600; }
   .create-job:hover { background: var(--blue-2); }
   .queue { flex: 0 0 46%; display: flex; flex-direction: column; min-height: 180px; background: var(--bg-deep); border-top: 1px solid var(--line); }
-  .queue-tools { display: flex; gap: 8px; align-items: center; padding: 8px 14px; flex-wrap: wrap; }
+  .queue-tools { flex-wrap: nowrap; overflow-x: auto; }
   .queue-tools .start { margin-left: auto; background: var(--green); color: white; border: 0; height: 28px; padding: 0 16px; border-radius: 4px; font-weight: 600; }
   .queue-tools .start.running { background: #8a4b32; }
   table { width: 100%; border-collapse: collapse; }
@@ -212,6 +213,16 @@
   .modal.compact .pick-list { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
   .modal.compact .check { white-space: normal; align-items: flex-start; }
   .modal.sheet { width: min(560px, 100%); }
+  .modal.ema { width: min(520px, 100%); background: #2b2f36; padding: 18px 18px 16px; }
+  .modal.ema h2 { text-align: center; font-size: 15px; font-weight: 600; margin: 0 0 14px; }
+  .modal.ema .note { margin: 0 0 14px; color: var(--text); line-height: 1.45; }
+  .ema-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .ema-cols fieldset { margin: 0; min-width: 0; border: 1px solid #4a515b; border-radius: 4px; padding: 8px 12px 12px; }
+  .ema-cols legend { padding: 0 6px; color: var(--text); font-size: 13px; }
+  .ema-cols .check { margin: 7px 0; font-size: 13px; }
+  .modal.ema .ema-comfy { margin: 12px 2px 0; }
+  .modal.ema .ema-go { justify-content: center; margin-top: 16px; }
+  .modal.ema .ema-go .tool-btn { min-width: 92px; height: 30px; }
   .modal.bench { width: min(980px, 100%); background: #1c2128; border-radius: 6px; padding: 14px 16px 12px; }
   .modal.bench h2 { text-align: center; font-size: 14px; font-weight: 600; margin: 0 0 12px; }
   .bench-duration { margin: 0 0 8px; color: #e8edf3; }
@@ -456,7 +467,7 @@
 
   <section class="view" id="view-library">
     <div class="toolbar">
-      <span class="toolbar-title">Datasets: <span id="dataset-count"></span></span>
+      <span class="toolbar-title" id="dataset-count"></span>
       <button class="icon-btn" id="refresh" type="button" title="Rescan dataset folders">↻</button>
       <button class="tool-btn" id="select-all" type="button">Select all</button>
       <button class="tool-btn" id="archive" type="button">Archive datasets</button>
@@ -466,10 +477,9 @@
     </div>
     <div class="dataset-scroll"><div class="cards" id="cards"></div></div>
     <button class="create-job" id="open-job" type="button">Create Job</button>
-    <section class="queue" id="queue">
+    <section class="queue" id="queue" aria-label="Queue">
       <button class="queue-grip" id="queue-grip" type="button" aria-label="Resize queue"></button>
-      <div class="section-label">Queue</div>
-      <div class="queue-tools">
+      <div class="toolbar queue-tools">
         <button class="icon-btn" id="queue-refresh" type="button" title="Refresh queue">↻</button>
         <button class="tool-btn" id="queue-select-all" type="button">Select all</button>
         <button class="tool-btn" id="queue-hold-selected" type="button">Disable selected</button>
@@ -738,7 +748,9 @@ function statusClass(text) {
 }
 
 function renderCards() {
-  $("dataset-count").textContent = `(${datasets.length})`;
+  const count = $("dataset-count");
+  count.textContent = `(${datasets.length})`;
+  count.setAttribute("aria-label", `${datasets.length} datasets`);
   $("select-all").textContent = datasets.length && selected.size === datasets.length ? "Select none" : "Select all";
   const host = $("cards");
   if (!datasets.length) {
@@ -902,63 +914,72 @@ function showJobMenu(event, name) {
   menu.style.left = `${Math.max(8, left)}px`;
   menu.style.top = `${Math.max(8, top)}px`;
 }
-async function openMerge(name) {
-  const data = await api(`/api/jobs/loras?name=${encodeURIComponent(name)}`);
-  const files = data.files || [];
-  if (files.length < 2) { toast("This job needs at least two LoRA files to merge."); return; }
-  const rows = files.map((file) => `<label class="check"><input type="checkbox" value="${esc(file)}" checked> ${esc(file)}</label>`).join("");
-  openModal(`<h2>LoRA Post-Hoc EMA Merge</h2>
-    <p class="note">${esc(name)}. Post-Hoc EMA smooths checkpoints from the same run into one more stable LoRA.</p>
-    <div class="choices">${rows}</div>
-    <label class="field">Preset<select id="merge-preset"><option value="balanced">Balanced</option><option value="smooth">Smooth</option><option value="anti-overfit">Anti-overfit</option></select></label>
-    <label class="field">Mode<select id="merge-mode"><option value="beta">BETA</option><option value="beta2">BETA + BETA2</option><option value="sigma_rel">SIGMA_REL</option></select></label>
-    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="primary" id="merge-run" type="button">Merge</button></div>`, "sheet");
-  $("modal-close").onclick = closeModal;
+function openMerge(name) {
+  openEmaDialog([name]);
+}
+function openEmaDialog(names) {
+  if (!names.length) { toast("Select at least one job first."); return; }
+  openModal(`<h2>EMA Merge Selected Jobs</h2>
+    <p class="note">Post-Hoc EMA smooths checkpoints from the same run into one more stable LoRA.</p>
+    <div class="ema-cols">
+      <fieldset>
+        <legend>Mode(s)</legend>
+        <label class="check"><input type="checkbox" name="ema-mode" value="sigma_rel"> SIGMA_REL</label>
+        <label class="check"><input type="checkbox" name="ema-mode" value="beta"> BETA</label>
+        <label class="check"><input type="checkbox" name="ema-mode" value="beta2"> BETA + BETA2 (Interpolated)</label>
+      </fieldset>
+      <fieldset>
+        <legend>Preset(s)</legend>
+        <label class="check"><input type="checkbox" name="ema-preset" value="smooth"> Smooth</label>
+        <label class="check"><input type="checkbox" name="ema-preset" value="anti-overfit"> Anti-overfit</label>
+        <label class="check"><input type="checkbox" name="ema-preset" value="balanced"> Balanced</label>
+      </fieldset>
+    </div>
+    <label class="check ema-comfy"><input type="checkbox" id="ema-comfy"> Send to Comfy</label>
+    <div class="modal-actions ema-go"><button class="tool-btn" id="merge-run" type="button">Go</button></div>`, "ema");
   $("merge-run").onclick = async () => {
-    const chosen = [...document.querySelectorAll("#modal-card .choices input:checked")].map((box) => box.value);
+    const modes = [...document.querySelectorAll('#modal-card input[name="ema-mode"]:checked')].map((box) => box.value);
+    const presets = [...document.querySelectorAll('#modal-card input[name="ema-preset"]:checked')].map((box) => box.value);
+    if (!modes.length || !presets.length) { toast("Choose a mode and a preset."); return; }
+    const send = $("ema-comfy").checked;
+    const button = $("merge-run");
+    button.disabled = true;
+    const wrote = [];
+    const skipped = [];
+    let firstError = "";
     try {
-      const result = await api("/api/jobs/merge", { method: "POST", body: { name, files: chosen, preset: $("merge-preset").value, mode: $("merge-mode").value } });
+      for (const name of names) {
+        let blocked = false;
+        for (const mode of modes) {
+          if (blocked) break;
+          for (const preset of presets) {
+            try {
+              const result = await api("/api/jobs/merge", { method: "POST", body: { name, preset, mode, send_to_comfy: send } });
+              wrote.push(result.file);
+            } catch (error) {
+              if (!firstError) firstError = error.message;
+              skipped.push(`${name} (${error.message})`);
+              blocked = true;
+              break;
+            }
+          }
+        }
+      }
+    } finally {
+      if ($("merge-run")) button.disabled = false;
+    }
+    if (wrote.length) {
       closeModal();
-      toast(`Wrote ${result.file}.`);
-    } catch (error) { toast(error.message); }
+      toast(`Wrote ${wrote.length} merge${wrote.length === 1 ? "" : "s"}.`);
+    } else if (firstError) {
+      toast(firstError);
+    }
+    if (skipped.length) log(`EMA merge skipped: ${skipped.join("; ")}`);
   };
 }
 async function openEmaMergeSelected() {
   const names = jobs.filter((job) => queueSelected.has(job.name)).map((job) => job.name);
-  if (!names.length) { toast("Select at least one job first."); return; }
-  if (names.length === 1) {
-    await openMerge(names[0]);
-    return;
-  }
-  openModal(`<h2>EMA Merge Selected</h2>
-    <p class="note">${names.length} jobs. Each job with at least two LoRA checkpoints is merged with the same preset and mode.</p>
-    <div class="choices">${names.map((name) => `<label class="check"><input type="checkbox" value="${esc(name)}" checked> ${esc(name)}</label>`).join("")}</div>
-    <label class="field">Preset<select id="merge-preset"><option value="balanced">Balanced</option><option value="smooth">Smooth</option><option value="anti-overfit">Anti-overfit</option></select></label>
-    <label class="field">Mode<select id="merge-mode"><option value="beta">BETA</option><option value="beta2">BETA + BETA2</option><option value="sigma_rel">SIGMA_REL</option></select></label>
-    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="primary" id="merge-run" type="button">EMA Merge</button></div>`, "sheet");
-  $("modal-close").onclick = closeModal;
-  $("merge-run").onclick = async () => {
-    const chosen = [...document.querySelectorAll("#modal-card .choices input:checked")].map((box) => box.value);
-    if (!chosen.length) { toast("Select at least one job."); return; }
-    const preset = $("merge-preset").value;
-    const mode = $("merge-mode").value;
-    const wrote = [];
-    const skipped = [];
-    for (const name of chosen) {
-      try {
-        const data = await api(`/api/jobs/loras?name=${encodeURIComponent(name)}`);
-        const files = data.files || [];
-        if (files.length < 2) { skipped.push(`${name} (needs at least 2 LoRAs)`); continue; }
-        const result = await api("/api/jobs/merge", { method: "POST", body: { name, files, preset, mode } });
-        wrote.push(result.file);
-      } catch (error) {
-        skipped.push(`${name} (${error.message})`);
-      }
-    }
-    closeModal();
-    if (wrote.length) toast(`Wrote ${wrote.length} merge${wrote.length === 1 ? "" : "s"}.`);
-    if (skipped.length) log(`EMA merge skipped: ${skipped.join("; ")}`);
-  };
+  openEmaDialog(names);
 }
 async function persistQueueOrder(names) {
   const data = await api("/api/jobs/reorder", { method: "POST", body: { names } });
@@ -1343,7 +1364,7 @@ function openModal(html, kind) {
   const playing = $("bench-audio");
   if (playing) playing.pause();
   closeNest();
-  $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings");
+  $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings", "ema");
   if (kind === true) kind = "compact";
   if (kind) $("modal-card").classList.add(kind);
   $("modal-card").innerHTML = html;
@@ -1354,7 +1375,7 @@ function closeModal() {
   if (playing) playing.pause();
   closeNest();
   $("modal").hidden = true;
-  $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings");
+  $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings", "ema");
   $("modal-card").innerHTML = "";
 }
 
