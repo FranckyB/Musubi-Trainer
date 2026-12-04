@@ -40,8 +40,17 @@
   .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .view[hidden] { display: none !important; }
   .section-label { display: flex; align-items: baseline; gap: 8px; padding: 10px 14px 0; color: var(--muted); font-size: 12px; }
-  .toolbar { display: flex; gap: 8px; align-items: center; padding: 8px 14px; }
-  .dataset-scroll { flex: 1; min-height: 120px; overflow: auto; padding: 4px 14px 14px; }
+  .toolbar {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    background: #20242a;
+  }
+  .toolbar .toolbar-title { color: var(--muted); font-size: 12px; font-weight: 500; white-space: nowrap; margin-right: 2px; }
+  .dataset-scroll { flex: 1; min-height: 120px; overflow: auto; padding: 12px 14px 14px; }
   .cards { display: flex; flex-wrap: wrap; gap: 16px; align-content: flex-start; }
   .card { width: 188px; background: #1a1d22; border: 2px solid #2c3138; border-radius: 6px; overflow: hidden; text-align: left; padding: 0; position: relative; }
   .card.selected { border-color: #4c8dff; }
@@ -299,8 +308,8 @@
   </header>
 
   <section class="view" id="view-library">
-    <div class="section-label">Datasets: <span id="dataset-count"></span></div>
     <div class="toolbar">
+      <span class="toolbar-title">Datasets: <span id="dataset-count"></span></span>
       <button class="icon-btn" id="refresh" type="button" title="Rescan dataset folders">↻</button>
       <button class="tool-btn" id="select-all" type="button">Select all</button>
       <button class="tool-btn" id="archive" type="button">Archive datasets</button>
