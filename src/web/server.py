@@ -208,6 +208,9 @@ class ToolJobs:
                     image.with_suffix(".txt").write_text(text, encoding="utf-8")
                     done += 1
                     self._progress("caption", done, f"Captioned {image.name}")
+                    delay = float(os.environ.get("MUSUBI_CAPTION_STEP_DELAY", "0") or 0)
+                    if delay > 0:
+                        time.sleep(delay)
                 label = "the trigger word" if static else item["label"]
                 self._finish("caption", f"Captioned {done} pictures with {label}.")
             except Exception as exc:
