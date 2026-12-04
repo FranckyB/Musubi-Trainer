@@ -113,8 +113,13 @@
   .editor-body { flex: 1; min-height: 0; overflow: auto; background: #16181c; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; padding: 16px; align-items: start; }
   .pic { background: #1c2026; border: 1px solid #2e343c; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
-  .pic .frame { height: 200px; background: #101216; }
+  .pic .frame { height: 200px; background: #101216; transition: height 0.18s ease; }
+  .pic.expanded .frame { height: min(72vh, 720px); }
   .pic .frame svg, .pic .frame img, .pic .frame canvas, .pic .frame video, .thumb svg, .thumb img, .thumb canvas { width: 100%; height: 100%; display: block; object-fit: contain; background: #101216; }
+  .pic-face { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+  .pic.expanded .pic-face { cursor: zoom-out; }
+  .pic-face:hover, .pic-face:focus-visible, .pic.expanded .pic-face { outline: 2px solid var(--blue-2); outline-offset: -2px; }
+  .pic-face img { pointer-events: none; }
   .pic .meta { padding: 8px 12px 0; color: var(--faint); font-size: 12px; line-height: 1.35; min-width: 0; }
   .pic .meta b {
     color: var(--text);
@@ -358,10 +363,10 @@
       <span class="spacer"></span>
       <button class="tool-btn" id="add-files" type="button">Add files</button>
       <input id="file-input" type="file" multiple hidden>
-      <button class="tool-btn" id="open-audio" type="button" hidden>Auto-split</button>
-      <button class="tool-btn" id="open-masks" type="button">Masks</button>
       <button class="tool-btn" id="open-captions" type="button">Captions</button>
       <button class="tool-btn" id="open-transcribe" type="button" hidden>Transcribe</button>
+      <button class="tool-btn" id="open-audio" type="button" hidden>Auto-split</button>
+      <button class="tool-btn" id="open-masks" type="button">Masks</button>
       <button class="tool-btn" id="open-text" type="button">Edit text</button>
       <button class="tool-btn" id="open-dupes" type="button">Duplicates</button>
     </div>
@@ -465,6 +470,7 @@ let queueDragName = "";
 let editorName = null;
 let clipPlayStem = "";
 let clipPlayTimer = 0;
+let expandedStem = "";
 let captionEpoch = 0;
 const captionTimers = new Map();
 let captionerId = "";
@@ -856,8 +862,9 @@ function renderEditor() {
     }
     const show = Boolean(shot.show && shot.has_mask);
     const src = show ? maskUrl(d.name, shot.stem) : mediaUrl(d.name, shot.file);
-    return `<article class="pic" data-shot="${i}">
-      <div class="frame"><img src="${esc(src)}" alt=""></div>
+    const expanded = expandedStem === shot.stem ? " expanded" : "";
+    return `<article class="pic${expanded}" data-shot="${i}">
+      <div class="frame"><button class="pic-face" type="button" data-expand="${i}" title="Click to enlarge. Click again to shrink."><img src="${esc(src)}" alt=""></button></div>
       <div class="meta"><b title="${esc(shot.file)}">${esc(shot.file)}</b><span>${shot.w}×${shot.h} · ${megapixels(shot)} MP · ${shot.has_mask ? "has a mask" : "no mask"}</span></div>
       <textarea data-cap="${i}" spellcheck="false">${esc(shot.caption)}</textarea>
       <div class="actions">
@@ -905,7 +912,20 @@ function showLibrary() {
   $("view-editor").hidden = true;
   $("view-library").hidden = false;
   editorName = null;
+  expandedStem = "";
   renderCards();
+}
+function toggleImageExpand(index) {
+  const d = datasetByName(editorName);
+  const shot = d && d.shots && d.shots[index];
+  if (!shot) return;
+  expandedStem = expandedStem === shot.stem ? "" : shot.stem;
+  document.querySelectorAll("#grid .pic.expanded").forEach((card) => card.classList.remove("expanded"));
+  if (!expandedStem) return;
+  const card = document.querySelector(`#grid .pic[data-shot="${index}"]`);
+  if (!card) return;
+  card.classList.add("expanded");
+  card.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 async function openEditor(name) {
   editorName = name;
@@ -935,8 +955,28 @@ function setToolStatus(text) {
   if (!el) return;
   el.textContent = text || "";
 }
+async function refreshShotCaptions() {
+  if (!editorName) return;
+  const current = datasetByName(editorName);
+  if (!current || !current.shots) return;
+  const detail = await api(`/api/datasets/${encodeURIComponent(editorName)}`);
+  const byStem = new Map((detail.shots || []).map((shot) => [shot.stem, shot]));
+  let changed = false;
+  current.shots.forEach((shot, i) => {
+    const fresh = byStem.get(shot.stem);
+    if (!fresh || shot.caption === fresh.caption) return;
+    shot.caption = fresh.caption || "";
+    const box = document.querySelector(`#grid textarea[data-cap="${i}"]`);
+    if (box && document.activeElement !== box) box.value = shot.caption;
+    clearTimeout(captionTimers.get(`${editorName}/${shot.stem}`));
+    captionTimers.delete(`${editorName}/${shot.stem}`);
+    changed = true;
+  });
+  if (changed) captionEpoch += 1;
+}
 function pollTool(kind, job, label) {
   clearInterval(toolTimer);
+  let seenDone = -1;
   const tick = async () => {
     try {
       const status = await api(`/api/datasets/jobs/${kind}`);
@@ -945,7 +985,19 @@ function pollTool(kind, job, label) {
       if (maskStatus) maskStatus.textContent = message;
       const audioStatus = kind === "audio" ? $("audio-status") : null;
       if (audioStatus) audioStatus.textContent = message;
-      if (status.state === "running") { setToolStatus(message); return; }
+      const capStatus = kind === "captions" ? $("cap-status") : null;
+      if (capStatus && status.state === "running" && status.total) {
+        capStatus.textContent = `${message} (${status.done} of ${status.total})`;
+      }
+      if (status.state === "running") {
+        setToolStatus(message);
+        const done = Number(status.done) || 0;
+        if ((kind === "captions" || kind === "audio") && done > seenDone) {
+          seenDone = done;
+          await refreshShotCaptions();
+        }
+        return;
+      }
       clearInterval(toolTimer);
       toolTimer = null;
       if (status.state === "error") {
@@ -967,6 +1019,7 @@ function pollTool(kind, job, label) {
   };
   if (job.state !== "running") { tick(); return; }
   toolTimer = setInterval(tick, 800);
+  tick();
 }
 async function runCaptions(onlyMissing, stems) {
   const d = datasetByName(editorName);
@@ -975,6 +1028,8 @@ async function runCaptions(onlyMissing, stems) {
   if (!model.id) { toast("Choose a caption model first."); return; }
   if (!model.available) { toast(model.detail || `${model.label} is not built yet.`); return; }
   try {
+    captionEpoch += 1;
+    clearCaptionTimers(d.name);
     const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/captions`, {
       method: "POST",
       body: {
@@ -2241,6 +2296,11 @@ $("clip-preview").addEventListener("ended", stopClipPreview);
 $("grid").addEventListener("click", async (event) => {
   const d = datasetByName(editorName);
   if (!d || !d.shots) return;
+  const expand = event.target.closest("[data-expand]");
+  if (expand) {
+    toggleImageExpand(Number(expand.dataset.expand));
+    return;
+  }
   const recap = event.target.closest("[data-recap]");
   const mask = event.target.closest("[data-mask]");
   const remove = event.target.closest("[data-remove]");
@@ -2403,6 +2463,8 @@ function openCaptions(stem) {
     readCaptionForm();
     if (!captionSettings.trigger) { toast("Enter a trigger word."); return; }
     try {
+      captionEpoch += 1;
+      clearCaptionTimers(d.name);
       await api(`/api/datasets/${encodeURIComponent(d.name)}/captions`, {
         method: "POST",
         body: { static: true, trigger: captionSettings.trigger, only_missing: !captionSettings.overwrite, model: captionerId, task: "Caption", stems: shot ? [shot.stem] : [] },
