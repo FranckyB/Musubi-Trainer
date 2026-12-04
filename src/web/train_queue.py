@@ -275,6 +275,12 @@ class TrainQueue:
         )
         return {"file": output.name}
 
+    def output_folder(self, name: str) -> Path:
+        """Absolute LoRA output folder for a job (created if missing)."""
+        folder = self._output_dir(name)
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder.resolve()
+
     def _output_dir(self, name: str) -> Path:
         stored = self._read(name)
         raw = stored.get("output_dir") or ""

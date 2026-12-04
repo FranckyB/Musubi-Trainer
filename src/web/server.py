@@ -25,6 +25,7 @@ from .caption_prefs import default_model, read_choices, store_choices
 from ..dataset_masks import KINDS, generate_masks, training_images
 from .model_settings import browse_directory, read_model_settings, scan_model_paths, write_model_settings
 from .native_pick import NativePickUnavailable, pick_path
+from .reveal import RevealUnavailable, open_in_file_manager
 from .train_queue import TrainQueue
 from .train_view import machine_status
 from .duplicates import find_duplicates, move_duplicates
@@ -632,6 +633,15 @@ class TrainerHandler(BaseHTTPRequestHandler):
             app.queue.delete_job(str(body.get("name", "")))
             self._json(200, {"ok": True})
             return
+        if method == "POST" and parts == ["api", "jobs", "open-output"]:
+            body = self._body()
+            try:
+                self._json(200, open_in_file_manager(app.queue.output_folder(str(body.get("name", "")))))
+            except RevealUnavailable as exc:
+                self._json(503, {"error": str(exc)})
+            except FileNotFoundError as exc:
+                self._json(404, {"error": str(exc)})
+            return
         if method == "POST" and parts == ["api", "jobs", "stop-one"]:
             body = self._body()
             self._json(200, app.queue.stop_one(str(body.get("name", ""))))
@@ -709,6 +719,17 @@ class TrainerHandler(BaseHTTPRequestHandler):
             return
         if method == "GET" and len(parts) == 3 and parts[:2] == ["api", "datasets"]:
             self._json(200, dataset_detail(app.datasets_root, parts[2]))
+            return
+        if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "open":
+            folder = dataset_dir(app.datasets_root, parts[2])
+            if not folder.is_dir():
+                raise DatasetError("Dataset folder not found.", 404)
+            try:
+                self._json(200, open_in_file_manager(folder))
+            except RevealUnavailable as exc:
+                self._json(503, {"error": str(exc)})
+            except FileNotFoundError as exc:
+                self._json(404, {"error": str(exc)})
             return
         if method == "GET" and parts[:3] == ["api", "datasets", "jobs"] and len(parts) == 4:
             kind = {"masks": "mask", "captions": "caption", "audio": "audio"}.get(parts[3], "")
