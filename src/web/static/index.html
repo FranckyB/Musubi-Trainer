@@ -49,7 +49,6 @@
     border-bottom: 1px solid var(--line);
     background: #20242a;
   }
-  .toolbar .toolbar-title { color: var(--muted); font-size: 12px; font-weight: 500; white-space: nowrap; margin-right: 2px; }
   .toolbar .tool-btn, .toolbar .icon-btn, .toolbar .start { flex: 0 0 auto; }
   .dataset-scroll { flex: 1; min-height: 120px; overflow: auto; padding: 12px 14px 14px; }
   .cards { display: flex; flex-wrap: wrap; gap: 16px; align-content: flex-start; }
@@ -185,7 +184,7 @@
   .clip-face { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
   .clip-face:hover, .clip-face:focus-visible, .clip-face.playing { box-shadow: inset 0 0 0 2px var(--blue-2); }
   .clip-face canvas, .clip-face video { pointer-events: none; }
-  .clip-menu { position: fixed; z-index: 8; min-width: 196px; background: #2b3038; border: 1px solid #454c57; box-shadow: var(--shadow); padding: 4px 0; }
+  .clip-menu { position: fixed; z-index: 9; min-width: 196px; background: #2b3038; border: 1px solid #454c57; box-shadow: var(--shadow); padding: 4px 0; }
   .clip-menu[hidden] { display: none; }
   .clip-menu button { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 0; padding: 6px 16px; color: #f2f4f7; }
   .clip-menu button:hover:not(:disabled) { background: #3c4654; }
@@ -432,12 +431,6 @@
     .modal.job .job-name-row .multi { white-space: normal; }
   }
   .dset-row .field input { width: 100%; }
-  .job-menu { position: fixed; z-index: 9; min-width: 220px; background: #e8eaed; border: 1px solid #b8bec7; box-shadow: var(--shadow); padding: 4px 0; color: #111; }
-  .job-menu[hidden] { display: none; }
-  .job-menu button { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 0; padding: 6px 16px; color: #111; }
-  .job-menu button:hover:not(:disabled) { background: #c8d6ea; }
-  .job-menu button:disabled { color: #888; }
-  .job-menu hr { border: 0; border-top: 1px solid #b8bec7; margin: 4px 0; }
   .run-card { margin: 0 14px 8px; padding: 10px 12px; background: #1c2026; border: 1px solid var(--line); border-radius: 8px; }
   .run-head { display: flex; align-items: baseline; gap: 10px; }
   .run-head strong { font-size: 13px; }
@@ -474,7 +467,6 @@
 
   <section class="view" id="view-library">
     <div class="toolbar">
-      <span class="toolbar-title" id="dataset-count"></span>
       <button class="icon-btn" id="refresh" type="button" title="Rescan dataset folders">↻</button>
       <button class="tool-btn" id="select-all" type="button">Select all</button>
       <button class="tool-btn" id="archive" type="button">Archive datasets</button>
@@ -543,7 +535,7 @@
 </div>
 <div class="clip-menu" id="clip-menu" hidden></div>
 <div class="clip-menu" id="dataset-menu" hidden></div>
-<div class="job-menu" id="job-menu" hidden></div>
+<div class="clip-menu" id="job-menu" hidden></div>
 <audio id="clip-preview" preload="none"></audio>
 <div class="toast" id="toast" hidden></div>
 <script>
@@ -755,9 +747,6 @@ function statusClass(text) {
 }
 
 function renderCards() {
-  const count = $("dataset-count");
-  count.textContent = `(${datasets.length})`;
-  count.setAttribute("aria-label", `${datasets.length} datasets`);
   $("select-all").textContent = datasets.length && selected.size === datasets.length ? "Select none" : "Select all";
   const host = $("cards");
   if (!datasets.length) {
@@ -891,6 +880,12 @@ function hideDatasetMenu() {
   menu.hidden = true;
   menu.innerHTML = "";
 }
+function placeMenu(menu, event) {
+  menu.hidden = false;
+  const box = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(event.clientX, window.innerWidth - box.width - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(event.clientY, window.innerHeight - box.height - 8))}px`;
+}
 function showDatasetMenu(event, name) {
   event.preventDefault();
   hideJobMenu();
@@ -900,10 +895,7 @@ function showDatasetMenu(event, name) {
   renderCards();
   const menu = $("dataset-menu");
   menu.innerHTML = `<button type="button" data-dataset-action="open" data-name="${esc(name)}">Open Dataset</button>`;
-  menu.hidden = false;
-  const box = menu.getBoundingClientRect();
-  menu.style.left = `${Math.max(8, Math.min(event.clientX, window.innerWidth - box.width - 8))}px`;
-  menu.style.top = `${Math.max(8, Math.min(event.clientY, window.innerHeight - box.height - 8))}px`;
+  placeMenu(menu, event);
 }
 function showJobMenu(event, name) {
   event.preventDefault();
@@ -917,20 +909,12 @@ function showJobMenu(event, name) {
   menu.innerHTML = `
     <button type="button" data-job-action="open-output" data-name="${esc(name)}">Open output folder</button>
     <hr>
-    <button type="button" data-job-action="ema" data-name="${esc(name)}">LoRA Post-Hoc EMA Merge</button>
     <button type="button" data-job-action="hold" data-name="${esc(name)}" data-held="${job.hold ? "1" : "0"}" ${job.status === "done" ? "disabled" : ""}>${job.hold ? "Enable Job" : "Disable Job"}</button>
     <button type="button" data-job-action="stop" data-name="${esc(name)}">Stop Job</button>
     <hr>
     <button type="button" data-job-action="archive" data-name="${esc(name)}">Archive Job</button>
     <button type="button" data-job-action="delete" data-name="${esc(name)}">Delete Job</button>`;
-  menu.hidden = false;
-  const left = Math.min(event.clientX, window.innerWidth - 240);
-  const top = Math.min(event.clientY, window.innerHeight - 260);
-  menu.style.left = `${Math.max(8, left)}px`;
-  menu.style.top = `${Math.max(8, top)}px`;
-}
-function openMerge(name) {
-  openEmaDialog([name]);
+  placeMenu(menu, event);
 }
 function openEmaDialog(names) {
   if (!names.length) { toast("Select at least one job first."); return; }
@@ -2695,18 +2679,31 @@ async function openClipBench(shot) {
   loadMedia();
   clamp("start");
 }
+function datasetNameInvalid(raw, submit) {
+  const name = raw.trim();
+  if (!name) return submit || raw.length > 0;
+  return !/^[A-Za-z0-9_-]+$/.test(name);
+}
 function openCreateDataset() {
   openModal(`<h2>Create dataset</h2>
     <label class="field">Name<input id="new-name" type="text" autocomplete="off" spellcheck="false" placeholder="Ada"></label>
     <label class="field">Type<select id="new-media"><option value="image">Images</option><option value="audio">Audio</option><option value="video">Video</option></select></label>
-    <p class="note">Letters, numbers, _ and -. The folder is created under Datasets.</p>
+    <p class="note" id="new-name-hint" hidden>Letters, numbers, _ and -. The folder is created under Datasets.</p>
     <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="primary" id="modal-ok" type="button">Create</button></div>`, true);
   const input = $("new-name");
+  const hint = $("new-name-hint");
+  const refreshHint = (submit) => { hint.hidden = !datasetNameInvalid(input.value, submit); };
+  input.addEventListener("input", () => refreshHint(false));
   input.focus();
   input.addEventListener("keydown", (event) => { if (event.key === "Enter") $("modal-ok").click(); });
   $("modal-close").onclick = closeModal;
   $("modal-ok").onclick = async () => {
-    const name = $("new-name").value.trim();
+    const name = input.value.trim();
+    if (datasetNameInvalid(input.value, true)) {
+      refreshHint(true);
+      input.focus();
+      return;
+    }
     try {
       await api("/api/datasets", { method: "POST", body: { name, media: $("new-media").value } });
       closeModal();
@@ -3231,10 +3228,7 @@ function showClipMenu(event, shot) {
   menu.innerHTML = isVideoShot(shot)
     ? `${open}<hr>${command("Extract Audio", "extract")}<hr>${command("Delete", "delete")}`
     : `${open}<hr>${command("Transcribe", "transcribe")}${command("Normalize Gain", "normalize")}${command("Denoise", "denoise")}${command("Remove Music", "separate")}${command("Revert To Original", "revert", !shot.has_backup)}${command("Trim...", "trim")}${command("Auto-Split...", "split")}<hr>${command("Delete", "delete")}`;
-  menu.hidden = false;
-  const box = menu.getBoundingClientRect();
-  menu.style.left = `${Math.max(8, Math.min(event.clientX, window.innerWidth - box.width - 8))}px`;
-  menu.style.top = `${Math.max(8, Math.min(event.clientY, window.innerHeight - box.height - 8))}px`;
+  placeMenu(menu, event);
   menu.onclick = async (click) => {
     const picked = click.target.closest("[data-menu]");
     if (!picked || picked.disabled) return;
@@ -3522,7 +3516,6 @@ $("job-menu").addEventListener("click", async (event) => {
       toast(`Opened ${result.path || name}`);
       return;
     }
-    if (action === "ema") { await openMerge(name); return; }
     if (action === "hold") {
       await api("/api/jobs/hold", { method: "POST", body: { name, hold: button.dataset.held !== "1" } });
       await loadJobs();
@@ -3551,6 +3544,10 @@ $("job-menu").addEventListener("click", async (event) => {
 });
 document.addEventListener("click", (event) => {
   if (!$("job-menu").hidden && !event.target.closest("#job-menu")) hideJobMenu();
+});
+window.addEventListener("keydown", (event) => { if (event.key === "Escape") hideJobMenu(); });
+["clip-menu", "dataset-menu", "job-menu"].forEach((id) => {
+  $(id).addEventListener("contextmenu", (event) => event.preventDefault());
 });
 $("start").onclick = async () => {
   try {
