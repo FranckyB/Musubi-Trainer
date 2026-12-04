@@ -164,6 +164,8 @@ class ToolJobs:
     ) -> dict[str, object]:
         item = captioner_by_id(model_id) if not static else {"label": "Trigger word", "available": True}
         if not static:
+            if not str(model_id or "").strip():
+                raise DatasetError("Choose a caption model first.")
             if item is None:
                 raise DatasetError("Unknown caption model.")
             if not item["available"]:

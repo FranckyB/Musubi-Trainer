@@ -1,10 +1,13 @@
-"""Caption dialog choices, kept in settings so the next visit opens on them."""
+"""Caption dialog choices, kept in settings so the next visit opens on them.
+
+A model is never implied from disks full of training files. Opening Captions only
+restores a model the user already picked; otherwise the sheet waits for a choice.
+"""
 from __future__ import annotations
 
 import json
 
 from .. import app_settings
-from ..captioners.qwen_files import find_text_encoder
 
 CHOICES_KEY = "caption_choices"
 _TASKS = {
@@ -18,11 +21,8 @@ _TASKS = {
 
 
 def default_model() -> str:
-    if find_text_encoder("qwen3-vl-8b") is not None:
-        return "qwen3-vl-8b"
-    if find_text_encoder("qwen3-vl-4b") is not None:
-        return "qwen3-vl-4b"
-    return "florence-promptgen"
+    """No implied captioner. Qwen is only used after the user picks it."""
+    return ""
 
 
 def normalize_choices(raw: object) -> dict[str, object]:
@@ -54,16 +54,12 @@ def read_choices(settings: dict[str, str] | None = None) -> dict[str, object]:
     except json.JSONDecodeError:
         parsed = {}
     choices = normalize_choices(parsed)
-    if not choices["model"]:
-        choices["model"] = default_model()
-    if not choices["task"]:
+    if choices["model"] and not choices["task"]:
         choices["task"] = "Detailed" if str(choices["model"]).startswith("qwen3-vl") else ""
     return choices
 
 
 def store_choices(settings: dict[str, str], raw: object) -> dict[str, object]:
     choices = normalize_choices(raw)
-    if not choices["model"]:
-        choices["model"] = default_model()
     settings[CHOICES_KEY] = json.dumps(choices)
     return choices

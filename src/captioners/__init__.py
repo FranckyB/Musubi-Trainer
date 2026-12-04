@@ -54,6 +54,11 @@ CAPTIONERS: tuple[dict[str, object], ...] = (
 
 
 def list_captioners() -> list[dict[str, object]]:
+    """Describe captioners without loading weights, processors, or torch.
+
+    Qwen detail text may look for a text-encoder *path* on disk. That is a
+    filename check only; it must not download, import transformers, or init CUDA.
+    """
     from .qwen_files import find_text_encoder
 
     listed: list[dict[str, object]] = []
@@ -65,7 +70,7 @@ def list_captioners() -> list[dict[str, object]]:
             if found is not None:
                 row["detail"] = f"Uses {found.name}, the text encoder already on disk."
             else:
-                row["detail"] = "No text encoder of this size is set. The Instruct checkpoint downloads the first time."
+                row["detail"] = "No text encoder of this size is set. The Instruct checkpoint downloads the first time you caption."
         listed.append(row)
     return listed
 

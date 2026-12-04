@@ -2,14 +2,17 @@
 
 Captioning uses that file. A 4B or 8B ``.safetensors`` from Settings, or one sitting
 in the text-encoder folder, is the same checkpoint the trainer conditions on.
+
+Finding a file on disk must stay light: the Captions sheet and ``/api/captioners`` call
+``find_text_encoder`` only to show a hint. Torch stays out of that path so opening the
+sheet does not init CUDA/triton or pull transformers.
 """
 from __future__ import annotations
 
 import json
 import os
 from pathlib import Path
-
-import torch
+from typing import Any
 
 from .. import app_settings
 
@@ -120,7 +123,7 @@ def find_text_encoder(model_id: str) -> Path | None:
     return min(found, key=_rank)
 
 
-def _quant_spec(tensor: torch.Tensor) -> dict[str, object]:
+def _quant_spec(tensor: Any) -> dict[str, object]:
     try:
         text = bytes(tensor.detach().cpu().contiguous().numpy()).decode("utf-8")
         spec = json.loads(text)
@@ -129,7 +132,9 @@ def _quant_spec(tensor: torch.Tensor) -> dict[str, object]:
     return spec if isinstance(spec, dict) else {}
 
 
-def _hadamard(size: int) -> torch.Tensor:
+def _hadamard(size: int) -> Any:
+    import torch
+
     if size < 4 or (size & (size - 1)) != 0:
         raise ValueError(f"ConvRot group size must be a power of 4, got {size}")
     block = torch.tensor(
@@ -142,7 +147,9 @@ def _hadamard(size: int) -> torch.Tensor:
     return matrix / (size**0.5)
 
 
-def _unrotate(weight: torch.Tensor, group_size: int) -> torch.Tensor:
+def _unrotate(weight: Any, group_size: int) -> Any:
+    import torch
+
     out_features, in_features = weight.shape
     if in_features % group_size != 0:
         raise ValueError(f"in_features {in_features} is not divisible by {group_size}")
@@ -152,7 +159,9 @@ def _unrotate(weight: torch.Tensor, group_size: int) -> torch.Tensor:
     return rotated.reshape(out_features, in_features)
 
 
-def _dequantize(weight: torch.Tensor, scale: torch.Tensor, spec: dict[str, object]) -> torch.Tensor:
+def _dequantize(weight: Any, scale: Any, spec: dict[str, object]) -> Any:
+    import torch
+
     factor = scale.to(dtype=torch.float32)
     if factor.ndim == 1 and weight.ndim == 2 and factor.shape[0] == weight.shape[0]:
         factor = factor[:, None]
@@ -177,8 +186,9 @@ def _hf_key(key: str) -> str:
     return key
 
 
-def load_state_dict(path: Path) -> dict[str, torch.Tensor]:
+def load_state_dict(path: Path) -> dict[str, Any]:
     """Read a ComfyUI or Hugging Face Qwen3-VL file and drop its quantization keys."""
+    import torch
     from safetensors.torch import load_file
 
     raw = load_file(str(path))
@@ -187,7 +197,7 @@ def load_state_dict(path: Path) -> dict[str, torch.Tensor]:
         for key, value in raw.items()
         if key.endswith(".comfy_quant")
     }
-    weights: dict[str, torch.Tensor] = {}
+    weights: dict[str, Any] = {}
     for key, value in raw.items():
         if key.endswith(".comfy_quant") or key.endswith(".weight_scale"):
             continue

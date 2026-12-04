@@ -764,13 +764,22 @@ async function openRestoreJobs() {
   };
 }
 
-function captioner() { return captioners.find((item) => item.id === captionerId) || captioners[0] || { id: "", label: "Caption model", tasks: ["Caption"], available: false, detail: "" }; }
+function captioner() { return captioners.find((item) => item.id === captionerId) || { id: "", label: "Caption model", tasks: [], available: false, detail: "" }; }
 function fillCaptionTasks(selectedTask) {
   const select = $("caption-task");
   if (!select) return;
   const model = captioner();
-  const tasks = model.tasks || ["Caption"];
+  const tasks = model.tasks || [];
+  if (!tasks.length) {
+    select.innerHTML = `<option value="">Choose a model first</option>`;
+    return;
+  }
   select.innerHTML = tasks.map((task) => `<option ${task === selectedTask ? "selected" : ""}>${esc(task)}</option>`).join("");
+}
+function syncCaptionRunEnabled() {
+  const run = $("cap-run");
+  if (!run) return;
+  run.disabled = !captionerId;
 }
 function modelState(id) {
   const components = modelCatalog[id] || [];
@@ -960,6 +969,7 @@ async function runCaptions(onlyMissing, stems) {
   const d = datasetByName(editorName);
   const model = captioner();
   if (!d) return;
+  if (!model.id) { toast("Choose a caption model first."); return; }
   if (!model.available) { toast(model.detail || `${model.label} is not built yet.`); return; }
   try {
     const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/captions`, {
@@ -2218,6 +2228,10 @@ $("grid").addEventListener("click", async (event) => {
       const shot = d.shots[Number(recap.dataset.recap)];
       if (!shot) return;
       openCaptions(shot.stem);
+      if (!captionerId) {
+        toast("Choose a caption model, then Caption.");
+        return;
+      }
       await runCaptions(false, [shot.stem]);
       return;
     }
@@ -2284,7 +2298,8 @@ function rememberCaptions() {
   }, 250);
 }
 function captionModelOptions() {
-  return captioners.map((item) => `<option value="${esc(item.id)}" ${item.id === captionerId ? "selected" : ""}>${esc(item.label)}</option>`).join("");
+  const blank = `<option value="" ${captionerId ? "" : "selected"}>Choose a model…</option>`;
+  return blank + captioners.map((item) => `<option value="${esc(item.id)}" ${item.id === captionerId ? "selected" : ""}>${esc(item.label)}</option>`).join("");
 }
 function openCaptions(stem) {
   const d = datasetByName(editorName);
@@ -2293,7 +2308,7 @@ function openCaptions(stem) {
   const shot = target ? (d.shots || []).find((item) => item.stem === target) : null;
   if (!captionSettings.trigger) captionSettings.trigger = d.trigger || "";
   openModal(`<h2>Captions</h2>
-    <p class="note">${esc(shot ? shot.file : d.name)}. The model stays loaded until you unload it, so the next picture is faster.</p>
+    <p class="note">${esc(shot ? shot.file : d.name)}. Nothing downloads until you choose a model and start captioning. After that, the model stays loaded until you unload it.</p>
     <label class="field">Trigger word<input id="cap-trigger" type="text" value="${esc(captionSettings.trigger)}" placeholder="Put at the start of every caption"></label>
     <label class="field" style="margin-top:8px">Model<select id="caption-model">${captionModelOptions()}</select></label>
     <p class="hint" id="caption-model-hint"></p>
@@ -2312,12 +2327,13 @@ function openCaptions(stem) {
     <p class="note" id="cap-status">No model is running.</p>`, "sheet");
   fillCaptionTasks(captionSettings.task);
   const modelHint = $("caption-model-hint");
-  if (modelHint) modelHint.textContent = captioner().detail || "";
-  const keepChoice = () => { readCaptionForm(); };
+  if (modelHint) modelHint.textContent = captioner().detail || (captionerId ? "" : "Pick a model. Weights download only when captioning starts.");
+  syncCaptionRunEnabled();
+  const keepChoice = () => { readCaptionForm(); syncCaptionRunEnabled(); };
   $("caption-model").onchange = () => {
     captionerId = $("caption-model").value;
     fillCaptionTasks(captionSettings.task);
-    if (modelHint) modelHint.textContent = captioner().detail || "";
+    if (modelHint) modelHint.textContent = captioner().detail || (captionerId ? "" : "Pick a model. Weights download only when captioning starts.");
     keepChoice();
   };
   $("caption-task").onchange = keepChoice;
@@ -2336,6 +2352,7 @@ function openCaptions(stem) {
   }, 800);
   $("cap-run").onclick = async () => {
     readCaptionForm();
+    if (!captionerId) { toast("Choose a caption model first."); return; }
     try {
       await runCaptions(!captionSettings.overwrite, shot ? [shot.stem] : undefined);
       status.textContent = "Captioning…";
@@ -2973,7 +2990,8 @@ async function boot() {
     if (kinds.kinds?.length) KINDS = kinds.kinds;
     const saved = caps.choices || {};
     const known = captioners.some((item) => item.id === saved.model);
-    captionerId = known ? saved.model : (caps.default_model || (captioners[0] && captioners[0].id) || "");
+    // Only restore a model the user already picked. Never imply Qwen/Florence from disk.
+    captionerId = known ? saved.model : "";
     captionSettings.task = saved.task || "";
     captionSettings.maxTokens = Number(saved.max_tokens) || 256;
     captionSettings.overwrite = !!saved.overwrite;
