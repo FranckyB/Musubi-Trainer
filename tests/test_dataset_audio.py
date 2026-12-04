@@ -12,6 +12,7 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
+from src import dataset_audio
 from src.dataset_audio import (
     apply_tool,
     denoise_limit_db,
@@ -22,6 +23,7 @@ from src.dataset_audio import (
     probe_audio,
     revert_clip,
     revert_dataset,
+    transcribe_clip,
     waveform_peaks,
 )
 
@@ -203,3 +205,52 @@ class PhraseSplitTests(unittest.TestCase):
         self.assertEqual(len(segments), 1)
         self.assertEqual(segments[0][2], "one two")
         self.assertGreater(segments[0][1] - segments[0][0], 10)
+
+
+class WhisperDeviceTests(unittest.TestCase):
+    def tearDown(self) -> None:
+        dataset_audio._WHISPER = None
+        dataset_audio._WHISPER_DEVICE = ""
+        dataset_audio._WHISPER_CPU = False
+
+    def _clip(self) -> Path:
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
+        wav = folder / "take.wav"
+        wav.write_bytes(b"RIFF")
+        return wav
+
+    def _model(self, devices: list[str], fail_cuda: BaseException | None):
+        class FakeModel:
+            def __init__(self, *_args, **kwargs):
+                devices.append(str(kwargs.get("device")))
+                if kwargs.get("device") == "cuda" and fail_cuda is not None:
+                    raise fail_cuda
+
+            def transcribe(self, *_args, **_kwargs):
+                return [mock.Mock(text="hello there")], None
+
+        return mock.Mock(WhisperModel=FakeModel)
+
+    def test_missing_cublas_uses_the_cpu(self) -> None:
+        wav = self._clip()
+        devices: list[str] = []
+        fake = self._model(devices, RuntimeError("Library libcublas.so.12 is not found or cannot be loaded"))
+        with mock.patch.object(dataset_audio, "_cuda", return_value=True), \
+             mock.patch.object(dataset_audio, "workspace_root", return_value=wav.parent), \
+             mock.patch.dict(sys.modules, {"faster_whisper": fake}):
+            transcribe_clip(wav, "English")
+        self.assertEqual(devices, ["cuda", "cpu"])
+        self.assertEqual(wav.with_suffix(".txt").read_text(encoding="utf-8"), "hello there")
+        self.assertEqual(dataset_audio._WHISPER_DEVICE, "cpu")
+
+    def test_a_real_cuda_error_is_not_retried_on_cpu(self) -> None:
+        wav = self._clip()
+        devices: list[str] = []
+        fake = self._model(devices, RuntimeError("CUDA out of memory"))
+        with mock.patch.object(dataset_audio, "_cuda", return_value=True), \
+             mock.patch.object(dataset_audio, "workspace_root", return_value=wav.parent), \
+             mock.patch.dict(sys.modules, {"faster_whisper": fake}):
+            with self.assertRaises(RuntimeError):
+                transcribe_clip(wav, "English")
+        self.assertEqual(devices, ["cuda"])

@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 import array
+import ctypes
+import importlib.util
 import os
 import re
 import shutil
@@ -47,6 +49,8 @@ Stop = Callable[[], bool]
 Progress = Callable[[int, int, str], None]
 
 _WHISPER = None
+_WHISPER_DEVICE = ""
+_WHISPER_CPU = False
 
 
 def ffmpeg_executable() -> str:
@@ -486,27 +490,91 @@ def normalize_clip(source: Path, dest: Path, probe: dict[str, object]) -> None:
     ])
 
 
+def _cuda_library_error(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return "cublas" in text or "cudnn" in text or "cannot be loaded" in text
+
+
+def _preload_cuda_libs() -> None:
+    """Load libcublas.so.12 from the installed wheels before ctranslate2 asks for it."""
+    names = ("libcublas.so.12", "libcublasLt.so.12", "libcudnn.so.9")
+    roots: list[Path] = []
+    for package in ("nvidia.cublas", "nvidia.cudnn", "nvidia.cuda_runtime"):
+        spec = importlib.util.find_spec(package)
+        if spec is None or not spec.submodule_search_locations:
+            continue
+        for folder in spec.submodule_search_locations:
+            lib = Path(folder) / "lib"
+            if lib.is_dir():
+                roots.append(lib)
+    for soname in names:
+        for root in roots:
+            path = root / soname
+            if not path.is_file():
+                continue
+            try:
+                ctypes.CDLL(str(path), mode=ctypes.RTLD_GLOBAL)
+            except OSError:
+                continue
+            break
+
+
 def _whisper():
-    global _WHISPER
-    if _WHISPER is None:
+    global _WHISPER, _WHISPER_DEVICE, _WHISPER_CPU
+    if _WHISPER is not None:
+        return _WHISPER
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError as exc:
+        raise RuntimeError("faster-whisper is not installed. Run Setup and start the app again.") from exc
+    folder = workspace_root() / "Models" / "faster-whisper"
+    folder.mkdir(parents=True, exist_ok=True)
+    if _cuda() and not _WHISPER_CPU:
         try:
-            from faster_whisper import WhisperModel
-        except ImportError as exc:
-            raise RuntimeError("faster-whisper is not installed. Run Setup and start the app again.") from exc
-        cuda = _cuda()
-        folder = workspace_root() / "Models" / "faster-whisper"
-        folder.mkdir(parents=True, exist_ok=True)
-        _WHISPER = WhisperModel(
-            WHISPER_MODEL,
-            device="cuda" if cuda else "cpu",
-            compute_type="float16" if cuda else "int8",
-            download_root=str(folder),
-        )
+            _preload_cuda_libs()
+            _WHISPER = WhisperModel(
+                WHISPER_MODEL,
+                device="cuda",
+                compute_type="float16",
+                download_root=str(folder),
+            )
+            _WHISPER_DEVICE = "cuda"
+            return _WHISPER
+        except Exception as exc:
+            if not _cuda_library_error(exc):
+                raise
+    _WHISPER_CPU = True
+    _WHISPER = WhisperModel(
+        WHISPER_MODEL,
+        device="cpu",
+        compute_type="int8",
+        download_root=str(folder),
+    )
+    _WHISPER_DEVICE = "cpu"
     return _WHISPER
 
 
+def _drop_cuda_whisper(exc: BaseException) -> bool:
+    global _WHISPER, _WHISPER_DEVICE, _WHISPER_CPU
+    if _WHISPER_DEVICE != "cuda" or not _cuda_library_error(exc):
+        return False
+    _WHISPER = None
+    _WHISPER_DEVICE = ""
+    _WHISPER_CPU = True
+    return True
+
+
+def _transcribe(path: Path, **kwargs):
+    try:
+        return _whisper().transcribe(str(path), **kwargs)
+    except Exception as exc:
+        if not _drop_cuda_whisper(exc):
+            raise
+        return _whisper().transcribe(str(path), **kwargs)
+
+
 def transcribe_clip(path: Path, language: str) -> None:
-    segments, _info = _whisper().transcribe(str(path), language=language_code(language), vad_filter=False)
+    segments, _info = _transcribe(path, language=language_code(language), vad_filter=False)
     text = " ".join(segment.text.strip() for segment in segments).strip()
     path.with_suffix(".txt").write_text(text, encoding="utf-8")
 
@@ -619,8 +687,8 @@ def phrase_segments(
 
 
 def _word_rows(path: Path, language: str) -> list[dict[str, object]]:
-    segments, _info = _whisper().transcribe(
-        str(path),
+    segments, _info = _transcribe(
+        path,
         language=language_code(language),
         word_timestamps=True,
         vad_filter=False,

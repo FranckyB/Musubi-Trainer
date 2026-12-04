@@ -111,6 +111,16 @@ class DatasetApiTests(unittest.TestCase):
         self.assertEqual(read_media(reel), "video")
         self.assertEqual(read_media(self.root / "Ada"), "image")
 
+    def test_audio_card_points_at_the_first_clip(self) -> None:
+        voice = self.root / "Voice"
+        voice.mkdir()
+        (voice / "b.wav").write_bytes(b"RIFF")
+        (voice / "a.wav").write_bytes(b"RIFF")
+        summary = summarize(voice)
+        self.assertEqual(summary["media"], "audio")
+        self.assertEqual(summary["preview"], "a")
+        self.assertEqual(summary["thumb"], "")
+
     def test_add_files_keeps_only_the_dataset_type(self) -> None:
         create_dataset(self.root, "Voice", "audio")
         saved = add_files(self.root, "Voice", [("take.wav", b"RIFF"), ("photo.png", b"nope"), ("../escape.wav", b"no")])
@@ -154,3 +164,7 @@ class DatasetApiTests(unittest.TestCase):
             captioners = json.loads(response.read().decode("utf-8"))["captioners"]
         self.assertTrue(any(item["id"] == "florence-promptgen" and item["available"] for item in captioners))
         self.assertTrue(any(item["id"] == "joycaption" and item["available"] for item in captioners))
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/mask-toggle.png") as response:
+            icon = response.read()
+        self.assertEqual(response.headers.get("Content-Type"), "image/png")
+        self.assertTrue(icon.startswith(b"\x89PNG"))
