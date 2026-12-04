@@ -608,6 +608,13 @@ class TrainerHandler(BaseHTTPRequestHandler):
             body = self._body()
             self._json(200, {"job": app.queue.hold(str(body.get("name", "")), bool(body.get("hold", True)))})
             return
+        if method == "POST" and parts == ["api", "jobs", "reorder"]:
+            body = self._body()
+            names = body.get("names", [])
+            if not isinstance(names, list):
+                raise DatasetError("Expected a list of jobs.")
+            self._json(200, {"jobs": app.queue.reorder([str(item) for item in names])})
+            return
         if method == "POST" and parts == ["api", "jobs", "delete"]:
             body = self._body()
             app.queue.delete_job(str(body.get("name", "")))

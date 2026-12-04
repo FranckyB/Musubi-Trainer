@@ -201,6 +201,14 @@ class TrainQueue:
         self._save_order([str(job["name"]) for job in self.list_jobs()])
         return restored
 
+    def reorder(self, names: list[str]) -> list[dict[str, object]]:
+        current = [str(job["name"]) for job in self.list_jobs()]
+        wanted = [str(name).strip() for name in names if str(name).strip()]
+        if sorted(wanted) != sorted(current):
+            raise DatasetError("Queue order must list every current job once.")
+        self._save_order(wanted)
+        return self.list_jobs()
+
     def stop_one(self, name: str) -> dict[str, object]:
         with self._lock:
             if self._state == "running" and self._name == name:
@@ -486,6 +494,13 @@ class TrainQueue:
         with self._lock:
             if name and name == self._name and self._state == "running":
                 status = "running"
+        thumb = ""
+        if names:
+            from .datasets import summarize
+
+            folder = self.datasets_root / names[0]
+            if folder.is_dir():
+                thumb = str(summarize(folder).get("thumb") or "")
         return {
             "name": name,
             "datasets": names,
@@ -493,6 +508,7 @@ class TrainQueue:
             "masked": str(raw.get("masked_loss") or "0") == "1",
             "status": status,
             "hold": str(raw.get("hold") or "0") == "1" or status == "paused",
+            "thumb": thumb,
         }
 
 
