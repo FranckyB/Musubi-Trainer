@@ -122,7 +122,9 @@ def _sd_scripts_dataset_config(dataset_config: Path, logger: Callable[[str], Non
         return dataset_config, False
 
     general = parsed.get("general") if isinstance(parsed.get("general"), dict) else {}
-    groups: list[tuple[str, list[tuple[str, int, Path | None]]]] = []
+    # cache_directory is kept on the launcher toml so a rerun can clear it.
+    # sd-scripts rejects that key, so the file it loads does not include it.
+    groups: list[list[tuple[str, int, Path | None]]] = []
     saw_image_dir = False
     link_root = dataset_config.parent / "sd_train_images"
     image_index = 0
@@ -153,13 +155,12 @@ def _sd_scripts_dataset_config(dataset_config: Path, logger: Callable[[str], Non
             image_index += 1
             rows.append((training_dir, repeats, mask_dir))
         if rows:
-            cache_directory = str(entry.get("cache_directory") or "").strip()
-            groups.append((cache_directory, rows))
+            groups.append(rows)
 
     if not saw_image_dir or not groups:
         return dataset_config, False
 
-    covered = all(mask_dir is not None for _cache, rows in groups for _image_dir, _repeats, mask_dir in rows)
+    covered = all(mask_dir is not None for rows in groups for _image_dir, _repeats, mask_dir in rows)
     choice = masked_choice()
     if choice is False:
         masked = False
@@ -187,10 +188,8 @@ def _sd_scripts_dataset_config(dataset_config: Path, logger: Callable[[str], Non
                 lines.append(f"{key} = {_toml_scalar(value)}")
         lines.append("")
 
-    for cache_directory, rows in groups:
+    for rows in groups:
         lines.append("[[datasets]]")
-        if cache_directory:
-            lines.append(f"cache_directory = {_toml_scalar(cache_directory)}")
         for image_dir, repeats, mask_dir in rows:
             lines.append("  [[datasets.subsets]]")
             lines.append(f"  image_dir = {_toml_scalar(image_dir)}")
