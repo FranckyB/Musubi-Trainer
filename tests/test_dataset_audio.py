@@ -149,8 +149,39 @@ class RevertTests(unittest.TestCase):
                 progress=lambda _done, _total, line: notes.append(line),
             )
         self.assertEqual(outcome["changed"], 1)
+        self.assertEqual(outcome["skipped"], 0)
         self.assertEqual(outcome["errors"], 0)
         self.assertEqual((self.dataset / "audio_input_chunk_003_chunk_001.txt").read_text(encoding="utf-8"), "hello there")
+
+    def test_transcribe_skips_existing_captions_unless_overwrite(self) -> None:
+        clip = self.dataset / "take.wav"
+        clip.write_bytes(b"ORIGINAL")
+        clip.with_suffix(".txt").write_text("keep me", encoding="utf-8")
+        called: list[str] = []
+
+        def transcribe(path: Path, language: str) -> None:
+            called.append(language)
+            path.with_suffix(".txt").write_text("new text", encoding="utf-8")
+
+        with mock.patch("src.dataset_audio.transcribe_clip", side_effect=transcribe):
+            skipped = apply_tool(
+                self.dataset, lambda _line: None, lambda: False,
+                tool="transcribe", language="English", overwrite=False,
+            )
+        self.assertEqual(skipped["changed"], 0)
+        self.assertEqual(skipped["skipped"], 1)
+        self.assertEqual(called, [])
+        self.assertEqual(clip.with_suffix(".txt").read_text(encoding="utf-8"), "keep me")
+
+        with mock.patch("src.dataset_audio.transcribe_clip", side_effect=transcribe):
+            replaced = apply_tool(
+                self.dataset, lambda _line: None, lambda: False,
+                tool="transcribe", language="English", overwrite=True,
+            )
+        self.assertEqual(replaced["changed"], 1)
+        self.assertEqual(replaced["skipped"], 0)
+        self.assertEqual(called, ["English"])
+        self.assertEqual(clip.with_suffix(".txt").read_text(encoding="utf-8"), "new text")
 
 
 class ProbeTests(unittest.TestCase):
