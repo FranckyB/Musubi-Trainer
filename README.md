@@ -19,7 +19,7 @@ The app is now job-first:
 
 - Multi-family support is now available.
 - Ongoing validation and quality-of-life updates continue across families.
-- Datasets should be prepared first (images). The app can auto-create missing caption `.txt` files.
+- Datasets should be prepared first (images). The web app creates empty `.txt` files for missing captions.
 
 ## Highlights
 
@@ -33,16 +33,42 @@ The app is now job-first:
 - Edit jobs in place and re-evaluate status from current outputs + new target steps
 - Queue continues after failures and shows end-of-run summary
 - In-progress Start button with click-to-cancel confirmation
-- LoRA Post-Hoc EMA merge actions (job context + standalone merge tool)
+- EMA merge for selected jobs from the queue toolbar
+- With one job selected, Post-Hoc EMA lists numbered checkpoints for individual selection (all
+  selected initially); finished LoRAs and earlier merges are excluded. At least two are required.
+  Click a row to toggle it, or hold the mouse button and drag across rows to select or deselect
+  several at once. Focused rows also toggle with Space or Enter; no checkbox targeting is needed.
+  The dialog grows with the list up to the viewport height. Multiple selected jobs retain batch merging.
+- Web EMA uses the configured Musubi checkout and trainer Python, just like desktop, including for
+  MOSS/SDXL jobs. Install/configure Musubi under Settings → General even when training with sd-scripts.
 - Settings persistence in `src/settings.json`
 
 ## How It Works
+
+Browser disconnects during responses (for example, refreshing while GPU metrics are polling)
+are logged at debug level without retrying a response on the closed connection.
+Web notifications and activity messages also appear in the terminal that launched the app.
+Queue/tool progress, browser script errors, and HTTP errors are logged there too; unexpected
+server errors include their traceback. Routine polling requests are not logged.
 
 1. Create or import datasets under `Datasets`.
 2. Edit captions from dataset cards:
    - Double-click a dataset card to open the caption editor.
    - Right-click a dataset card and choose `Edit Dataset`.
 3. Caption text is auto-saved to matching `.txt` files (created automatically when missing).
+   **Re-caption** opens settings for one image and starts only when you choose Caption; it replaces
+   the existing caption unless **Add as another line** is selected. Batch captioning retains its
+   overwrite option.
+   Edit text previews show the revised caption once, with inserted or replaced words in bold white.
+   Duplicates uses compact grouped thumbnails: Keep images cannot be selected, while copies start
+   selected for moving outside training. Click or drag to adjust copies; Select all/none is below the list.
+   Right-click an image to create or clear its mask. The Masks tool can generate masks for the
+   dataset or clear all masks after confirmation. Single-image generation replaces its existing mask.
+   The Caption and Masks dialogs omit the activity log; Stop requests cancellation and closes the
+   dialog. A shared bottom status panel shows full training status on the front page and compact
+   activity in datasets, even after dialogs close. Show logs expands the combined application and
+   dataset-tool output; drag its resize handle (or use Up/Down keys) to adjust its height.
+   Running tools are reconnected after a page refresh.
 4. Create one or more jobs from datasets.
 5. Configure job-specific training options (steps, optimizer, learning rate, dim/alpha, flags), then save as a preset if desired.
 6. Reorder queue, pause/enable jobs, then press START QUEUE.
@@ -56,6 +82,75 @@ The app is now job-first:
 - If target steps are increased later, a previously completed job can become `resume`.
 - `Fix LoRA Names` appears only for `broken` jobs.
 - Extra merged files no longer force `broken` when expected job artifacts are present.
+- Right-click a job to edit or duplicate it, clear its caches, or reset it for a fresh run.
+- Reset removes that job's output, caches, logs, and progress; it keeps its settings. Maintenance actions cannot modify a running job and refuse nonstandard output locations.
+
+## Web training starting points
+
+Qwen3-VL captioning reuses local training text-encoder files when available. Quantized ConvRot
+weights are expanded to BF16 (they do not stay INT8 during inference); conversion runs on CUDA
+when available, otherwise CPU. An 8B captioner therefore needs substantially more VRAM than its
+INT8 file size. The first caption includes model loading; subsequent captions reuse the model.
+The backend logs load/preprocessing/generation times and device placement, including warnings
+when a downloaded checkpoint is automatically placed partly on CPU/disk. CPU image preprocessing
+is normal and does not imply the language model runs on CPU.
+
+Settings → Models shows **Ready** beside a family, even when collapsed, if at least one of its
+models has every required component configured and found on disk. Hover over Ready to see which
+models qualify. Create Job lists only those fully ready models, not models with just shared VAEs
+or text encoders. Editing an existing job retains its current model even if files are unavailable.
+Component labels use a compact type-and-name format, such as **Text Encoder - UMT5-XXL**.
+Manually entered or browsed paths are checked immediately without saving: any existing filename
+is accepted for the selected component; auto-download naming conventions are not required.
+A red **!** and red field border identify nonempty paths whose files cannot be found; hover over
+the indicator for details. The warning clears when a corrected path validates.
+Browse opens the nearest existing parent folder when a saved path is missing, with a notice
+explaining the fallback, so an invalid filename or moved folder does not block choosing a replacement.
+Z-Image requires its DiT, VAE, and Qwen3 text encoder. Auto-download provides all three.
+Because other models also use the filename `ae.safetensors`, scan only finds the Z-Image VAE
+in its own Models folder or the registered Hugging Face cache; browse to select other copies.
+
+Built-in profiles are starting points, not universally optimal settings. Existing jobs and user-saved
+presets are not migrated. New built-in profiles use the requested **dim 8 / alpha 8** baseline;
+increase capacity for complex concepts or styles (Krea 2's authors recommend 32/32).
+Create Job starts with **(Default)** as the first preset choice, using the model's recommended
+built-in starting profile (including dim/alpha 8/8), regardless of preferred or saved presets.
+Saved presets remain available by name; selecting one restores all its saved values.
+Selecting or reloading (Default) restores the recommended profile even when a saved preset has the
+same name as a built-in profile. Editing a job preserves its settings until a preset is applied.
+
+| Model family | Learning rate (AdamW8bit) | Timestep sampling | Loss weighting / shift |
+|---|---|---|---|
+| SDXL / Pony / Illustrious | `1e-4` | SDXL diffusion trainer | Not flow matching |
+| FLUX.2 dev / Klein variants | `1e-4` | `flux2_shift` | `none`, resolution-dependent |
+| Krea 2 | `1e-4` | `krea2_shift` | `none`, resolution-dependent |
+| MOSS-Image | `1e-4` | `sigma` | `logit_normal`, shift `1`; launcher supplies logit mean `-1.09`, std `0.95` |
+| Wan variants | `2e-4` | `shift` | `none`, shift `3` as an experimental starting point |
+| Z-Image | `1e-4` | `shift` | `none`, shift `2` |
+| Qwen-Image / Edit / Layered | `5e-5` | `qwen_shift` | `none`, resolution-dependent |
+| MiniMax H3 | `1e-4` | `uniform` (required) | `none`, shift `1` (required) |
+| LTX 2.3 | Existing profiles retained | Not verified against this checkout | See note below |
+
+These settings follow the installed trainer guides:
+[sd-scripts SDXL](Trainers/sd-scripts/docs/sdxl_train_network.md),
+[MOSS-Image](Trainers/sd-scripts/docs/moss_image_train_network.md),
+[Musubi FLUX.2](Trainers/musubi-main/docs/flux_2.md),
+[Krea 2](Trainers/musubi-main/docs/krea2.md),
+[Wan](Trainers/musubi-main/docs/wan.md),
+[Z-Image](Trainers/musubi-main/docs/zimage.md),
+[Qwen-Image](Trainers/musubi-main/docs/qwen_image.md), and
+[MiniMax H3](Trainers/musubi-main/docs/minimax_h3.md). The guides exist after installing the trainers.
+
+- Compile is opt-in; SDXL FP8 is also opt-in. Existing memory-saving FP8 profiles for Wan, Qwen,
+  and LTX remain available; precision, block swap, and resolution depend on GPU/RAM capacity.
+- Gradient checkpointing is enabled for new jobs. Steps, repeats, and resolution remain editable
+  profile examples, not model quality guarantees. Wan 2.2 expert selection and training timestep
+  ranges require additional care; the Wan 2.1 example is not an expert-specific recommendation.
+- Prodigy profiles use learning rate `1`, not the AdamW8bit rates above.
+- The inspected Musubi checkout does not contain `ltx2_train_network.py` or its LTX guide.
+  Existing LTX profiles are retained, not newly certified; use a compatible LTX trainer checkout.
+- Create Job and Edit Job initially expand all sections only when the complete form fits the viewport.
+  Otherwise it keeps the compact view with Datasets expanded. Manual section toggles remain available.
 
 ## Folder Layout
 
@@ -192,7 +287,45 @@ If one job fails, the queue continues with the next runnable job.
 
 ## LoRA merge
 
-A finished job has a Merge action. It lists the LoRA files in that job's output folder and writes the merged file beside them.
+Select one or more jobs in the queue and choose **EMA Merge Selected**. Jobs need at least two step checkpoints in their output folder. Choose the merge mode and preset, and optionally send the result to the configured ComfyUI LoRA folder. Merged files are written alongside the checkpoints.
+
+**Send to Comfy** on the queue toolbar sends all `.safetensors` LoRA files from selected jobs'
+output folders, including checkpoints and earlier merges. Choose **Copy** to retain originals or
+**Move** to remove them from job output (which also removes them from subsequent EMA/resume use).
+Both this tool and EMA's Send to Comfy option use `loras/<job name>/` under the configured ComfyUI
+models folder. Existing destination files are not overwritten; running jobs cannot be transferred.
+
+**Reset Jobs** (before Delete jobs) confirms before clearing selected jobs' LoRAs, checkpoints,
+caches, logs, and progress for a fresh run, keeping their settings and source datasets.
+The right-click **Reset Job (Fresh Start)** action uses the same confirmation and reset.
+Copies already sent to ComfyUI are untouched. Held jobs remain paused; running jobs must be stopped first.
+
+Datasets, job rows, and EMA checkpoints share click-and-drag selection: click to toggle,
+or hold and sweep across items to select/deselect several. Selected items use blue highlights.
+Dataset thumbnails do not start native image dragging. Job controls and reorder handles remain separate.
+Multi-selection UI convention: use whole-item toggle selection with click-and-drag painting,
+not selection checkboxes. Highlight with a lighter blue fill and frame, without a left accent bar.
+In selection dialogs (including Restore and EMA), place Select all/none below the items.
+Keep keyboard activation and clearly distinguish selection from enable/disable controls.
+
+Create/Edit Job groups controls by purpose: Training, Data & batching, Sampling & loss,
+and Performance & memory. The Use mask option is in Training for supported models, alongside mask
+coverage. Applicable task/conditioning and preview-generation
+controls have their own sections rather than model-named headings. Neutral section headers
+reserve blue for selected controls and primary actions. A compact estimate shares the footer
+with Cancel/Save; hover over it for detailed statistics.
+Hover over underlined setting names in Create/Edit Job and Settings for short explanations;
+keyboard users can focus the underlined name to show the same help. Training output is always
+shown in full in the web app log.
+
+Folders added directly under `Datasets/` appear on rescan or when returning to the browser.
+Names may include spaces, Unicode, and punctuation (not path separators or reserved filename characters).
+Without `musubi.kind`, image/audio/video type is inferred from the contents; empty folders show
+**Empty** and infer their type once media is added. Explicitly saved types remain authoritative.
+Create dataset only asks for a name; new datasets automatically infer their type when files are added.
+**Delete datasets** permanently removes selected folders after confirmation, including their media,
+captions, and masks. It is also available below Open Dataset in the right-click menu.
+Right-click opens the app's context menu where one is available; otherwise the browser menu is suppressed.
 
 ## Cancel Behavior
 
@@ -205,6 +338,7 @@ A finished job has a Merge action. It lists the LoRA files in that job's output 
 - The training step logs the exact command sent to flux_2_train_network.py.
 - Cache steps log ready/generated counts.
 - End-of-run summary indicates successful and failed job names.
+- The web UI provides a loss chart and training log; it no longer offers TensorBoard controls or a TensorBoard launcher. Legacy desktop settings are retained.
 
 ## CLI Mode (Optional)
 

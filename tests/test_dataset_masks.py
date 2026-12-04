@@ -201,6 +201,7 @@ class DatasetMaskTests(unittest.TestCase):
 
     def test_generate_masks_with_fake_segmenter(self) -> None:
         lines: list[str] = []
+        updates: list[tuple[int, str]] = []
 
         class Segmenter:
             def classes(self, img: Image.Image) -> np.ndarray:
@@ -219,7 +220,10 @@ class DatasetMaskTests(unittest.TestCase):
         try:
             _rgb(self.root / "0001.png", color=(180, 40, 40), size=(4, 4))
             _rgb(self.root / "0002.png", color=(20, 20, 20), size=(4, 4))
-            counts = dataset_masks.generate_masks(self.root, kind="person", background_floor=0.1, log=lines.append)
+            counts = dataset_masks.generate_masks(
+                self.root, kind="person", background_floor=0.1, log=lines.append,
+                progress=lambda done, line: updates.append((done, line)),
+            )
         finally:
             dataset_masks.open_segmenter = original
 
@@ -232,6 +236,8 @@ class DatasetMaskTests(unittest.TestCase):
             self.assertEqual(saved.getpixel((0, 0)), 255)
             self.assertEqual(saved.getpixel((3, 0)), round(0.1 * 255))
         self.assertEqual(len(lines), 2)
+        self.assertEqual([done for done, _ in updates], [1, 2])
+        self.assertIn("no subject", updates[0][1])
         self.assertEqual(dataset_masks.mask_coverage(self.root), (1, 2))
 
     def test_generate_masks_stops_before_writing(self) -> None:
@@ -239,6 +245,28 @@ class DatasetMaskTests(unittest.TestCase):
         counts = dataset_masks.generate_masks(self.root, stop=lambda: True, log=lambda _line: None)
         self.assertEqual(counts["made"], 0)
         self.assertFalse((self.root / "masks" / "0001.png").exists())
+
+    def test_generate_masks_reports_each_image_outcome(self) -> None:
+        from unittest.mock import patch
+
+        class FakeSegmenter:
+            def classes(self, image: Image.Image) -> np.ndarray:
+                planes = np.zeros((image.height, image.width, 6), dtype=np.float32)
+                planes[:, :, dataset_masks.BODY] = 1.0
+                return planes
+
+        for name in ("a.png", "b.png", "c.png"):
+            _rgb(self.root / name)
+        _gray(self.root / "masks" / "a.png", 100)
+        (self.root / "b.png").write_bytes(b"invalid image")
+        updates: list[tuple[int, str]] = []
+        with patch.object(dataset_masks, "open_segmenter", return_value=FakeSegmenter()):
+            counts = dataset_masks.generate_masks(
+                self.root, log=lambda _line: None, progress=lambda done, line: updates.append((done, line))
+            )
+        self.assertEqual(counts, {"made": 1, "kept": 1, "skipped": 1, "no_subject": 0})
+        self.assertEqual([done for done, _ in updates], [1, 2, 3])
+        self.assertTrue((self.root / "masks" / "c.png").is_file())
 
     def test_generate_masks_keeps_existing_without_segmenter(self) -> None:
         image = self.root / "0001.jpg"

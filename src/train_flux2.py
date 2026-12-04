@@ -210,6 +210,13 @@ def run_steps_for_model(
     output_name_override: str | None,
     output_dir_override: Path | None,
     generate_training_args_only: bool = False,
+    lr_scheduler: str = "constant",
+    lr_warmup_steps: int = 0,
+    gradient_accumulation_steps: int = 1,
+    timestep_sampling: str = "flux2_shift",
+    weighting_scheme: str = "none",
+    discrete_flow_shift: str = "",
+    enable_gradient_checkpointing: bool = True,
     logger: Callable[[str], None] = print,
     cancel_requested: Callable[[], bool] | None = None,
 ) -> None:
@@ -497,7 +504,7 @@ def run_steps_for_model(
         optimizer_arg = "prodigyopt.Prodigy" if optimizer_key == "prodigy" else (optimizer_type or "adamw8bit").strip()
         learning_rate_for_run = "1" if optimizer_key == "prodigy" else learning_rate
         optimizer_args_values: list[str] = []
-        gradient_checkpointing_enabled = True
+        gradient_checkpointing_enabled = enable_gradient_checkpointing
         gradient_checkpointing_cpu_offload_enabled = bool(enable_gradient_checkpointing_cpu_offload)
         if optimizer_key == "prodigy":
             optimizer_args_values = [
@@ -533,9 +540,15 @@ def run_steps_for_model(
         optimization_lines = [
             f"optimizer_type = {toml_quote(optimizer_arg)}",
             f"learning_rate = {learning_rate_for_run}",
-            'timestep_sampling = "flux2_shift"',
+            f"timestep_sampling = {toml_quote(timestep_sampling)}",
+            f"weighting_scheme = {toml_quote(weighting_scheme)}",
+            f"lr_scheduler = {toml_quote(lr_scheduler)}",
+            f"lr_warmup_steps = {max(0, int(lr_warmup_steps))}",
+            f"gradient_accumulation_steps = {max(1, int(gradient_accumulation_steps))}",
             f"max_train_steps = {train_steps_for_run}",
         ]
+        if discrete_flow_shift.strip():
+            optimization_lines.append(f"discrete_flow_shift = {float(discrete_flow_shift)}")
         if optimizer_args_values:
             optimization_lines.append(f"optimizer_args = {toml_string_list(optimizer_args_values)}")
 
@@ -666,6 +679,13 @@ def train_models(
     do_cache_latents: bool,
     do_cache_text: bool,
     do_train: bool,
+    lr_scheduler: str = "constant",
+    lr_warmup_steps: int = 0,
+    gradient_accumulation_steps: int = 1,
+    timestep_sampling: str = "flux2_shift",
+    weighting_scheme: str = "none",
+    discrete_flow_shift: str = "",
+    enable_gradient_checkpointing: bool = True,
     save_every_n_steps: int = DEFAULT_SAVE_EVERY_N_STEPS,
     cancel_requested: Callable[[], bool] | None = None,
 ) -> int:
@@ -747,6 +767,13 @@ def train_models(
                 optimizer_args=optimizer_args,
                 learning_rate=learning_rate,
                 train_steps=train_steps,
+                lr_scheduler=lr_scheduler,
+                lr_warmup_steps=lr_warmup_steps,
+                gradient_accumulation_steps=gradient_accumulation_steps,
+                timestep_sampling=timestep_sampling,
+                weighting_scheme=weighting_scheme,
+                discrete_flow_shift=discrete_flow_shift,
+                enable_gradient_checkpointing=enable_gradient_checkpointing,
                 save_every_n_steps=save_every_n_steps,
                 enable_compile_optimizations=enable_compile_optimizations,
                 enable_cuda_allow_tf32=enable_cuda_allow_tf32,
@@ -840,6 +867,13 @@ def run_job(
     do_cache_text: bool,
     do_train: bool,
     max_data_loader_n_workers: int | None = None,
+    lr_scheduler: str = "constant",
+    lr_warmup_steps: int = 0,
+    gradient_accumulation_steps: int = 1,
+    timestep_sampling: str = "flux2_shift",
+    weighting_scheme: str = "none",
+    discrete_flow_shift: str = "",
+    enable_gradient_checkpointing: bool = True,
     generate_training_args_only: bool = False,
     save_every_n_steps: int = DEFAULT_SAVE_EVERY_N_STEPS,
     cancel_requested: Callable[[], bool] | None = None,
@@ -962,6 +996,13 @@ def run_job(
             learning_rate=learning_rate,
             train_steps=train_steps,
             save_every_n_steps=save_every_n_steps,
+            lr_scheduler=lr_scheduler,
+            lr_warmup_steps=lr_warmup_steps,
+            gradient_accumulation_steps=gradient_accumulation_steps,
+            timestep_sampling=timestep_sampling,
+            weighting_scheme=weighting_scheme,
+            discrete_flow_shift=discrete_flow_shift,
+            enable_gradient_checkpointing=enable_gradient_checkpointing,
             enable_compile_optimizations=enable_compile_optimizations,
             enable_cuda_allow_tf32=enable_cuda_allow_tf32,
             enable_cuda_cudnn_benchmark=enable_cuda_cudnn_benchmark,

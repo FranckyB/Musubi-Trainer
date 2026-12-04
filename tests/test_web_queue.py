@@ -1,40 +1,22 @@
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+import threading
+import urllib.request
 
 REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from src.web.datasets import DatasetError
-from src.web.train_queue import TrainQueue
-
-
-def _stub_merge_imports() -> None:
-    """The merge helper imports torch at load time. Tests only need the call shape."""
-    import sys
-    import types
-
-    for name in ("torch", "safetensors", "safetensors.torch"):
-        if name in sys.modules:
-            continue
-        try:
-            __import__(name)
-        except ModuleNotFoundError:
-            sys.modules[name] = types.ModuleType(name)
-    saver = sys.modules["safetensors.torch"]
-    if not hasattr(saver, "save_file"):
-        saver.save_file = lambda *_args, **_kwargs: None
+from src.web.train_queue import TrainQueue, _run_saved_job
 
 
 class QueueActionTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        _stub_merge_imports()
-
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -45,6 +27,44 @@ class QueueActionTests(unittest.TestCase):
         (self.datasets / "Ada").mkdir(parents=True)
         self.queue = TrainQueue(self.jobs, self.datasets)
         self.queue.create_jobs([{"name": "AdaRun", "datasets": ["Ada"], "model": "sdxl"}])
+
+    def merge_runtime(self):
+        from src.runtime_config import RuntimeConfig
+
+        root = Path(self._tmp.name) / "musubi"
+        (root / "src" / "musubi_tuner").mkdir(parents=True, exist_ok=True)
+        return RuntimeConfig(root, Path(sys.executable), self.jobs, "klein-base-9b", None, None, None)
+
+    def test_training_uses_empty_caption_default_and_full_output(self) -> None:
+        from unittest import mock
+        from src.train_utils import prep_dataset_minimal
+
+        calls = []
+
+        def fake_run(runtime, *, default_caption_keyword, stream_training_output, training_log_tracker_name):
+            calls.append((default_caption_keyword, stream_training_output, training_log_tracker_name))
+            prep_dataset_minimal(self.jobs, "AdaRun", default_caption_keyword, 1024)
+            return 0
+
+        images = self.jobs / "AdaRun" / "images"
+        images.mkdir()
+        (images / "missing.png").touch()
+        (images / "existing.png").touch()
+        (images / "existing.txt").write_text("keep caption", encoding="utf-8")
+        with mock.patch("src.app_settings.load_settings", return_value={
+            "default_caption_keyword": "old keyword",
+            "train_stream_to_logger": "0",
+            "train_log_tracker_name": "existing tracker",
+        }), mock.patch("src.runtime_config.runtime_config_for_model", return_value=self.merge_runtime()), mock.patch(
+            "src.train_dispatch.run_job_for_model", return_value=fake_run
+        ):
+            job = self.queue._read("AdaRun")
+            job["training_dir"] = str(self.jobs / "AdaRun")
+            result = _run_saved_job(job, lambda message: None, lambda: False)
+        self.assertEqual(result, 0)
+        self.assertEqual(calls, [("", True, "existing tracker")])
+        self.assertEqual((images / "missing.txt").read_text(encoding="utf-8"), "")
+        self.assertEqual((images / "existing.txt").read_text(encoding="utf-8"), "keep caption")
 
     def test_hold_delete_restore_and_stop_one(self) -> None:
         held = self.queue.hold("AdaRun", True)
@@ -72,6 +92,17 @@ class QueueActionTests(unittest.TestCase):
         self.queue.delete_job("AdaRun")
         self.assertEqual(self.queue.list_jobs(), [])
 
+    def test_new_jobs_default_to_rank_eight_without_changing_explicit_values(self) -> None:
+        stored = self.queue._read("AdaRun")
+        self.assertEqual(stored["network_dim"], "8")
+        self.assertEqual(stored["network_alpha"], "8")
+        self.queue.create_jobs([{
+            "name": "CustomRank", "datasets": ["Ada"], "model": "sdxl", "dim": 13, "alpha": 7,
+        }])
+        custom = self.queue._read("CustomRank")
+        self.assertEqual(custom["network_dim"], "13")
+        self.assertEqual(custom["network_alpha"], "7")
+
     def test_reorder_persists_queue_order(self) -> None:
         self.queue.create_jobs([{"name": "BeaRun", "datasets": ["Ada"], "model": "moss-image"}])
         names = [job["name"] for job in self.queue.list_jobs()]
@@ -81,6 +112,185 @@ class QueueActionTests(unittest.TestCase):
         self.assertEqual([job["name"] for job in self.queue.list_jobs()], ["BeaRun", "AdaRun"])
         with self.assertRaises(DatasetError):
             self.queue.reorder(["AdaRun"])
+
+    def test_edit_preserves_job_identity_and_operational_state(self) -> None:
+        saved = self.queue._read("AdaRun")
+        saved["status"] = "paused"
+        saved["hold"] = "1"
+        saved["desktop_only_option"] = "keep me"
+        saved["ltx_gemma_load_in_4bit"] = "0"
+        self.queue._write(saved)
+        updated = self.queue.edit_job("AdaRun", {
+            "name": "AdaRun",
+            "datasets": [{"name": "Ada", "repeats": 3}],
+            "model": "sdxl",
+            "learning_rate": "0.0002",
+            "train_steps": 2000,
+        })
+        stored = self.queue._read("AdaRun")
+        self.assertEqual(updated["name"], "AdaRun")
+        self.assertEqual(stored["status"], "paused")
+        self.assertEqual(stored["hold"], "1")
+        self.assertEqual(stored["desktop_only_option"], "keep me")
+        self.assertEqual(stored["ltx_gemma_load_in_4bit"], "0")
+        self.assertEqual(stored["learning_rate"], "0.0002")
+        self.assertEqual(stored["train_steps"], "2000")
+        self.assertEqual(json.loads(stored["datasets_json"])[0]["num_repeats"], 3)
+        with self.assertRaises(DatasetError):
+            self.queue.edit_job("AdaRun", {"name": "Other", "datasets": ["Ada"], "model": "sdxl"})
+
+    def test_edit_recalculates_done_and_resume_from_progress(self) -> None:
+        folder = self.jobs / "AdaRun"
+        output = folder / "output"
+        output.mkdir()
+        (output / "AdaRun-step00001000.safetensors").write_bytes(b"checkpoint")
+        (folder / "progress.json").write_text('{"completed_step": 1000}', encoding="utf-8")
+        saved = self.queue._read("AdaRun")
+        saved["status"] = "done"
+        self.queue._write(saved)
+        spec = {"name": "AdaRun", "datasets": ["Ada"], "model": "sdxl", "network": "lora", "steps": 2000}
+        self.assertEqual(self.queue.edit_job("AdaRun", spec)["status"], "resume")
+        self.assertEqual(self.queue.job_settings("AdaRun")["status"], "resume")
+        with self.assertRaises(DatasetError):
+            self.queue.edit_job("AdaRun", {**spec, "model": "moss-image"})
+        self.assertEqual(self.queue.edit_job("AdaRun", {**spec, "steps": 1000})["status"], "done")
+
+    def test_maintenance_refuses_paths_in_another_job_or_symlinks(self) -> None:
+        other = self.jobs / "Other"
+        other.mkdir()
+        marker = other / "keep"
+        marker.write_text("safe", encoding="utf-8")
+        job = self.queue._read("AdaRun")
+        job["output_dir"] = str(other)
+        self.queue._write(job)
+        with self.assertRaises(DatasetError):
+            self.queue.reset_job("AdaRun")
+        self.assertTrue(marker.exists())
+        job["output_dir"] = str(self.jobs / "AdaRun" / "output")
+        self.queue._write(job)
+        (self.jobs / "AdaRun" / "cache").symlink_to(other, target_is_directory=True)
+        with self.assertRaises(DatasetError):
+            self.queue.force_recache("AdaRun")
+        with self.assertRaises(DatasetError):
+            self.queue.reset_job("AdaRun")
+        self.assertTrue(marker.exists())
+        with self.assertRaises(DatasetError):
+            self.queue.job_settings("../Other")
+
+    def test_duplicate_job_gets_fresh_identity_and_adjacent_order(self) -> None:
+        self.queue.create_jobs([{"name": "BeaRun", "datasets": ["Ada"], "model": "sdxl"}])
+        duplicate = self.queue.duplicate_job("AdaRun")
+        self.assertEqual(duplicate["name"], "AdaRun_copy")
+        self.assertEqual([job["name"] for job in self.queue.list_jobs()], ["AdaRun", "AdaRun_copy", "BeaRun"])
+        stored = self.queue._read("AdaRun_copy")
+        self.assertEqual(stored["status"], "queued")
+        self.assertEqual(stored["hold"], "0")
+        self.assertEqual(stored["training_dir"], str(self.jobs / "AdaRun_copy"))
+        self.assertEqual(stored["output_dir"], str(self.jobs / "AdaRun_copy" / "output"))
+
+    def test_duplicate_does_not_use_an_existing_unmanaged_folder(self) -> None:
+        existing = self.jobs / "AdaRun_copy"
+        existing.mkdir()
+        (existing / "keep").write_text("safe", encoding="utf-8")
+        self.assertEqual(self.queue.duplicate_job("AdaRun")["name"], "AdaRun_copy_2")
+        self.assertEqual((existing / "keep").read_text(encoding="utf-8"), "safe")
+
+    def test_force_recache_and_reset_remove_only_job_artifacts(self) -> None:
+        original_settings = self.queue._read("AdaRun")
+        folder = self.jobs / "AdaRun"
+        cache = folder / "cache_latents"
+        (cache / "nested").mkdir(parents=True)
+        (cache / "nested" / "latent.bin").write_bytes(b"cache")
+        (cache / "encode.bin").write_bytes(b"cache")
+        counts = self.queue.force_recache("AdaRun")
+        self.assertEqual(counts, {"files": 1, "folders": 1})
+        self.assertTrue(cache.is_dir())
+        self.assertEqual(list(cache.iterdir()), [])
+
+        output = folder / "output"
+        output.mkdir()
+        (output / "step00000010.safetensors").write_bytes(b"checkpoint")
+        (folder / "logs").mkdir()
+        (folder / "logs" / "events").write_bytes(b"log")
+        (folder / "progress.json").write_text("{}", encoding="utf-8")
+        (folder / "training_args.toml").write_text("args", encoding="utf-8")
+        reset = self.queue.reset_job("AdaRun")
+        self.assertGreaterEqual(reset["files"], 3)
+        self.assertTrue(output.is_dir())
+        self.assertEqual(list(output.iterdir()), [])
+        self.assertFalse((folder / "logs").exists())
+        self.assertFalse((folder / "progress.json").exists())
+        self.assertFalse((folder / "training_args.toml").exists())
+        self.assertEqual(self.queue._read("AdaRun")["status"], "queued")
+        self.assertEqual(self.queue._read("AdaRun"), original_settings)
+        self.assertTrue((self.datasets / "Ada").is_dir())
+
+    def test_reset_completed_job_preserves_settings_and_hold(self) -> None:
+        stored = self.queue._read("AdaRun")
+        stored.update(status="done", hold="1", learning_rate="0.000123", train_steps="2345")
+        self.queue._write(stored)
+        self.queue.reset_job("AdaRun")
+        self.assertEqual(self.queue._read("AdaRun"), {**stored, "status": "paused"})
+
+    def test_job_accepts_discovered_dataset_names_with_spaces_and_punctuation(self) -> None:
+        name = "Images été (v2)"
+        (self.datasets / name).mkdir()
+        self.queue.create_jobs([{"name": "ImportedRun", "datasets": [name], "model": "sdxl"}])
+        stored = self.queue._read("ImportedRun")
+        self.assertEqual(json.loads(stored["datasets_json"])[0]["name"], name)
+        duplicate = self.queue.duplicate_job("ImportedRun")
+        self.assertEqual(duplicate["datasets"], [name])
+
+    def test_fix_lora_names_repairs_mismatched_elements(self) -> None:
+        output = self.jobs / "AdaRun" / "output"
+        output.mkdir(parents=True)
+        (output / "OldName-step00000010.safetensors").write_bytes(b"checkpoint")
+        (output / "OldName-resume.safetensors").write_bytes(b"resume")
+        job = self.queue._read("AdaRun")
+        job["status"] = "broken"
+        job["hold"] = "1"
+        self.queue._write(job)
+        self.assertEqual(self.queue.list_jobs()[0]["status"], "broken")
+        result = self.queue.fix_lora_names("AdaRun")
+        self.assertEqual(result, {"renamed": 2, "conflicts": 0})
+        self.assertTrue((output / "AdaRun-step00000010.safetensors").is_file())
+        self.assertTrue((output / "AdaRun-resume.safetensors").is_file())
+        self.assertEqual(self.queue.list_jobs()[0]["status"], "paused")
+        self.assertEqual(self.queue.job_settings("AdaRun")["status"], "resume")
+
+    def test_http_job_edit_and_duplicate_routes(self) -> None:
+        from src.web.server import App, TrainerServer
+
+        server = TrainerServer(("127.0.0.1", 0), App(self.datasets, self.archives))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+
+        def request(path: str, method: str = "GET", body: dict | None = None) -> dict:
+            data = json.dumps(body).encode("utf-8") if body is not None else None
+            req = urllib.request.Request(
+                base + path,
+                data=data,
+                headers={"Content-Type": "application/json"},
+                method=method,
+            )
+            with urllib.request.urlopen(req) as response:
+                return json.loads(response.read().decode("utf-8"))
+
+        settings = request("/api/jobs/AdaRun")["settings"]
+        self.assertEqual(settings["job_name"], "AdaRun")
+        edited = request("/api/jobs/AdaRun", "PUT", {
+            "name": "AdaRun",
+            "datasets": ["Ada"],
+            "model": "sdxl",
+            "learning_rate": "0.0003",
+        })
+        self.assertEqual(edited["job"]["name"], "AdaRun")
+        self.assertEqual(self.queue._read("AdaRun")["learning_rate"], "0.0003")
+        duplicated = request("/api/jobs/duplicate", "POST", {"name": "AdaRun"})
+        self.assertEqual(duplicated["job"]["name"], "AdaRun_copy")
 
     def test_merge_writes_beside_the_checkpoints(self) -> None:
         from unittest import mock
@@ -93,15 +303,26 @@ class QueueActionTests(unittest.TestCase):
         stored["output_dir"] = str(output)
         stored["status"] = "done"
         self.queue._write(stored)
-        with mock.patch("src.post_hoc_ema_compat.merge_lora_weights_with_post_hoc_ema") as merge:
+        def write_output(command, **_kwargs):
+            Path(command[command.index("--output_file") + 1]).write_bytes(b"merged")
+
+        runtime = self.merge_runtime()
+        with mock.patch("src.runtime_config.runtime_config_for_model", return_value=runtime) as configure, mock.patch(
+            "src.train_utils.run_command", side_effect=write_output
+        ) as merge:
             result = self.queue.merge_loras("AdaRun", ["step000100.safetensors", "step000200.safetensors"], "balanced", "beta")
         self.assertTrue(result["file"].endswith(".safetensors"))
-        paths, no_sort, beta1, beta2, sigma, written = merge.call_args.args
-        self.assertEqual(len(paths), 2)
-        self.assertFalse(no_sort)
-        self.assertEqual(beta1, 0.9)
-        self.assertIsNone(sigma)
-        self.assertTrue(str(written).startswith(str(output)))
+        command = merge.call_args.args[0]
+        self.assertEqual(configure.call_args.args[1], "klein-base-9b")
+        self.assertEqual(command[0], str(runtime.musubi_python))
+        self.assertEqual(command[command.index("--musubi_src") + 1], str(runtime.musubi_dir / "src"))
+        self.assertTrue(command[1].endswith("post_hoc_ema_compat.py"))
+        self.assertIn("--no_sort", command)
+        self.assertEqual(command[command.index("--beta") + 1], "0.9")
+        self.assertNotIn("--sigma_rel", command)
+        self.assertTrue(command[command.index("--output_file") + 1].startswith(str(output)))
+        self.assertEqual(merge.call_args.kwargs["cwd"], runtime.musubi_dir)
+        self.assertTrue(merge.call_args.kwargs["stream_to_logger"])
 
     def test_ema_merge_skips_the_file_with_no_step_and_keeps_order(self) -> None:
         from unittest import mock
@@ -123,11 +344,13 @@ class QueueActionTests(unittest.TestCase):
         ]
         self.assertEqual(self.queue.ema_checkpoint_files("AdaRun"), expected)
 
-        def write_output(*args: object) -> None:
-            Path(str(args[5])).write_bytes(b"merged")
+        def write_output(command, **_kwargs) -> None:
+            Path(command[command.index("--output_file") + 1]).write_bytes(b"merged")
 
         comfy = Path(self._tmp.name) / "Comfy" / "models"
-        with mock.patch("src.post_hoc_ema_compat.merge_lora_weights_with_post_hoc_ema", side_effect=write_output) as merge:
+        with mock.patch("src.runtime_config.runtime_config_for_model", return_value=self.merge_runtime()), mock.patch(
+            "src.train_utils.run_command", side_effect=write_output
+        ) as merge:
             result = self.queue.merge_loras(
                 "AdaRun",
                 None,
@@ -136,12 +359,158 @@ class QueueActionTests(unittest.TestCase):
                 send_to_comfy=True,
                 comfy_path=str(comfy),
             )
-        paths, no_sort, _beta1, _beta2, sigma, written = merge.call_args.args
+        command = merge.call_args.args[0]
+        paths = command[4:command.index("--output_file")]
         self.assertEqual([Path(path).name for path in paths], expected)
-        self.assertTrue(no_sort)
-        self.assertEqual(sigma, 0.25)
-        self.assertTrue((comfy / "loras" / result["file"]).is_file())
-        self.assertEqual(Path(str(written)).name, result["file"])
+        self.assertIn("--no_sort", command)
+        self.assertEqual(command[command.index("--sigma_rel") + 1], "0.25")
+        self.assertTrue((comfy / "loras" / "AdaRun" / result["file"]).is_file())
+        self.assertEqual(Path(command[command.index("--output_file") + 1]).name, result["file"])
+
+    def test_merge_reports_missing_trainer_and_missing_output(self) -> None:
+        from unittest import mock
+
+        output = self.jobs / "AdaRun" / "output"
+        output.mkdir()
+        for step in (100, 200):
+            (output / f"step{step}.safetensors").touch()
+        with mock.patch("src.runtime_config.runtime_config_for_model", return_value=None):
+            with self.assertRaisesRegex(DatasetError, "trainer Python"):
+                self.queue.merge_loras("AdaRun", None, "balanced", "beta")
+        runtime = self.merge_runtime()
+        with mock.patch("src.runtime_config.runtime_config_for_model", return_value=runtime), mock.patch(
+            "src.train_utils.run_command"
+        ):
+            with self.assertRaisesRegex(DatasetError, "did not produce"):
+                self.queue.merge_loras("AdaRun", None, "balanced", "beta")
+
+    def test_send_to_comfy_copies_then_moves_all_loras_into_job_folder(self) -> None:
+        output = self.jobs / "AdaRun" / "output"
+        output.mkdir()
+        filenames = ["AdaRun.safetensors", "AdaRun-step100.safetensors", "AdaRun-beta.safetensors"]
+        for filename in filenames:
+            (output / filename).write_bytes(filename.encode())
+        (output / "training.json").write_text("{}")
+        comfy = Path(self._tmp.name) / "Comfy" / "models"
+        result = self.queue.send_to_comfy("AdaRun", "copy", str(comfy))
+        dest = comfy / "loras" / "AdaRun"
+        self.assertEqual(Path(result["destination"]), dest)
+        self.assertCountEqual(result["files"], filenames)
+        for filename in filenames:
+            self.assertEqual((dest / filename).read_bytes(), (output / filename).read_bytes())
+        self.assertFalse((dest / "training.json").exists())
+        with self.assertRaisesRegex(DatasetError, "already exists"):
+            self.queue.send_to_comfy("AdaRun", "move", str(comfy))
+        self.assertTrue(all((output / filename).exists() for filename in filenames))
+        for filename in filenames:
+            (dest / filename).unlink()
+        moved = self.queue.send_to_comfy("AdaRun", "move", str(comfy / "loras"))
+        self.assertCountEqual(moved["files"], filenames)
+        self.assertTrue(all((dest / filename).exists() for filename in filenames))
+        self.assertFalse(any((output / filename).exists() for filename in filenames))
+        self.assertTrue((output / "training.json").exists())
+
+    def test_send_to_comfy_validates_configuration_action_and_running_jobs(self) -> None:
+        output = self.jobs / "AdaRun" / "output"
+        output.mkdir()
+        (output / "AdaRun.safetensors").touch()
+        for action, path, message in (
+            ("delete", "", "Copy or Move"),
+            ("copy", "", "Settings"),
+        ):
+            with self.subTest(action=action), self.assertRaisesRegex(DatasetError, message):
+                self.queue.send_to_comfy("AdaRun", action, path)
+        stored = self.queue._read("AdaRun")
+        stored["status"] = "running"
+        self.queue._write(stored)
+        with self.assertRaisesRegex(DatasetError, "Stop the job"):
+            self.queue.send_to_comfy("AdaRun", "move", str(Path(self._tmp.name) / "Comfy"))
+
+    def test_http_send_to_comfy_uses_settings_destination(self) -> None:
+        from unittest import mock
+        from src.web.server import App, TrainerServer
+
+        output = self.jobs / "AdaRun" / "output"
+        output.mkdir()
+        (output / "AdaRun.safetensors").write_bytes(b"final")
+        comfy = Path(self._tmp.name) / "Comfy" / "models"
+        server = TrainerServer(("127.0.0.1", 0), App(self.datasets, self.archives))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_address[1]}/api/jobs/send-to-comfy",
+            data=json.dumps({"name": "AdaRun", "action": "copy"}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with mock.patch("src.web.server.read_model_settings", return_value={"comfy_path": str(comfy)}):
+            with urllib.request.urlopen(request) as response:
+                self.assertEqual(json.load(response)["files"], ["AdaRun.safetensors"])
+        self.assertEqual((comfy / "loras" / "AdaRun" / "AdaRun.safetensors").read_bytes(), b"final")
+
+    def test_merge_passes_all_desktop_profile_arguments_unchanged(self) -> None:
+        from unittest import mock
+        from src.lora_merge_utils import post_hoc_ema_mode_args_for_preset
+
+        output = self.jobs / "AdaRun" / "output"
+        output.mkdir()
+        for step in (100, 200):
+            (output / f"step{step}.safetensors").touch()
+
+        def write_output(command, **_kwargs):
+            Path(command[command.index("--output_file") + 1]).touch()
+
+        with mock.patch("src.runtime_config.runtime_config_for_model", return_value=self.merge_runtime()), mock.patch(
+            "src.train_utils.run_command", side_effect=write_output
+        ) as merge:
+            for preset in ("balanced", "smooth", "anti-overfit"):
+                for mode, expected in post_hoc_ema_mode_args_for_preset(preset).items():
+                    with self.subTest(preset=preset, mode=mode):
+                        self.queue.merge_loras("AdaRun", None, preset, mode)
+                        command = merge.call_args.args[0]
+                        start = command.index("--output_file") + 2
+                        self.assertEqual(command[start:-1], expected)
+                        self.assertEqual(command[-1], "--no_sort")
+
+    def test_selected_ema_subset_is_numeric_order_and_rejects_empty_or_duplicates(self) -> None:
+        from unittest import mock
+
+        output = self.jobs / "AdaRun" / "output"
+        output.mkdir()
+        for step in (100, 200, 300):
+            (output / f"AdaRun-step{step}.safetensors").touch()
+        (output / "AdaRun.safetensors").touch()
+
+        def write_output(command, **_kwargs):
+            Path(command[command.index("--output_file") + 1]).touch()
+
+        with mock.patch("src.runtime_config.runtime_config_for_model", return_value=self.merge_runtime()), mock.patch(
+            "src.train_utils.run_command", side_effect=write_output
+        ) as merge:
+            self.queue.merge_loras("AdaRun", ["AdaRun-step300.safetensors", "AdaRun-step100.safetensors"], "balanced", "beta")
+            command = merge.call_args.args[0]
+            self.assertEqual(
+                [Path(path).name for path in command[4:command.index("--output_file")]],
+                ["AdaRun-step100.safetensors", "AdaRun-step300.safetensors"],
+            )
+            self.assertIn("--no_sort", command)
+            for selection in ([], ["AdaRun-step100.safetensors"], ["AdaRun-step100.safetensors"] * 2):
+                with self.subTest(selection=selection), self.assertRaises(DatasetError):
+                    self.queue.merge_loras("AdaRun", selection, "balanced", "beta")
+
+    def test_http_ema_checkpoint_list_excludes_finished_and_merged_files(self) -> None:
+        from src.web.server import App, TrainerServer
+
+        output = self.jobs / "AdaRun" / "output"
+        output.mkdir()
+        for filename in ("AdaRun.safetensors", "AdaRun-step200.safetensors", "AdaRun-step100.safetensors", "AdaRun_beta_Balance_100-200.safetensors"):
+            (output / filename).touch()
+        server = TrainerServer(("127.0.0.1", 0), App(self.datasets, self.archives))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with urllib.request.urlopen(f"http://127.0.0.1:{server.server_address[1]}/api/jobs/ema-checkpoints?name=AdaRun") as response:
+            self.assertEqual(json.load(response)["files"], ["AdaRun-step100.safetensors", "AdaRun-step200.safetensors"])
 
     def test_archive_moves_only_named_jobs(self) -> None:
         self.queue.create_jobs([

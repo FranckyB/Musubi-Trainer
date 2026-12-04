@@ -288,6 +288,20 @@ MODELS: dict[str, dict[str, dict]] = {
             "shards": False,
             "folder_name": "zimage-de-turbo",
         },
+        "vae": {
+            "repo_id": "Comfy-Org/z_image",
+            "filename": "split_files/vae/ae.safetensors",
+            "shards": False,
+            "folder_name": "zimage-vae",
+            # Other architectures use the same basename for incompatible VAEs.
+            "match_basename": False,
+        },
+        "text_encoder": {
+            "repo_id": "Comfy-Org/z_image",
+            "filename": "split_files/text_encoders/qwen_3_4b.safetensors",
+            "shards": False,
+            "folder_name": "zimage-te",
+        },
     },
 
     # ── Qwen-Image ─────────────────────────────────────────────────────
@@ -792,9 +806,9 @@ def find_in_models_folder(
     folder_name = info.get("folder_name", model_name)
     folder = models_folder(ws_root) / folder_name
     for filename in _candidate_filenames(info):
-        candidate = folder / Path(filename).name
-        if candidate.is_file():
-            return candidate
+        for candidate in (folder / filename, folder / Path(filename).name):
+            if candidate.is_file():
+                return candidate
     if folder.is_dir():
         variations = [
             path
@@ -824,6 +838,9 @@ def find_in_hf_cache(model_name: str, component: str) -> Path | None:
         found = _hf_try_load(info["repo_id"], filename)
         if found:
             return found
+
+    if not info.get("match_basename", True):
+        return None
 
     # 2. Scan all cached repos for a file with the same basename.
     #    This handles cases where the file was cached from a mirror / repackaged repo.
@@ -855,6 +872,8 @@ def find_in_extra_paths(
     """
     info = MODELS.get(model_name, {}).get(component)
     if not info:
+        return None
+    if not info.get("match_basename", True):
         return None
     target_lowers = {Path(filename).name.casefold() for filename in _candidate_filenames(info)}
     stems = _convrot_stems(info)

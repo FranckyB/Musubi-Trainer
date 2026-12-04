@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 import subprocess
 import threading
+from functools import wraps
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Concatenate, ParamSpec, TypeVar
 
 from ..dataset_masks import reset_masked_choice, set_masked_choice
 from ..launcher_shared import (
@@ -15,6 +17,7 @@ from ..launcher_shared import (
     DEFAULT_PRODIGY_OPTIMIZER_ARGS,
     JOB_SETTINGS_FILE_NAME,
     JOBS_ORDER_FILE_NAME,
+    JOB_PROGRESS_FILE_NAME,
     dataset_audio_files,
     dataset_image_files,
     dataset_video_files,
@@ -24,7 +27,40 @@ from .train_view import parse_progress_line
 from .datasets import DatasetError
 
 Runner = Callable[[dict[str, str], Callable[[str], None], Callable[[], bool]], int]
+P = ParamSpec("P")
+R = TypeVar("R")
 _CHECKPOINT_STEP = re.compile(r"step0*(\d+)", re.IGNORECASE)
+_ELEMENT_STEP = re.compile(r"^(?P<base>.+?)(?:-resume)?-step\d{8}(?:-state)?(?:\.safetensors)?$", re.IGNORECASE)
+
+
+def _element_base(path: Path) -> str | None:
+    match = _ELEMENT_STEP.match(path.name)
+    if match:
+        return match.group("base")
+    if path.is_file() and path.suffix.casefold() == ".safetensors":
+        match = re.match(r"^(?P<base>.+?)(?:-resume)?\.safetensors$", path.name, re.IGNORECASE)
+        if match:
+            return match.group("base")
+    if path.is_dir():
+        match = re.match(r"^(?P<base>.+?)(?:-resume)?-state$", path.name, re.IGNORECASE)
+        if match:
+            return match.group("base")
+    return None
+
+
+def _renamed_element_name(name: str, source: str, target: str) -> str:
+    for ending in (
+        "-resume-step",
+        "-step",
+        "-resume-state",
+        "-state",
+        "-resume.safetensors",
+        ".safetensors",
+    ):
+        prefix = source + ending
+        if name.startswith(prefix):
+            return target + name[len(source):]
+    return name
 
 
 def job_archive_dirs(archives_root: Path) -> list[Path]:
@@ -63,6 +99,17 @@ def comfy_loras_dir(comfy_path: str) -> Path:
     return dest
 
 
+def comfy_job_dir(comfy_path: str, name: str) -> Path:
+    if not is_valid_folder_name(name):
+        raise DatasetError("Invalid job name.")
+    root = comfy_loras_dir(comfy_path).resolve()
+    dest = (root / name).resolve()
+    if dest.parent != root:
+        raise DatasetError("The ComfyUI job folder must be inside the LoRA folder.")
+    dest.mkdir(parents=True, exist_ok=True)
+    return dest
+
+
 def _text(value: object, default: str = "") -> str:
     if value is None:
         return default
@@ -74,6 +121,14 @@ def _flag(value: object, default: str = "0") -> str:
         return "1" if value else "0"
     text = _text(value, default).lower()
     return "1" if text in {"1", "true", "yes", "on"} else "0"
+
+
+def _locked(method: Callable[Concatenate["TrainQueue", P], R]) -> Callable[Concatenate["TrainQueue", P], R]:
+    @wraps(method)
+    def wrapped(self: "TrainQueue", *args: P.args, **kwargs: P.kwargs) -> R:
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapped
 
 
 class TrainQueue:
@@ -125,6 +180,247 @@ class TrainQueue:
             self._write(job)
             created.append(self._view(job))
         return created
+
+    def job_settings(self, name: str) -> dict[str, str]:
+        job = self._read(name)
+        job["status"] = self._status_after_edit({**job, "hold": "0"})
+        return job
+
+    @_locked
+    def edit_job(self, name: str, spec: dict[str, object]) -> dict[str, object]:
+        self._ensure_not_running(name)
+        current = self._read(name)
+        requested_name = _text(spec.get("name"))
+        if requested_name != name:
+            raise DatasetError("Job names cannot be changed while editing.")
+        if self._status_after_edit({**current, "hold": "0"}) == "resume" and (
+            _text(spec.get("model")) != current.get("model")
+            or _text(spec.get("network"), "lora") != current.get("network_type", "lora")
+        ):
+            raise DatasetError("Model and network cannot be changed for a resumable job.")
+        fields = self._job_from_spec(spec, existing_name=name)
+        updated = {**current, **fields}
+        for key in ("id", "job_name", "training_name", "training_dir", "output_dir", "hold"):
+            if key in current:
+                updated[key] = current[key]
+        if "ltx_gemma_load_in_4bit" not in spec and "ltx_gemma_load_in_4bit" in current:
+            updated["ltx_gemma_load_in_4bit"] = current["ltx_gemma_load_in_4bit"]
+        updated["status"] = current.get("status", "queued")
+        updated["status"] = self._status_after_edit(updated)
+        self._write(updated)
+        return self._view(updated)
+
+    def _status_after_edit(self, job: dict[str, str]) -> str:
+        name = job.get("training_name") or job.get("job_name") or ""
+        if self._state == "running" and self._name == name:
+            return "running"
+        if self._has_name_mismatch(job):
+            return "broken"
+        training_dir = Path(job.get("training_dir") or self.jobs_root / name)
+        output_dir = Path(job.get("output_dir") or training_dir / "output")
+        step = 0
+        progress = training_dir / JOB_PROGRESS_FILE_NAME
+        if progress.is_file():
+            try:
+                payload = json.loads(progress.read_text(encoding="utf-8"))
+                if isinstance(payload, dict):
+                    step = max(0, _int(payload.get("completed_step"), 0))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise DatasetError(f"Could not read job progress: {exc}") from exc
+        has_resume = step > 0
+        if output_dir.is_dir():
+            pattern = re.compile(rf"^{re.escape(name)}(?:_Klein)?(?:-resume)?-step(\d+)(?:\.safetensors|-state)$", re.IGNORECASE)
+            for item in output_dir.iterdir():
+                match = pattern.match(item.name)
+                if match and (item.is_file() or item.is_dir()):
+                    step = max(step, int(match.group(1)))
+                    has_resume = True
+                elif item.is_dir() and item.name.casefold() in {f"{name}-state".casefold(), f"{name}-resume-state".casefold()} and (item / "scheduler.bin").is_file():
+                    has_resume = True
+        target = max(1, _int(job.get("train_steps"), 1000))
+        finished = any((output_dir / f"{base}.safetensors").is_file() for base in (name, f"{name}_Klein"))
+        if (has_resume and step >= target) or (finished and not has_resume):
+            return "done"
+        if job.get("hold") == "1":
+            return "paused"
+        if has_resume:
+            return "resume"
+        return job.get("status", "queued") if job.get("status") in {"queued", "failed"} else "queued"
+
+    @_locked
+    def duplicate_job(self, name: str) -> dict[str, object]:
+        self._ensure_not_running(name)
+        source = self._read(name)
+        duplicate_name = self._unused_name(f"{name}_copy")
+        try:
+            datasets = json.loads(source.get("datasets_json", "[]"))
+        except json.JSONDecodeError as exc:
+            raise DatasetError(f"Source job has an unreadable dataset list: {exc}") from exc
+        if not isinstance(datasets, list) or not datasets:
+            raise DatasetError("Source job has no datasets.")
+        for item in datasets:
+            dataset_name = _text(item.get("name")) if isinstance(item, dict) else _text(item)
+            if not DATASET_NAME_PATTERN.fullmatch(dataset_name) or not (self.datasets_root / dataset_name).is_dir():
+                raise DatasetError(f"Dataset folder not found: {dataset_name}.", 404)
+        duplicate = dict(source)
+        duplicate.update(
+            id=duplicate_name,
+            job_name=duplicate_name,
+            training_name=duplicate_name,
+            training_dir=str(self.jobs_root / duplicate_name),
+            output_dir=str(self.jobs_root / duplicate_name / "output"),
+            status="queued",
+            hold="0",
+        )
+        self._write(duplicate)
+        order = self._order()
+        if duplicate_name in order:
+            order.remove(duplicate_name)
+        try:
+            order.insert(order.index(name) + 1, duplicate_name)
+        except ValueError:
+            order.append(duplicate_name)
+        self._save_order(order)
+        return self._view(duplicate)
+
+    @_locked
+    def force_recache(self, name: str) -> dict[str, int]:
+        self._ensure_not_running(name)
+        training_dir = self._training_dir(name)
+        cache_dirs = self._cache_dirs(training_dir)
+        if not cache_dirs:
+            raise DatasetError(f"No cache folders found for '{name}'.")
+        files = 0
+        folders = 0
+        for cache_dir in cache_dirs:
+            removed_files, removed_folders = self._clear_directory(cache_dir)
+            files += removed_files
+            folders += removed_folders
+        return {"files": files, "folders": folders}
+
+    @_locked
+    def reset_job(self, name: str) -> dict[str, int]:
+        self._ensure_not_running(name)
+        job = self._read(name)
+        training_dir = self._training_dir(name)
+        output_dir = self._maintenance_output_dir(job, training_dir, name)
+        cache_dirs = self._cache_dirs(training_dir)
+        logs_dir = training_dir / "logs"
+        if logs_dir.is_symlink():
+            raise DatasetError("Refusing to remove a linked job logs folder.")
+        files = 0
+        folders = 0
+        if output_dir.is_dir():
+            removed_files, removed_folders = self._clear_directory(output_dir)
+            files += removed_files
+            folders += removed_folders
+        for cache_dir in cache_dirs:
+            removed_files, removed_folders = self._clear_directory(cache_dir)
+            files += removed_files
+            folders += removed_folders
+        if logs_dir.is_dir():
+            shutil.rmtree(logs_dir)
+            folders += 1
+        for filename in (JOB_PROGRESS_FILE_NAME, "training_args.toml"):
+            target = training_dir / filename
+            if target.is_file() or target.is_symlink():
+                target.unlink()
+                files += 1
+        job["status"] = "paused" if job.get("hold") == "1" else "queued"
+        self._write(job)
+        return {"files": files, "folders": folders}
+
+    @_locked
+    def fix_lora_names(self, name: str) -> dict[str, int]:
+        self._ensure_not_running(name)
+        job = self._read(name)
+        output_dir = self._maintenance_output_dir(job, self._training_dir(name), name)
+        if not output_dir.is_dir():
+            raise DatasetError("Job output folder not found.")
+        target = job.get("training_name", "").strip() or name
+        counts: dict[str, int] = {}
+        for item in output_dir.iterdir():
+            base = _element_base(item)
+            if base:
+                counts[base] = counts.get(base, 0) + 1
+        if not counts or any(base.casefold() == target.casefold() for base in counts):
+            return {"renamed": 0, "conflicts": 0}
+        source = max(counts, key=counts.get)
+        renamed = 0
+        conflicts = 0
+        for item in sorted(output_dir.iterdir(), key=lambda path: path.name.casefold()):
+            new_name = _renamed_element_name(item.name, source, target)
+            if new_name == item.name:
+                continue
+            destination = item.with_name(new_name)
+            if destination.exists():
+                conflicts += 1
+                continue
+            item.rename(destination)
+            renamed += 1
+        if renamed:
+            job["status"] = self._status_after_edit(job)
+            self._write(job)
+        return {"renamed": renamed, "conflicts": conflicts}
+
+    def _ensure_not_running(self, name: str) -> None:
+        with self._lock:
+            if self._state == "running" and self._name == name:
+                raise DatasetError("Stop the running job before changing it.")
+
+    def _ensure_inside_jobs(self, path: Path, name: str) -> Path:
+        root = self.jobs_root.resolve()
+        resolved = path.expanduser().resolve()
+        try:
+            resolved.relative_to(root)
+        except ValueError as exc:
+            raise DatasetError(f"Refusing to modify a path outside the Jobs folder for {name}.") from exc
+        if resolved == root:
+            raise DatasetError("Refusing to modify the Jobs root.")
+        return resolved
+
+    def _training_dir(self, name: str) -> Path:
+        job = self._read(name)
+        expected = self.jobs_root / name
+        path = Path(job.get("training_dir") or expected)
+        if expected.is_symlink() or self._ensure_inside_jobs(path, name) != expected.resolve():
+            raise DatasetError(f"Refusing to modify a different training folder for {name}.")
+        return path.resolve()
+
+    def _maintenance_output_dir(self, job: dict[str, str], training_dir: Path, name: str) -> Path:
+        expected = training_dir / "output"
+        path = Path(job.get("output_dir") or expected)
+        if expected.is_symlink() or path.expanduser().resolve() != expected:
+            raise DatasetError(f"Refusing to modify a nonstandard output folder for {name}.")
+        return expected
+
+    def _cache_dirs(self, training_dir: Path) -> list[Path]:
+        if not training_dir.is_dir():
+            return []
+        candidates = [
+            path for path in training_dir.iterdir()
+            if (path.is_dir() or path.is_symlink()) and (path.name == "cache" or path.name.startswith("cache_"))
+        ]
+        if any(path.is_symlink() for path in candidates):
+            raise DatasetError("Refusing to clear a linked cache folder.")
+        return sorted(
+            candidates,
+            key=lambda path: path.name.casefold(),
+        )
+
+    def _clear_directory(self, directory: Path) -> tuple[int, int]:
+        self._ensure_inside_jobs(directory, directory.name)
+        files = 0
+        folders = 0
+        for child in list(directory.iterdir()):
+            if child.is_symlink() or not child.is_dir():
+                child.unlink()
+                files += 1
+            else:
+                self._ensure_inside_jobs(child, directory.name)
+                shutil.rmtree(child)
+                folders += 1
+        return files, folders
 
     def archive_finished(self, archives_root: Path, names: list[str]) -> list[str]:
         """Move the named jobs into Archives/Jobs.
@@ -314,6 +610,32 @@ class TrainQueue:
         ranked.sort(key=lambda item: (item[0], item[1].casefold()))
         return [filename for _, filename in ranked]
 
+    def send_to_comfy(self, name: str, action: str, comfy_path: str) -> dict[str, object]:
+        if action not in {"copy", "move"}:
+            raise DatasetError("Choose Copy or Move.")
+        stored = self._read(name)
+        if stored.get("status") == "running":
+            raise DatasetError("Stop the job before sending its LoRAs to ComfyUI.")
+        folder = self._output_dir(name).resolve()
+        files = self.list_loras(name)
+        if not files:
+            raise DatasetError(f"{name} has no LoRA files in its output folder.")
+        dest = comfy_job_dir(comfy_path, name)
+        sources = [(folder / filename).resolve() for filename in files]
+        for source in sources:
+            if source.parent != folder:
+                raise DatasetError(f"{source.name} is outside this job's output folder.")
+            if (dest / source.name).exists() or (dest / source.name).is_symlink():
+                raise DatasetError(f"Destination already exists: {dest / source.name}. No files were transferred.")
+        for source in sources:
+            target = dest / source.name
+            if action == "move":
+                shutil.move(str(source), str(target))
+            else:
+                shutil.copy2(source, target)
+            self._note(f"Send to Comfy: {action} {source} → {target}")
+        return {"files": files, "destination": str(dest), "action": action}
+
     def merge_loras(
         self,
         name: str,
@@ -325,17 +647,24 @@ class TrainQueue:
         comfy_path: str = "",
     ) -> dict[str, str]:
         from ..lora_merge_utils import next_merged_output_path, post_hoc_ema_mode_args_for_preset
-        from ..post_hoc_ema_compat import merge_lora_weights_with_post_hoc_ema
+        from .. import app_settings
+        from ..runtime_config import runtime_config_for_model
+        from ..train_utils import run_command
 
         folder = self._output_dir(name).resolve()
         chosen: list[Path] = []
         keep_order = False
-        if files:
+        if files is not None:
             for item in files:
                 path = (folder / Path(str(item)).name).resolve()
                 if path.parent != folder or not path.is_file():
                     raise DatasetError(f"{item} is not in this job's output.")
                 chosen.append(path)
+            if len(set(chosen)) != len(chosen):
+                raise DatasetError("Choose distinct checkpoints to merge.")
+            if all(checkpoint_step(path.name) is not None for path in chosen):
+                chosen.sort(key=lambda path: (checkpoint_step(path.name), path.name.casefold()))
+                keep_order = True
         else:
             keep_order = True
             for filename in self.ema_checkpoint_files(name):
@@ -344,39 +673,40 @@ class TrainQueue:
                     chosen.append(path)
         if len(chosen) < 2:
             raise DatasetError("This job needs at least two step checkpoints to merge.")
-        dest_dir = comfy_loras_dir(comfy_path) if send_to_comfy else None
+        dest_dir = comfy_job_dir(comfy_path, name) if send_to_comfy else None
         modes = post_hoc_ema_mode_args_for_preset(preset or "balanced")
         tokens = list(modes.get(mode) or modes["beta"])
-        beta1 = 0.9
-        beta2 = beta1
-        sigma: float | None = None
-        index = 0
-        while index < len(tokens):
-            flag = tokens[index]
-            if flag in {"--beta", "--beta2", "--sigma_rel"} and index + 1 < len(tokens):
-                value = float(tokens[index + 1])
-                if flag == "--beta":
-                    beta1 = value
-                elif flag == "--beta2":
-                    beta2 = value
-                else:
-                    sigma = value
-                index += 2
-            else:
-                index += 1
         output = next_merged_output_path(name, folder, mode or "beta", preset or "balanced", [path.name for path in chosen])
-        merge_lora_weights_with_post_hoc_ema(
-            [str(path) for path in chosen],
-            keep_order,
-            beta1,
-            beta2,
-            sigma,
-            str(output),
+        runtime = runtime_config_for_model(app_settings.load_settings(), "klein-base-9b")
+        if runtime is None or runtime.musubi_python is None or not runtime.musubi_python.is_file():
+            raise DatasetError("EMA Merge requires the trainer Python environment. Run the app setup first.")
+        musubi_src = runtime.musubi_dir / "src"
+        if not (musubi_src / "musubi_tuner").is_dir():
+            raise DatasetError(f"EMA Merge requires the Musubi trainer sources at {musubi_src}. Check Settings → General.")
+        command = [
+            str(runtime.musubi_python),
+            str(Path(__file__).resolve().parents[1] / "post_hoc_ema_compat.py"),
+            "--musubi_src", str(musubi_src.resolve()),
+            *[str(path) for path in chosen],
+            "--output_file", str(output),
+            *tokens,
+        ]
+        if keep_order:
+            command.append("--no_sort")
+        self._note(f"EMA Merge: {name} ({mode or 'beta'} / {preset or 'balanced'}), {len(chosen)} checkpoints.")
+        run_command(
+            command, cwd=runtime.musubi_dir, logger=self._note, stream_to_logger=True,
         )
+        if not output.is_file():
+            raise DatasetError(f"EMA Merge did not produce the expected output: {output.name}")
+        self._note(f"EMA Merge saved {output}.")
         result = {"file": output.name}
         if dest_dir is not None:
             target = dest_dir / output.name
+            if target.exists() or target.is_symlink():
+                raise DatasetError(f"EMA Merge saved {output}, but ComfyUI destination already exists: {target}")
             shutil.copy2(output, target)
+            self._note(f"EMA Merge sent to Comfy: {target}")
             result["comfy"] = str(target)
         return result
 
@@ -499,6 +829,7 @@ class TrainQueue:
         text = str(message or "").strip()
         if not text:
             return
+        logging.getLogger(__name__).info("%s", text)
         with self._lock:
             self._lines.append(text)
             self._seq += 1
@@ -518,11 +849,11 @@ class TrainQueue:
                     return
                 self._loss = self._loss[-240:]
 
-    def _job_from_spec(self, spec: dict[str, object]) -> dict[str, str]:
+    def _job_from_spec(self, spec: dict[str, object], *, existing_name: str | None = None) -> dict[str, str]:
         name = _text(spec.get("name"))
         if not is_valid_folder_name(name):
             raise DatasetError("Job name must use letters, numbers, _ and -.")
-        name = self._unused_name(name)
+        name = self._unused_name(name, excluding=existing_name)
         raw_datasets = spec.get("datasets")
         if not isinstance(raw_datasets, list) or not raw_datasets:
             raise DatasetError("Choose at least one dataset.")
@@ -535,7 +866,7 @@ class TrainQueue:
             else:
                 dataset_name = _text(item)
                 item_repeats = repeats
-            if not DATASET_NAME_PATTERN.match(dataset_name):
+            if not DATASET_NAME_PATTERN.fullmatch(dataset_name):
                 raise DatasetError(f"Unknown dataset {dataset_name}.")
             if not (self.datasets_root / dataset_name).is_dir():
                 raise DatasetError(f"Dataset folder not found: {dataset_name}.", 404)
@@ -580,8 +911,8 @@ class TrainQueue:
             "krea2_turbo_lora_multiplier": _text(spec.get("krea2_turbo_lora_multiplier"), "1.0"),
             "train_steps": str(max(1, _int(spec.get("train_steps") or spec.get("steps"), 1000))),
             "save_every_n_steps": str(max(1, _int(spec.get("save_every_n_steps") or spec.get("save"), 250))),
-            "network_dim": str(max(1, _int(spec.get("network_dim") or spec.get("dim"), 32))),
-            "network_alpha": str(max(1, _int(spec.get("network_alpha") or spec.get("alpha"), 32))),
+            "network_dim": str(max(1, _int(spec.get("network_dim") or spec.get("dim"), 8))),
+            "network_alpha": str(max(1, _int(spec.get("network_alpha") or spec.get("alpha"), 8))),
             "resolution": str(max(64, _int(spec.get("resolution") or spec.get("res"), 1024))),
             "batch_size": str(max(1, _int(spec.get("batch_size") or spec.get("batch"), 1))),
             "lr_scheduler": _text(spec.get("lr_scheduler") or spec.get("scheduler"), "constant"),
@@ -609,10 +940,10 @@ class TrainQueue:
             job["masked_loss"] = _flag(masked)
         return job
 
-    def _unused_name(self, name: str) -> str:
+    def _unused_name(self, name: str, *, excluding: str | None = None) -> str:
         candidate = name
         number = 2
-        while (self.jobs_root / candidate / JOB_SETTINGS_FILE_NAME).is_file():
+        while candidate != excluding and (self.jobs_root / candidate).exists():
             candidate = f"{name}_{number}"
             number += 1
         return candidate
@@ -628,6 +959,8 @@ class TrainQueue:
             self._save_order(order)
 
     def _read(self, name: str) -> dict[str, str]:
+        if not is_valid_folder_name(name):
+            raise DatasetError("Invalid job name.")
         path = self.jobs_root / name / JOB_SETTINGS_FILE_NAME
         if not path.is_file():
             raise DatasetError("Job not found.", 404)
@@ -672,6 +1005,8 @@ class TrainQueue:
                 status = "paused"
             elif status == "running":
                 status = "queued"
+        if status != "running" and self._has_name_mismatch(raw):
+            status = "broken"
         thumb = ""
         if names:
             from .datasets import summarize
@@ -688,6 +1023,18 @@ class TrainQueue:
             "hold": hold,
             "thumb": thumb,
         }
+
+    def _has_name_mismatch(self, raw: dict[str, object]) -> bool:
+        expected_name = str(raw.get("training_name") or raw.get("job_name") or "").strip()
+        if not expected_name:
+            return False
+        training_dir = Path(str(raw.get("training_dir") or self.jobs_root / expected_name))
+        output = Path(str(raw.get("output_dir") or training_dir / "output"))
+        if not output.is_dir():
+            return False
+        expected = expected_name.casefold()
+        bases = {base.casefold() for item in output.iterdir() if (base := _element_base(item))}
+        return bool(bases and expected not in bases)
 
 
 def _lokr_factor(raw_value: object) -> int:
@@ -855,7 +1202,7 @@ def _run_saved_job(job: dict[str, str], logger: Callable[[str], None], cancel: C
         "dataset_name": training_name,
         "output_name": training_name,
         "output_dir": output_dir,
-        "default_caption_keyword": settings.get(app_settings.DEFAULT_CAPTION_KEYWORD_KEY, ""),
+        "default_caption_keyword": "",
         "resolution": get_positive_int_setting(job, "resolution", DEFAULT_RESOLUTION, minimum=64),
         "network_dim": get_positive_int_setting(job, "network_dim", DEFAULT_NETWORK_DIM),
         "network_alpha": get_positive_int_setting(job, "network_alpha", DEFAULT_NETWORK_ALPHA),

@@ -64,7 +64,10 @@ class CaptionLazyLoadTests(unittest.TestCase):
         module = importlib.import_module("src.captioners.qwen_files")
         preamble = Path(module.__file__).read_text(encoding="utf-8").split("def load_state_dict", 1)[0]
         self.assertNotRegex(preamble, r"(?m)^import torch$")
-        self.assertIsNone(module.find_text_encoder("qwen3-vl-8b"))
+        with mock.patch.object(module, "_configured_encoder", return_value=None), mock.patch.object(
+            module, "_search_roots", return_value=[]
+        ):
+            self.assertIsNone(module.find_text_encoder("qwen3-vl-8b"))
 
     def test_caption_image_rejects_empty_model(self) -> None:
         with self.assertRaises(ValueError):

@@ -7,12 +7,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import time
 import webbrowser
 import mimetypes
 import os
-import subprocess
-import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -23,7 +22,7 @@ from ..captioners import caption_image, captioner_by_id, list_captioners, unload
 from ..trainers_bootstrap import ensure_default_trainers, ensure_or_update
 from .caption_prefs import default_model, read_choices, store_choices
 from ..dataset_masks import KINDS, generate_masks, training_images
-from .model_settings import browse_directory, read_model_settings, scan_model_paths, write_model_settings
+from .model_settings import browse_directory, read_model_settings, scan_model_paths, validate_model_paths, write_model_settings
 from .native_pick import NativePickUnavailable, pick_path
 from .reveal import RevealUnavailable, open_in_file_manager
 from .train_queue import TrainQueue
@@ -35,7 +34,9 @@ from .datasets import (
     archive_datasets,
     create_dataset,
     add_files,
+    clear_image_masks,
     dataset_detail,
+    delete_dataset,
     dataset_dir,
     edit_captions,
     dataset_archive_dir,
@@ -46,12 +47,14 @@ from .datasets import (
     replace_captions,
     restore_datasets,
     media_file,
+    training_image_file,
     write_caption,
 )
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 PORT = 8780
+_logger = logging.getLogger(__name__)
 mimetypes.add_type("audio/wav", ".wav")
 mimetypes.add_type("audio/mpeg", ".mp3")
 mimetypes.add_type("audio/flac", ".flac")
@@ -109,7 +112,7 @@ class ToolJobs:
         with self._lock:
             return dict(self._bucket(kind))
 
-    def start_masks(self, name: str, kind: str, floor: float, overwrite: bool) -> dict[str, object]:
+    def start_masks(self, name: str, kind: str, floor: float, overwrite: bool, filename: str | None = None) -> dict[str, object]:
         if kind not in KINDS:
             raise DatasetError("Unknown mask kind.")
         if floor < 0 or floor > 1:
@@ -117,7 +120,8 @@ class ToolJobs:
         dataset = dataset_dir(self.datasets_root, name)
         if not dataset.is_dir():
             raise DatasetError("Dataset folder not found.", 404)
-        self._begin("mask", name, len(training_images(dataset)))
+        images = [training_image_file(dataset, filename)] if filename is not None else None
+        self._begin("mask", name, len(images) if images is not None else len(training_images(dataset)))
 
         def worker() -> None:
             try:
@@ -128,6 +132,8 @@ class ToolJobs:
                     overwrite=overwrite,
                     log=lambda line: self._note("mask", line),
                     stop=lambda: self._cancelled("mask"),
+                    progress=lambda done, line: self._progress("mask", done, line),
+                    images=images,
                 )
                 message = (
                     f"made {counts['made']}, kept {counts['kept']}, "
@@ -135,22 +141,31 @@ class ToolJobs:
                 )
                 if self._cancelled("mask"):
                     message = "Stopped. " + message
-                self._finish("mask", message)
+                self._finish("mask", message, completed=False)
             except Exception as exc:
                 self._fail("mask", str(exc))
 
         threading.Thread(target=worker, daemon=True).start()
         return self.snapshot("mask")
 
-    def cancel(self, kind: str) -> dict[str, object]:
+    def clear_masks(self, name: str, filename: str | None = None) -> None:
+        with self._lock:
+            if self._mask["state"] == "running" and self._mask["dataset"] == name:
+                raise DatasetError("Stop mask generation before clearing a mask.", 409)
+            clear_image_masks(self.datasets_root, name, filename)
+
+    def cancel(self, kind: str, *, allow_idle: bool = False) -> dict[str, object]:
         if kind not in {"mask", "caption", "audio"}:
             raise DatasetError("Unknown job.", 404)
         with self._lock:
             job = self._bucket(kind)
             if job["state"] != "running":
+                if allow_idle:
+                    return dict(job)
                 raise DatasetError("Nothing is running.")
             self._cancel[kind] = True
             job["message"] = "Stopping…"
+            _logger.info("%s: stopping %s", kind, job["dataset"])
             return dict(job)
 
     def start_captions(
@@ -199,22 +214,30 @@ class ToolJobs:
             try:
                 for image, existing in targets:
                     if self._cancelled("caption"):
-                        self._finish("caption", f"Stopped after {done}.")
+                        self._finish("caption", f"Stopped after {done}.", completed=False)
                         return
                     if static:
                         text = word
                     else:
+                        if done == 0:
+                            self._note("caption", f"Preparing {item['label']} and captioning {image.name}…")
                         text = caption_image(model_id, task, image, trigger, max_tokens=limit)
                         if append and existing.strip():
                             text = existing.rstrip() + "\n" + text
                     image.with_suffix(".txt").write_text(text, encoding="utf-8")
                     done += 1
-                    self._progress("caption", done, f"Captioned {image.name}")
+                    message = f"Captioned {image.name}"
+                    if not static and done == 1:
+                        message = f"{item['label']} ready · {message}"
+                    self._progress("caption", done, message)
                     delay = float(os.environ.get("MUSUBI_CAPTION_STEP_DELAY", "0") or 0)
                     if delay > 0:
                         time.sleep(delay)
                 label = "the trigger word" if static else item["label"]
-                self._finish("caption", f"Captioned {done} pictures with {label}.")
+                if self._cancelled("caption"):
+                    self._finish("caption", f"Stopped after {done}.", completed=False)
+                else:
+                    self._finish("caption", f"Captioned {done} pictures with {label}.")
             except Exception as exc:
                 self._fail("caption", str(exc))
 
@@ -233,29 +256,35 @@ class ToolJobs:
                 "total": total,
                 "message": "Working…",
             })
+        _logger.info("%s: started %s (%s items)", kind, name, total)
 
     def _cancelled(self, kind: str) -> bool:
         with self._lock:
             return bool(self._cancel.get(kind))
 
     def _note(self, kind: str, message: str) -> None:
+        _logger.info("%s: %s", kind, message)
         with self._lock:
             self._bucket(kind)["message"] = message
 
     def _progress(self, kind: str, done: int, message: str) -> None:
+        _logger.info("%s [%s]: %s", kind, done, message)
         with self._lock:
             job = self._bucket(kind)
             job["done"] = done
             job["message"] = message
 
-    def _finish(self, kind: str, message: str) -> None:
+    def _finish(self, kind: str, message: str, *, completed: bool = True) -> None:
+        _logger.info("%s: %s", kind, message)
         with self._lock:
             job = self._bucket(kind)
             job["state"] = "done"
-            job["done"] = job["total"]
+            if completed:
+                job["done"] = job["total"]
             job["message"] = message
 
     def _fail(self, kind: str, message: str) -> None:
+        _logger.error("%s failed: %s", kind, message)
         with self._lock:
             job = self._bucket(kind)
             job["state"] = "error"
@@ -435,22 +464,6 @@ class App:
         self.archives_root = archives_root
         self.jobs = ToolJobs(datasets_root)
         self.queue = TrainQueue(datasets_root.parent / "Jobs", datasets_root)
-        self.tensorboard: subprocess.Popen[bytes] | None = None
-
-    def open_tensorboard(self) -> str:
-        if self.tensorboard is not None and self.tensorboard.poll() is None:
-            return "http://127.0.0.1:6006/"
-        logdir = self.datasets_root.parent / "Jobs"
-        logdir.mkdir(parents=True, exist_ok=True)
-        try:
-            self.tensorboard = subprocess.Popen(
-                [sys.executable, "-m", "tensorboard.main", "--logdir", str(logdir), "--host", "127.0.0.1", "--port", "6006"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except OSError as exc:
-            raise DatasetError(f"TensorBoard did not start. {exc}") from exc
-        return "http://127.0.0.1:6006/"
 
 
 class TrainerHandler(BaseHTTPRequestHandler):
@@ -472,15 +485,22 @@ class TrainerHandler(BaseHTTPRequestHandler):
         self._dispatch("DELETE")
 
     def _dispatch(self, method: str) -> None:
-        if not self._local_host():
-            self._json(403, {"error": "This page is only served to this computer."})
-            return
         try:
-            self._route(method)
-        except DatasetError as exc:
-            self._json(exc.status, {"error": str(exc)})
-        except Exception as exc:
-            self._json(500, {"error": str(exc)})
+            if not self._local_host():
+                self._json(403, {"error": "This page is only served to this computer."})
+                return
+            try:
+                self._route(method)
+            except (BrokenPipeError, ConnectionResetError):
+                raise
+            except DatasetError as exc:
+                self._json(exc.status, {"error": str(exc)})
+            except Exception as exc:
+                _logger.exception("Request failed: %s %s", method, urlparse(self.path).path)
+                self._json(500, {"error": str(exc)})
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+            logging.getLogger(__name__).debug("Client disconnected during %s %s", method, self.path)
 
     def _local_host(self) -> bool:
         host = (self.headers.get("Host") or "").split(":")[0].strip("[]").lower()
@@ -489,8 +509,22 @@ class TrainerHandler(BaseHTTPRequestHandler):
     def _route(self, method: str) -> None:
         parts = [unquote(part) for part in urlparse(self.path).path.split("/") if part]
         app = self.server.app
+        if method == "POST" and parts == ["api", "client-log"]:
+            body = self._body()
+            message = body.get("message")
+            level = body.get("level", "info")
+            if not isinstance(message, str) or not message.strip() or len(message) > 16000:
+                raise DatasetError("Log message must contain between 1 and 16000 characters.")
+            if level not in ("info", "error"):
+                raise DatasetError("Unknown log level.")
+            _logger.log(logging.ERROR if level == "error" else logging.INFO, "[Web] %s", message)
+            self._json(200, {"logged": True})
+            return
         if method == "GET" and not parts:
             self._file(STATIC_DIR / "index.html", "text/html; charset=utf-8")
+            return
+        if method == "GET" and parts == ["favicon.ico"]:
+            self._file(STATIC_DIR / "mask-toggle.png", "image/png")
             return
         if method == "GET" and len(parts) == 1 and Path(parts[0]).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"}:
             candidate = (STATIC_DIR / parts[0]).resolve()
@@ -547,6 +581,10 @@ class TrainerHandler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self._json(400, {"error": str(exc)})
             return
+        if method == "POST" and parts == ["api", "model-settings", "validate"]:
+            body = self._body()
+            self._json(200, validate_model_paths(body.get("paths", {})))
+            return
         if method == "POST" and parts == ["api", "model-settings", "scan"]:
             body = self._body()
             self._json(200, scan_model_paths(str(body.get("comfy_path", "")), body.get("paths", {})))
@@ -563,9 +601,6 @@ class TrainerHandler(BaseHTTPRequestHandler):
         if method == "POST" and parts == ["api", "trainers", "update"]:
             body = self._body()
             self._json(200, {"output": update_checkout(str(body.get("which", "")))})
-            return
-        if method == "POST" and parts == ["api", "tensorboard"]:
-            self._json(200, {"url": app.open_tensorboard()})
             return
         if method == "POST" and parts == ["api", "models", "download"]:
             body = self._body()
@@ -593,6 +628,17 @@ class TrainerHandler(BaseHTTPRequestHandler):
             return
         if method == "GET" and parts == ["api", "jobs"]:
             self._json(200, {"jobs": app.queue.list_jobs()})
+            return
+        if method == "GET" and parts == ["api", "jobs", "ema-checkpoints"]:
+            query = parse_qs(urlparse(self.path).query)
+            self._json(200, {"files": app.queue.ema_checkpoint_files((query.get("name") or [""])[0])})
+            return
+        if method == "GET" and len(parts) == 3 and parts[:2] == ["api", "jobs"]:
+            self._json(200, {"settings": app.queue.job_settings(parts[2])})
+            return
+        if method == "PUT" and len(parts) == 3 and parts[:2] == ["api", "jobs"]:
+            body = self._body()
+            self._json(200, {"job": app.queue.edit_job(parts[2], body)})
             return
         if method == "POST" and parts == ["api", "jobs"]:
             body = self._body()
@@ -639,6 +685,22 @@ class TrainerHandler(BaseHTTPRequestHandler):
             app.queue.delete_job(str(body.get("name", "")))
             self._json(200, {"ok": True})
             return
+        if method == "POST" and parts == ["api", "jobs", "duplicate"]:
+            body = self._body()
+            self._json(200, {"job": app.queue.duplicate_job(str(body.get("name", "")))})
+            return
+        if method == "POST" and parts == ["api", "jobs", "recache"]:
+            body = self._body()
+            self._json(200, app.queue.force_recache(str(body.get("name", ""))))
+            return
+        if method == "POST" and parts == ["api", "jobs", "reset"]:
+            body = self._body()
+            self._json(200, app.queue.reset_job(str(body.get("name", ""))))
+            return
+        if method == "POST" and parts == ["api", "jobs", "fix-lora-names"]:
+            body = self._body()
+            self._json(200, app.queue.fix_lora_names(str(body.get("name", ""))))
+            return
         if method == "POST" and parts == ["api", "jobs", "open-output"]:
             body = self._body()
             try:
@@ -656,12 +718,20 @@ class TrainerHandler(BaseHTTPRequestHandler):
             query = parse_qs(urlparse(self.path).query)
             self._json(200, {"files": app.queue.list_loras((query.get("name") or [""])[0])})
             return
+        if method == "POST" and parts == ["api", "jobs", "send-to-comfy"]:
+            body = self._body()
+            self._json(200, app.queue.send_to_comfy(
+                str(body.get("name", "")),
+                str(body.get("action", "")),
+                str(read_model_settings().get("comfy_path") or ""),
+            ))
+            return
         if method == "POST" and parts == ["api", "jobs", "merge"]:
             body = self._body()
             if "files" in body and not isinstance(body.get("files"), list):
                 raise DatasetError("Choose the LoRA files to merge.")
             raw_files = body.get("files")
-            files = [str(item) for item in raw_files] if isinstance(raw_files, list) and raw_files else None
+            files = [str(item) for item in raw_files] if isinstance(raw_files, list) else None
             comfy = str(read_model_settings().get("comfy_path") or "")
             self._json(200, app.queue.merge_loras(
                 str(body.get("name", "")),
@@ -727,6 +797,10 @@ class TrainerHandler(BaseHTTPRequestHandler):
             discard_clip_session(parts[2])
             self._json(200, {"ok": True})
             return
+        if method == "DELETE" and len(parts) == 3 and parts[:2] == ["api", "datasets"]:
+            delete_dataset(app.datasets_root, parts[2])
+            self._json(200, {"deleted": parts[2]})
+            return
         if method == "GET" and len(parts) == 3 and parts[:2] == ["api", "datasets"]:
             self._json(200, dataset_detail(app.datasets_root, parts[2]))
             return
@@ -757,7 +831,8 @@ class TrainerHandler(BaseHTTPRequestHandler):
             return
         if method == "POST" and parts == ["api", "datasets"]:
             body = self._body()
-            self._json(200, create_dataset(app.datasets_root, str(body.get("name", "")), str(body.get("media", "image"))))
+            media = str(body["media"]) if body.get("media") is not None else None
+            self._json(200, create_dataset(app.datasets_root, str(body.get("name", "")), media))
             return
         if method == "POST" and parts == ["api", "datasets", "archive"]:
             body = self._body()
@@ -789,10 +864,10 @@ class TrainerHandler(BaseHTTPRequestHandler):
             self._json(200, app.jobs.start_audio(parts[2], str(body.get("task", "fix")), body))
             return
         if method == "POST" and parts == ["api", "datasets", "jobs", "captions", "cancel"]:
-            self._json(200, app.jobs.cancel("caption"))
+            self._json(200, app.jobs.cancel("caption", allow_idle=self._body().get("allow_idle") is True))
             return
         if method == "POST" and parts == ["api", "datasets", "jobs", "masks", "cancel"]:
-            self._json(200, app.jobs.cancel("mask"))
+            self._json(200, app.jobs.cancel("mask", allow_idle=self._body().get("allow_idle") is True))
             return
         if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "duplicates":
             self._json(200, find_duplicates(app.datasets_root, parts[2]))
@@ -834,13 +909,21 @@ class TrainerHandler(BaseHTTPRequestHandler):
             return
         if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "masks":
             body = self._body()
+            filename = body.get("file")
+            if filename is not None and (not isinstance(filename, str) or not filename):
+                raise DatasetError("Select an image file.")
             job = app.jobs.start_masks(
                 parts[2],
                 str(body.get("kind", "person")),
                 float(body.get("floor", 0.1)),
                 bool(body.get("overwrite", False)),
+                filename,
             )
             self._json(200, job)
+            return
+        if method == "DELETE" and len(parts) in (4, 5) and parts[:2] == ["api", "datasets"] and parts[3] == "masks":
+            app.jobs.clear_masks(parts[2], parts[4] if len(parts) == 5 else None)
+            self._json(200, {"ok": True})
             return
         if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "captions":
             body = self._body()
@@ -908,6 +991,8 @@ class TrainerHandler(BaseHTTPRequestHandler):
         return payload
 
     def _json(self, status: int, payload: dict[str, object]) -> None:
+        if status >= 400:
+            _logger.warning("%s %s [%s]: %s", self.command, urlparse(self.path).path, status, payload.get("error", payload))
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -998,6 +1083,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Do not clone missing Musubi / sd-scripts checkouts on launch.",
     )
     args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     datasets_root = default_datasets_root()
     archives_root = default_archives_root(datasets_root)
     datasets_root.mkdir(parents=True, exist_ok=True)

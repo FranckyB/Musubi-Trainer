@@ -154,7 +154,7 @@ def _unrotate(weight: Any, group_size: int) -> Any:
     if in_features % group_size != 0:
         raise ValueError(f"in_features {in_features} is not divisible by {group_size}")
     groups = in_features // group_size
-    hadamard = _hadamard(group_size).T.to(dtype=weight.dtype)
+    hadamard = _hadamard(group_size).T.to(device=weight.device, dtype=weight.dtype)
     rotated = torch.matmul(weight.reshape(out_features, groups, group_size), hadamard)
     return rotated.reshape(out_features, in_features)
 
@@ -186,7 +186,7 @@ def _hf_key(key: str) -> str:
     return key
 
 
-def load_state_dict(path: Path) -> dict[str, Any]:
+def load_state_dict(path: Path, device: str = "cpu") -> dict[str, Any]:
     """Read a ComfyUI or Hugging Face Qwen3-VL file and drop its quantization keys."""
     import torch
     from safetensors.torch import load_file
@@ -201,11 +201,11 @@ def load_state_dict(path: Path) -> dict[str, Any]:
     for key, value in raw.items():
         if key.endswith(".comfy_quant") or key.endswith(".weight_scale"):
             continue
-        tensor = value
+        tensor = value.to(device=device)
         if key.endswith(".weight") and value.dtype == torch.int8:
             scale_key = key + "_scale"
             if scale_key not in raw:
                 raise RuntimeError(f"{path.name} is missing the scale for {key}.")
-            tensor = _dequantize(value, raw[scale_key], specs.get(key[: -len(".weight")], {}))
+            tensor = _dequantize(tensor, raw[scale_key].to(device=device), specs.get(key[: -len(".weight")], {}))
         weights[_hf_key(key)] = tensor
     return weights

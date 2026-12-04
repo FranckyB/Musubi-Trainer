@@ -28,6 +28,8 @@ from ..trainers_bootstrap import (
 
 _LABELS = {
     "dit": "Model",
+    "dit_low": "Model low noise",
+    "dit_turbo": "Model turbo",
     "vae": "VAE",
     "video_vae": "Video VAE",
     "audio_vae": "Audio VAE",
@@ -39,8 +41,24 @@ _LABELS = {
 
 def component_label(component: str, info: dict) -> str:
     base = _LABELS.get(component, component.replace("_", " ").capitalize())
-    friendly = COMPONENT_FRIENDLY_NAMES.get(str(info.get("folder_name", "")), "")
-    return f"{base} ({friendly})" if friendly else base
+    folder = str(info.get("folder_name", ""))
+    friendly = COMPONENT_FRIENDLY_NAMES.get(folder, "")
+    if folder == "zimage-te":
+        friendly = "Qwen3 4B"
+    elif folder == "minimax-h3-vae":
+        friendly = "MiniMax-H3"
+    elif folder == "qwen-image-layered-vae":
+        friendly = "Qwen-Image Layered VAE"
+    if component.startswith("dit"):
+        for suffix in (" DiT", " Checkpoint"):
+            if friendly.endswith(suffix):
+                friendly = friendly.removesuffix(suffix)
+                break
+    elif component == "text_encoder":
+        friendly = friendly.removesuffix(" Text Encoder")
+    elif component == "clip":
+        friendly = friendly.removeprefix("CLIP ")
+    return f"{base} - {friendly}" if friendly else base
 
 
 def catalog() -> dict[str, list[dict[str, str]]]:
@@ -101,6 +119,12 @@ def _found_map(paths: dict[str, dict[str, str]]) -> dict[str, dict[str, bool]]:
     }
 
 
+def validate_model_paths(paths: object) -> dict[str, object]:
+    """Check user-selected files without auto-matching names or saving settings."""
+    cleaned = _clean_paths(paths)
+    return {"found": _found_map(cleaned)}
+
+
 def read_model_settings(settings: dict[str, str] | None = None) -> dict[str, object]:
     current = settings if settings is not None else app_settings.load_settings()
     paths = _clean_paths(_load_json(current.get(app_settings.MODEL_PATHS_KEY, ""), {}))
@@ -140,12 +164,7 @@ def read_general(settings: dict[str, str] | None = None) -> dict[str, object]:
         "sd_scripts_status": "configured" if sd_scripts.get("configured") else "missing",
         "sd_scripts_action": str(sd_scripts.get("action") or "Auto Download"),
         "hf_token": current.get(app_settings.HF_TOKEN_KEY, ""),
-        "caption_keyword": current.get(app_settings.DEFAULT_CAPTION_KEYWORD_KEY, ""),
         "save_every": current.get(app_settings.TRAIN_SAVE_EVERY_N_STEPS_KEY, "250"),
-        "tensorboard": current.get(app_settings.TRAIN_ENABLE_LOGGING_KEY, "0") == "1",
-        "tracker": current.get(app_settings.TRAIN_LOG_TRACKER_NAME_KEY, ""),
-        "stream_log": current.get(app_settings.TRAIN_STREAM_TO_LOGGER_KEY, "0") == "1",
-        "tensorboard_background": current.get(app_settings.TRAIN_AUTO_START_TENSORBOARD_KEY, "0") == "1",
         "preferred": preferred if isinstance(preferred, dict) else {},
     }
 
@@ -157,16 +176,11 @@ def apply_general(settings: dict[str, str], general: object) -> None:
     settings[app_settings.MUSUBI_MAIN_DIR_KEY] = str(general.get("musubi_main_dir", "") or "").strip()
     settings[app_settings.SD_SCRIPTS_DIR_KEY] = str(general.get("sd_scripts_dir", "") or "").strip()
     settings[app_settings.HF_TOKEN_KEY] = str(general.get("hf_token", "") or "").strip()
-    settings[app_settings.DEFAULT_CAPTION_KEYWORD_KEY] = str(general.get("caption_keyword", "") or "")
     try:
         every = int(str(general.get("save_every", "250")).strip() or "250")
     except ValueError:
         every = 250
     settings[app_settings.TRAIN_SAVE_EVERY_N_STEPS_KEY] = str(every if every > 0 else 250)
-    settings[app_settings.TRAIN_ENABLE_LOGGING_KEY] = "1" if general.get("tensorboard") else "0"
-    settings[app_settings.TRAIN_LOG_TRACKER_NAME_KEY] = str(general.get("tracker", "") or "").strip()
-    settings[app_settings.TRAIN_STREAM_TO_LOGGER_KEY] = "1" if general.get("stream_log") else "0"
-    settings[app_settings.TRAIN_AUTO_START_TENSORBOARD_KEY] = "1" if general.get("tensorboard_background") else "0"
     preferred = general.get("preferred")
     if isinstance(preferred, dict):
         kept = {
@@ -238,11 +252,18 @@ def browse_directory(path: str, only: str = "") -> dict[str, object]:
     """List one folder so the settings page can pick a model file.
 
     ``only="safetensors"`` hides every file that is not a ``.safetensors`` weight.
-    Folders stay, so the picker can still be walked.
+    Missing paths open their nearest existing parent directory.
     """
     raw = str(path or "").strip() or str(Path.home())
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in {'"', "'"}:
+        raw = raw[1:-1].strip()
     candidate = Path(os.path.expandvars(raw)).expanduser()
+    if not candidate.is_absolute():
+        candidate = workspace_root() / candidate
+    missing = not candidate.exists()
     if candidate.is_file():
+        candidate = candidate.parent
+    while not candidate.exists() and candidate != candidate.parent:
         candidate = candidate.parent
     if not candidate.is_dir():
         raise FileNotFoundError("Folder not found.")
@@ -270,4 +291,5 @@ def browse_directory(path: str, only: str = "") -> dict[str, object]:
         "parent": parent,
         "dirs": dirs,
         "files": files,
+        "notice": "The original path was not found. Showing the nearest existing parent folder." if missing else "",
     }

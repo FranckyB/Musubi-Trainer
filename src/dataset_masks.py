@@ -387,8 +387,10 @@ def generate_masks(
     models_dir: Path | str | None = None,
     log: Callable[[str], None] = print,
     stop: Callable[[], bool] | None = None,
+    progress: Callable[[int, str], None] | None = None,
+    images: list[Path] | None = None,
 ) -> dict[str, int]:
-    """Write ``masks/<stem>.png`` for every training image.
+    """Write ``masks/<stem>.png`` for the selected images, or every training image.
 
     Returns counts ``made``, ``kept``, ``skipped``, and ``no_subject``.
     An existing mask is kept unless ``overwrite`` is set. Nothing is written
@@ -399,20 +401,29 @@ def generate_masks(
     root = Path(dataset_root)
     counts = {"made": 0, "kept": 0, "skipped": 0, "no_subject": 0}
     segmenter: Segmenter | None = None
-    for image_path in training_images(root):
+    done = 0
+
+    def report(message: str) -> None:
+        nonlocal done
+        done += 1
+        log(message)
+        if progress is not None:
+            progress(done, message)
+
+    for image_path in images if images is not None else training_images(root):
         if stop is not None and stop():
             log("Stopped.")
             break
         destination = mask_path_for(root, image_path)
         if destination.is_file() and not overwrite:
             counts["kept"] += 1
-            log(f"{image_path.name}: kept {destination.name}")
+            report(f"{image_path.name}: kept {destination.name}")
             continue
         try:
             image = _open_rgb(image_path)
         except Exception as exc:
             counts["skipped"] += 1
-            log(f"{image_path.name}: skipped ({exc})")
+            report(f"{image_path.name}: skipped ({exc})")
             continue
         if segmenter is None:
             segmenter = open_segmenter(
@@ -428,11 +439,11 @@ def generate_masks(
         )
         counts[outcome] += 1
         if outcome == "made":
-            log(f"{image_path.name} -> {MASK_DIR_NAME}/{destination.name}")
+            report(f"{image_path.name} -> {MASK_DIR_NAME}/{destination.name}")
         elif outcome == "no_subject":
-            log(f"{image_path.name}: no subject found, mask not written")
+            report(f"{image_path.name}: no subject found, mask not written")
         else:
-            log(f"{image_path.name}: {outcome}")
+            report(f"{image_path.name}: {outcome}")
     return counts
 
 

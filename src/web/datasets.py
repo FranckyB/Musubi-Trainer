@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 import shutil
+from difflib import SequenceMatcher
+from glob import escape as escape_glob
 from pathlib import Path
 from urllib.parse import quote
 
@@ -77,16 +79,14 @@ def preview_mask(dataset: Path, image: Path) -> Path | None:
 
 
 def image_by_stem(dataset: Path, stem: str) -> Path:
-    stem = require_name(stem)
-    matches = [image for image in training_images(dataset) if image.stem == stem]
+    matches = [image for image in training_images(dataset) if image.stem == stem and _contained(dataset, image)]
     if not matches:
         raise DatasetError("Picture not found.", 404)
     return matches[0]
 
 
 def clip_by_stem(dataset: Path, stem: str) -> Path:
-    stem = require_name(stem)
-    matches = [item for item in media_sources(dataset) if item.stem == stem]
+    matches = [item for item in media_sources(dataset) if item.stem == stem and _contained(dataset, item)]
     if not matches:
         raise DatasetError("Clip not found.", 404)
     return matches[0]
@@ -104,7 +104,7 @@ def media_file(dataset: Path, filename: str) -> Path:
 def training_image_file(dataset: Path, filename: str) -> Path:
     if not filename or "/" in filename or "\\" in filename or filename.startswith("."):
         raise DatasetError("Picture not found.", 404)
-    matches = [image for image in training_images(dataset) if image.name == filename]
+    matches = [image for image in training_images(dataset) if image.name == filename and _contained(dataset, image)]
     if not matches:
         raise DatasetError("Picture not found.", 404)
     return matches[0]
@@ -202,6 +202,7 @@ def summarize(dataset: Path) -> dict[str, object]:
     return {
         "name": dataset.name,
         "media": media,
+        "empty": not images and not clips and not videos,
         "images": total,
         "audio": len(clips),
         "videos": len(videos),
@@ -217,7 +218,7 @@ def list_datasets(root: Path) -> list[dict[str, object]]:
         return []
     found: list[dict[str, object]] = []
     for path in sorted(root.iterdir(), key=lambda item: item.name.casefold()):
-        if not path.is_dir() or not DATASET_NAME_PATTERN.fullmatch(path.name):
+        if not path.is_dir() or not DATASET_NAME_PATTERN.fullmatch(path.name) or not _contained(root, path):
             continue
         found.append(summarize(path))
     return found
@@ -245,12 +246,13 @@ def _media_record(dataset: Path, item: Path) -> dict[str, object]:
     }
 
 
-def create_dataset(root: Path, name: str, media: str = "image") -> dict[str, object]:
+def create_dataset(root: Path, name: str, media: str | None = None) -> dict[str, object]:
     path = dataset_dir(root, name)
     if path.exists():
         raise DatasetError("That dataset is already on the shelf.", 409)
     path.mkdir(parents=True)
-    write_media(path, media)
+    if media is not None:
+        write_media(path, media)
     return summarize(path)
 
 
@@ -264,6 +266,10 @@ def add_files(root: Path, name: str, uploads: list[tuple[str, bytes]]) -> dict[s
         "audio": VALID_AUDIO_EXTENSIONS,
         "video": VALID_VIDEO_EXTENSIONS | VALID_AUDIO_EXTENSIONS,
     }[media]
+    marker = dataset / KIND_FILE
+    explicit = marker.is_file() and marker.read_text(encoding="utf-8").strip().lower() in MEDIA_KINDS
+    if not explicit and not training_images(dataset) and not audio_files(dataset) and not video_files(dataset):
+        allowed = VALID_IMAGE_EXTENSIONS | VALID_AUDIO_EXTENSIONS | VALID_VIDEO_EXTENSIONS
     saved: list[str] = []
     rejected: list[str] = []
     for raw_name, data in uploads:
@@ -364,7 +370,7 @@ def edit_captions(
     if not dataset.is_dir():
         raise DatasetError("Dataset folder not found.", 404)
     changed = 0
-    samples: list[dict[str, str]] = []
+    samples: list[dict[str, object]] = []
     for image in media_sources(dataset):
         path = image.with_suffix(".txt")
         original = path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -381,7 +387,14 @@ def edit_captions(
         if write:
             path.write_text(updated, encoding="utf-8")
         if len(samples) < 6:
-            samples.append({"file": path.name, "before": original[:180], "after": updated[:180]})
+            before_tokens = re.findall(r"\s+|\w+|[^\w\s]", original)
+            after_tokens = re.findall(r"\s+|\w+|[^\w\s]", updated)
+            segments = [
+                {"text": "".join(after_tokens[start:end]), "changed": tag != "equal"}
+                for tag, _, _, start, end in SequenceMatcher(None, before_tokens, after_tokens, autojunk=False).get_opcodes()
+                if start != end
+            ]
+            samples.append({"file": path.name, "before": original[:180], "after": updated[:180], "segments": segments})
     return {"changed": changed, "samples": samples}
 
 
@@ -413,10 +426,41 @@ def remove_image(root: Path, name: str, stem: str) -> None:
     image.unlink(missing_ok=True)
     image.with_suffix(".txt").unlink(missing_ok=True)
     mask_path_for(dataset, image).unlink(missing_ok=True)
-    for extra in image.parent.glob(f"{image.stem}-masklabel.*"):
+    for extra in image.parent.glob(f"{escape_glob(image.stem)}-masklabel.*"):
         if extra.is_file() and extra.suffix.lower() in IMAGE_EXTENSIONS | {".txt", ".webp"} and _contained(dataset, extra):
             if is_mask_sidecar(extra) or extra.suffix.lower() == ".txt":
                 extra.unlink()
+
+
+def _clear_image_mask(dataset: Path, image: Path) -> None:
+    target = mask_path_for(dataset, image)
+    if not _contained(dataset, target):
+        raise DatasetError("Mask is outside the dataset.")
+    target.unlink(missing_ok=True)
+    for extra in image.parent.iterdir():
+        if (extra.is_file() and extra.stem.casefold() == f"{image.stem}-masklabel".casefold()
+                and extra.suffix.lower() in IMAGE_EXTENSIONS | {".txt", ".webp"} and _contained(dataset, extra)):
+            extra.unlink()
+
+
+def clear_image_masks(root: Path, name: str, filename: str | None = None) -> None:
+    dataset = dataset_dir(root, name)
+    if not dataset.is_dir():
+        raise DatasetError("Dataset folder not found.", 404)
+    images = [training_image_file(dataset, filename)] if filename is not None else training_images(dataset)
+    if any(not _contained(dataset, image) for image in images):
+        raise DatasetError("Picture is outside the dataset.")
+    for image in images:
+        _clear_image_mask(dataset, image)
+
+
+def delete_dataset(root: Path, name: str) -> None:
+    path = dataset_dir(root, name)
+    if (root.resolve() / name).is_symlink():
+        raise DatasetError("Refusing to delete a linked dataset folder.")
+    if not path.is_dir():
+        raise DatasetError("Dataset folder not found.", 404)
+    shutil.rmtree(path)
 
 
 def archive_datasets(root: Path, archives: Path, names: list[str]) -> list[str]:

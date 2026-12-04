@@ -4,9 +4,13 @@ import json
 import sys
 import tempfile
 import threading
+import time
 import unittest
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
@@ -21,8 +25,10 @@ from src.web.datasets import (
     archive_datasets,
     create_dataset,
     dataset_detail,
+    delete_dataset,
     edit_captions,
     read_media,
+    list_datasets,
     preview_mask,
     remove_image,
     replace_captions,
@@ -30,7 +36,7 @@ from src.web.datasets import (
     summarize,
     write_caption,
 )
-from src.web.server import App, TrainerServer
+from src.web.server import App, ToolJobs, TrainerServer
 
 
 def _rgb(path: Path, size: tuple[int, int] = (8, 4)) -> None:
@@ -49,6 +55,73 @@ class DatasetApiTests(unittest.TestCase):
         _rgb(self.root / "Ada" / "0001-masklabel.png")
         (self.root / "Ada" / "0001.txt").write_text("soft light", encoding="utf-8")
 
+    def test_caption_activity_reports_preparation_and_success_only_after_inference(self) -> None:
+        _rgb(self.root / "Ada" / "0002.png")
+        first = threading.Event()
+        release_first = threading.Event()
+        second = threading.Event()
+        release_second = threading.Event()
+        jobs = ToolJobs(self.root)
+
+        def fake_caption(*args, **kwargs):
+            if not first.is_set():
+                first.set()
+                if not release_first.wait(5):
+                    raise RuntimeError("Test timed out")
+            else:
+                second.set()
+                if not release_second.wait(5):
+                    raise RuntimeError("Test timed out")
+            return "caption"
+
+        with patch("src.web.server.caption_image", side_effect=fake_caption):
+            try:
+                jobs.start_captions("Ada", "florence-large", "Caption", False, None, "")
+                self.assertTrue(first.wait(5))
+                snapshot = jobs.snapshot("caption")
+                self.assertIn("Preparing Florence-2 large", snapshot["message"])
+                self.assertEqual(snapshot["done"], 0)
+                release_first.set()
+                self.assertTrue(second.wait(5))
+                snapshot = jobs.snapshot("caption")
+                self.assertIn("Florence-2 large ready", snapshot["message"])
+                self.assertEqual(snapshot["done"], 1)
+            finally:
+                release_first.set()
+                release_second.set()
+            deadline = time.monotonic() + 5
+            while jobs.snapshot("caption")["state"] == "running" and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(jobs.snapshot("caption")["state"], "done")
+
+    def test_caption_cancellation_reports_actual_completed_count(self) -> None:
+        _rgb(self.root / "Ada" / "0002.png")
+        started = threading.Event()
+        release = threading.Event()
+        jobs = ToolJobs(self.root)
+
+        def fake_caption(*args, **kwargs):
+            started.set()
+            if not release.wait(5):
+                raise RuntimeError("Test timed out")
+            return "caption"
+
+        with patch("src.web.server.caption_image", side_effect=fake_caption):
+            try:
+                jobs.start_captions("Ada", "florence-large", "Caption", False, None, "")
+                self.assertTrue(started.wait(5))
+                jobs.cancel("caption")
+            finally:
+                release.set()
+            deadline = time.monotonic() + 5
+            while jobs.snapshot("caption")["state"] == "running" and time.monotonic() < deadline:
+                time.sleep(0.01)
+            snapshot = jobs.snapshot("caption")
+            self.assertEqual(snapshot["state"], "done")
+            self.assertEqual(snapshot["message"], "Stopped after 1.")
+            self.assertEqual(snapshot["done"], 1)
+            self.assertEqual(snapshot["total"], 2)
+
     def test_sidecar_is_moved_into_the_mask_folder(self) -> None:
         summary = summarize(self.root / "Ada")
         self.assertEqual(summary["images"], 1)
@@ -57,6 +130,182 @@ class DatasetApiTests(unittest.TestCase):
         self.assertFalse((self.root / "Ada" / "0001-masklabel.png").exists())
         self.assertTrue((self.root / "Ada" / "masks" / "0001.png").is_file())
         self.assertIsNotNone(preview_mask(self.root / "Ada", self.root / "Ada" / "0001.png"))
+
+    def test_delete_dataset_removes_only_selected_folder(self) -> None:
+        create_dataset(self.root, "Keep")
+        delete_dataset(self.root, "Ada")
+        self.assertFalse((self.root / "Ada").exists())
+        self.assertTrue((self.root / "Keep").is_dir())
+        for name in ("..", "../outside"):
+            with self.assertRaises(DatasetError):
+                delete_dataset(self.root, name)
+        (self.root / "Linked").symlink_to(self.root / "Keep", target_is_directory=True)
+        with self.assertRaises(DatasetError):
+            delete_dataset(self.root, "Linked")
+        self.assertTrue((self.root / "Keep").is_dir())
+
+    def test_mask_job_reports_progress_and_preserves_cancelled_count(self) -> None:
+        import numpy as np
+
+        _rgb(self.root / "Ada" / "0002.png")
+        reached_second = threading.Event()
+        release_second = threading.Event()
+
+        class FakeSegmenter:
+            calls = 0
+
+            def classes(self, image: Image.Image) -> np.ndarray:
+                self.calls += 1
+                if self.calls == 2:
+                    reached_second.set()
+                    if not release_second.wait(5):
+                        raise RuntimeError("Test timed out")
+                planes = np.zeros((image.height, image.width, 6), dtype=np.float32)
+                planes[:, :, 2] = 1.0
+                return planes
+
+        _rgb(self.root / "Ada" / "0003.png")
+        jobs = ToolJobs(self.root)
+        with patch("src.dataset_masks.open_segmenter", return_value=FakeSegmenter()):
+            try:
+                jobs.start_masks("Ada", "person", 0.1, False)
+                self.assertTrue(reached_second.wait(5))
+                snapshot = jobs.snapshot("mask")
+                self.assertEqual((snapshot["state"], snapshot["done"], snapshot["total"]), ("running", 1, 3))
+                jobs.cancel("mask")
+            finally:
+                release_second.set()
+            deadline = time.monotonic() + 5
+            while jobs.snapshot("mask")["state"] == "running" and time.monotonic() < deadline:
+                time.sleep(0.01)
+            snapshot = jobs.snapshot("mask")
+        self.assertEqual((snapshot["state"], snapshot["done"], snapshot["total"]), ("done", 2, 3))
+        self.assertIn("Stopped.", snapshot["message"])
+        self.assertTrue((self.root / "Ada" / "masks" / "0001.png").is_file())
+        self.assertTrue((self.root / "Ada" / "masks" / "0002.png").is_file())
+        self.assertFalse((self.root / "Ada" / "masks" / "0003.png").exists())
+
+    def test_mask_job_reports_segmenter_failure_after_first_image(self) -> None:
+        import numpy as np
+
+        _rgb(self.root / "Ada" / "0002.png")
+
+        class FakeSegmenter:
+            calls = 0
+
+            def classes(self, image: Image.Image) -> np.ndarray:
+                self.calls += 1
+                if self.calls == 2:
+                    raise RuntimeError("Segmenter failed")
+                planes = np.zeros((image.height, image.width, 6), dtype=np.float32)
+                planes[:, :, 2] = 1.0
+                return planes
+
+        jobs = ToolJobs(self.root)
+        with patch("src.dataset_masks.open_segmenter", return_value=FakeSegmenter()):
+            jobs.start_masks("Ada", "person", 0.1, False)
+            deadline = time.monotonic() + 5
+            while jobs.snapshot("mask")["state"] == "running" and time.monotonic() < deadline:
+                time.sleep(0.01)
+            snapshot = jobs.snapshot("mask")
+        self.assertEqual((snapshot["state"], snapshot["done"], snapshot["total"]), ("error", 1, 2))
+        self.assertIn("Segmenter failed", snapshot["message"])
+        self.assertTrue((self.root / "Ada" / "masks" / "0001.png").is_file())
+        self.assertFalse((self.root / "Ada" / "masks" / "0002.png").exists())
+
+    def test_mask_http_single_generation_clear_and_clear_all(self) -> None:
+        import numpy as np
+
+        dataset = self.root / "Ada"
+        _rgb(dataset / "0002.png")
+        _rgb(dataset / "masks" / "0001.png")
+        _rgb(dataset / "masks" / "0002.png")
+        before_second = (dataset / "masks" / "0002.png").read_bytes()
+
+        class FakeSegmenter:
+            def classes(self, image: Image.Image) -> np.ndarray:
+                planes = np.zeros((image.height, image.width, 6), dtype=np.float32)
+                planes[:, :, 2] = 1.0
+                return planes
+
+        app = App(self.root, self.archives)
+        server = TrainerServer(("127.0.0.1", 0), app)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_address[1]}/api/datasets/Ada/masks"
+
+        def request(url: str, method: str, body: dict | None = None) -> dict:
+            data = json.dumps(body).encode() if body is not None else None
+            req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req) as response:
+                return json.load(response)
+
+        with patch("src.dataset_masks.open_segmenter", return_value=FakeSegmenter()):
+            request(base, "POST", {"file": "0001.png", "overwrite": True})
+            deadline = time.monotonic() + 5
+            while app.jobs.snapshot("mask")["state"] == "running" and time.monotonic() < deadline:
+                time.sleep(0.01)
+        result = app.jobs.snapshot("mask")
+        self.assertEqual((result["state"], result["done"], result["total"]), ("done", 1, 1))
+        with Image.open(dataset / "masks" / "0001.png") as mask:
+            self.assertEqual(mask.getpixel((0, 0)), 255)
+        self.assertEqual((dataset / "masks" / "0002.png").read_bytes(), before_second)
+        request(base + "/0001.png", "DELETE")
+        self.assertFalse((dataset / "masks" / "0001.png").exists())
+        self.assertFalse((dataset / "0001-masklabel.png").exists())
+        self.assertTrue((dataset / "masks" / "0002.png").exists())
+        self.assertTrue((dataset / "0001.png").exists())
+        self.assertTrue((dataset / "0001.txt").exists())
+        with self.assertRaises(urllib.error.HTTPError) as missing:
+            request(base, "POST", {"file": "../0001.png"})
+        self.assertEqual(missing.exception.code, 404)
+        request(base, "DELETE")
+        self.assertFalse((dataset / "masks" / "0002.png").exists())
+        self.assertTrue((dataset / "0002.png").exists())
+
+    def test_clear_masks_rejects_running_generation(self) -> None:
+        jobs = ToolJobs(self.root)
+        jobs._begin("mask", "Ada", 1)
+        with self.assertRaises(DatasetError):
+            jobs.clear_masks("Ada", "0001.png")
+        with self.assertRaises(DatasetError):
+            jobs.clear_masks("Ada")
+        self.assertTrue((self.root / "Ada" / "0001-masklabel.png").exists())
+
+    def test_caption_and_mask_stop_can_close_when_idle_or_finished(self) -> None:
+        jobs = ToolJobs(self.root)
+        for kind in ("mask", "caption"):
+            with self.subTest(kind=kind):
+                with self.assertRaises(DatasetError):
+                    jobs.cancel(kind)
+                self.assertEqual(jobs.cancel(kind, allow_idle=True)["state"], "idle")
+                jobs._begin(kind, "Ada", 1)
+                self.assertEqual(jobs.cancel(kind, allow_idle=True)["message"], "Stopping…")
+                self.assertTrue(jobs._cancelled(kind))
+                jobs._finish(kind, "Stopped.")
+                self.assertEqual(jobs.cancel(kind, allow_idle=True)["state"], "done")
+
+    def test_idle_stop_http_is_optional_for_caption_and_masks(self) -> None:
+        server = TrainerServer(("127.0.0.1", 0), App(self.root, self.archives))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        for kind in ("captions", "masks"):
+            url = f"http://127.0.0.1:{server.server_address[1]}/api/datasets/jobs/{kind}/cancel"
+            for allow_idle in (True, False):
+                request = urllib.request.Request(
+                    url, data=json.dumps({"allow_idle": allow_idle}).encode(),
+                    headers={"Content-Type": "application/json"}, method="POST",
+                )
+                if allow_idle:
+                    with urllib.request.urlopen(request) as response:
+                        self.assertEqual(json.load(response)["state"], "idle")
+                else:
+                    with self.assertRaises(urllib.error.HTTPError) as error:
+                        urllib.request.urlopen(request)
+                    self.assertEqual(error.exception.code, 400)
 
     def test_caption_round_trip_and_replace(self) -> None:
         write_caption(self.root, "Ada", "0001", "soft light, plain wall")
@@ -73,6 +322,63 @@ class DatasetApiTests(unittest.TestCase):
         self.assertFalse((self.root / "Ada" / "0001.png").exists())
         self.assertFalse((self.root / "Ada" / "0001-masklabel.png").exists())
         self.assertEqual(summarize(self.root / "Ada")["images"], 0)
+
+    def test_existing_media_stems_support_spaces_unicode_and_glob_characters(self) -> None:
+        stem = "A photo [1].part？"
+        image = self.root / "Ada" / f"{stem}.png"
+        _rgb(image)
+        mask = self.root / "Ada" / "masks" / f"{stem}.png"
+        _rgb(mask)
+        sidecar = self.root / "Ada" / f"{stem}-masklabel.txt"
+        sidecar.write_text("sidecar", encoding="utf-8")
+        unrelated = self.root / "Ada" / "A photo 1.part？-masklabel.txt"
+        unrelated.write_text("keep", encoding="utf-8")
+
+        write_caption(self.root, "Ada", stem, "new caption")
+        self.assertEqual(image.with_suffix(".txt").read_text(encoding="utf-8"), "new caption")
+        remove_image(self.root, "Ada", stem)
+        self.assertFalse(image.exists())
+        self.assertFalse(mask.exists())
+        self.assertFalse(sidecar.exists())
+        self.assertTrue(unrelated.exists())
+        for invalid in ("../0001", "/0001", "missing", r"..\0001"):
+            with self.subTest(stem=invalid), self.assertRaises(DatasetError):
+                write_caption(self.root, "Ada", invalid, "invalid")
+
+    def test_http_masks_support_real_image_filenames(self) -> None:
+        stems = ["a photo", "video_snapshot_01.35.295", "name [1]？"]
+        for stem in stems:
+            _rgb(self.root / "Ada" / f"{stem}.jpg")
+            _rgb(self.root / "Ada" / "masks" / f"{stem}.png")
+        server = TrainerServer(("127.0.0.1", 0), App(self.root, self.archives))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_address[1]}/media/Ada/mask/"
+        for stem in stems:
+            with self.subTest(stem=stem), urllib.request.urlopen(base + urllib.parse.quote(stem, safe="")) as response:
+                self.assertEqual(response.headers.get("Content-Type"), "image/png")
+                self.assertTrue(response.read().startswith(b"\x89PNG"))
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(base + urllib.parse.quote("../0001", safe=""))
+        self.assertEqual(error.exception.code, 404)
+        error.exception.close()
+
+    def test_browser_favicon_requests_have_an_icon(self) -> None:
+        server = TrainerServer(("127.0.0.1", 0), App(self.root, self.archives))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        for path in ("/favicon.ico", "/mask-toggle.png"):
+            with self.subTest(path=path), urllib.request.urlopen(base + path) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.headers.get("Content-Type"), "image/png")
+                self.assertTrue(response.read().startswith(b"\x89PNG"))
+        with urllib.request.urlopen(base) as response:
+            self.assertIn(b'<link rel="icon" type="image/png" href="/mask-toggle.png">', response.read())
 
     def test_archive_and_restore(self) -> None:
         create_dataset(self.root, "NewSet")
@@ -92,6 +398,20 @@ class DatasetApiTests(unittest.TestCase):
         again = edit_captions(self.root, "Ada", prefix="studio", trigger="soft light", write=True)
         self.assertEqual(again["changed"], 0)
 
+    def test_text_preview_highlights_changed_words_and_preserves_full_caption(self) -> None:
+        path = self.root / "Ada" / "0001.txt"
+        original = "The image shows a woman.\n" + "More description. " * 20 + "An image."
+        path.write_text(original, encoding="utf-8")
+        result = edit_captions(self.root, "Ada", find="image", replacement="photo")
+        segments = result["samples"][0]["segments"]
+        self.assertEqual("".join(part["text"] for part in segments), original.replace("image", "photo"))
+        self.assertEqual([part["text"] for part in segments if part["changed"]], ["photo", "photo"])
+        self.assertEqual(path.read_text(encoding="utf-8"), original)
+        added = edit_captions(self.root, "Ada", prefix="portrait", suffix="soft light")
+        self.assertIn("portrait", "".join(part["text"] for part in added["samples"][0]["segments"] if part["changed"]))
+        removed = edit_captions(self.root, "Ada", find="image", replacement="")
+        self.assertEqual("".join(part["text"] for part in removed["samples"][0]["segments"]), original.replace("image", ""))
+
     def test_create_remembers_the_media_kind(self) -> None:
         created = create_dataset(self.root, "Voice", "audio")
         self.assertEqual(created["media"], "audio")
@@ -110,6 +430,49 @@ class DatasetApiTests(unittest.TestCase):
         (reel / "a.mp4").write_bytes(b"mp4")
         self.assertEqual(read_media(reel), "video")
         self.assertEqual(read_media(self.root / "Ada"), "image")
+
+    def test_external_folders_are_discovered_and_empty_folders_infer_later(self) -> None:
+        for name, filename, kind in (
+            ("Image set (v2)", "photo.png", "image"),
+            ("Voix été [1]", "take.WAV", "audio"),
+            ("Video set.2", "clip.MP4", "video"),
+        ):
+            folder = self.root / name
+            folder.mkdir()
+            before = {item["name"]: item for item in list_datasets(self.root)}[name]
+            self.assertTrue(before["empty"])
+            if kind == "image":
+                _rgb(folder / filename)
+            else:
+                (folder / filename).write_bytes(b"media")
+            after = {item["name"]: item for item in list_datasets(self.root)}[name]
+            self.assertFalse(after["empty"])
+            self.assertEqual(after["media"], kind)
+            self.assertEqual(dataset_detail(self.root, name)["shots"][0]["file"], filename)
+            self.assertFalse((folder / "musubi.kind").exists())
+
+    def test_untyped_empty_dataset_accepts_audio_or_video_uploads(self) -> None:
+        for kind, filename in (("audio", "take.wav"), ("video", "clip.mp4")):
+            name = f"Empty {kind}"
+            created = create_dataset(self.root, name)
+            self.assertTrue(created["empty"])
+            self.assertFalse((self.root / name / "musubi.kind").exists())
+            result = add_files(self.root, name, [(filename, b"media")])
+            self.assertEqual(result["saved"], [filename])
+            self.assertEqual(read_media(self.root / name), kind)
+            self.assertFalse(summarize(self.root / name)["empty"])
+        create_dataset(self.root, "Explicit", "audio")
+        with self.assertRaises(DatasetError):
+            add_files(self.root, "Explicit", [("clip.mp4", b"video")])
+
+    def test_external_dataset_names_still_reject_paths_and_hidden_folders(self) -> None:
+        for name in ("..", "../outside", "nested/folder", "nested\\folder", ".hidden", "bad\nname"):
+            with self.subTest(name=name), self.assertRaises(DatasetError):
+                create_dataset(self.root, name)
+        outside = Path(self._tmp.name) / "Outside"
+        outside.mkdir()
+        (self.root / "Linked outside").symlink_to(outside, target_is_directory=True)
+        self.assertNotIn("Linked outside", [item["name"] for item in list_datasets(self.root)])
 
     def test_audio_card_points_at_the_first_clip(self) -> None:
         voice = self.root / "Voice"

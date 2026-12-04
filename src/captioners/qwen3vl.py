@@ -6,6 +6,8 @@ is on disk. The public Instruct checkpoint is only downloaded when it is not.
 from __future__ import annotations
 
 from pathlib import Path
+import logging
+import time
 from typing import Any
 
 from .common import empty_cuda_cache, model_ref, with_trigger
@@ -103,6 +105,7 @@ TASKS = {
 }
 
 _loaded: dict[str, Any] = {"ref": "", "model": None, "processor": None}
+_logger = logging.getLogger(__name__)
 
 
 def _processor_source(repo_id: str) -> str:
@@ -129,14 +132,15 @@ def _load_local(model_id: str, path: Path) -> Any:
     config = Qwen3VLConfig.from_dict(CONFIGS[model_id])
     with init_empty_weights():
         model = Qwen3VLForConditionalGeneration._from_config(config)
-    info = model.load_state_dict(load_state_dict(path), strict=False, assign=True)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    _logger.info("Loading %s: converting local weights on %s", model_id, device)
+    info = model.load_state_dict(load_state_dict(path, device=device), strict=False, assign=True)
     model.tie_weights()
     missing = [key for key in info.missing_keys if key != "lm_head.weight"]
     if missing or info.unexpected_keys:
         raise RuntimeError(
             f"{path.name} does not match {model_id}: missing={missing[:8]}, unexpected={list(info.unexpected_keys)[:8]}"
         )
-    device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
     return model.to(device=device, dtype=dtype).eval()
 
@@ -153,6 +157,7 @@ def _load(model_id: str) -> tuple[Any, Any]:
     import torch
     from transformers import AutoProcessor
 
+    started = time.perf_counter()
     processor = AutoProcessor.from_pretrained(_processor_source(repo_id))
     if weights is not None:
         model = _load_local(model_id, weights)
@@ -166,6 +171,10 @@ def _load(model_id: str) -> tuple[Any, Any]:
         else:
             model = Model.from_pretrained(ref, torch_dtype=torch.float32).eval()
     _loaded.update(ref=ref, model=model, processor=processor)
+    placement = getattr(model, "hf_device_map", None) or {"model": str(model.device)}
+    _logger.warning("%s loaded in %.1fs; placement: %s", model_id, time.perf_counter() - started, placement)
+    if any(str(device) in {"cpu", "disk"} for device in placement.values()):
+        _logger.warning("%s has CPU/disk placement; caption generation may be slow.", model_id)
     return model, processor
 
 
@@ -186,8 +195,11 @@ def caption_file(model_id: str, image_path: Path, task: str, trigger: str = "", 
         raise ValueError(f"Unknown Qwen3-VL task {task}")
 
     from PIL import Image
+    import torch
 
+    started = time.perf_counter()
     model, processor = _load(model_id)
+    loaded_at = time.perf_counter()
     with Image.open(image_path) as opened:
         image = opened.convert("RGB")
         messages = [{
@@ -201,9 +213,16 @@ def caption_file(model_id: str, image_path: Path, task: str, trigger: str = "", 
             messages, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt"
         )
         inputs = inputs.to(model.device)
-        generated = model.generate(
-            **inputs, max_new_tokens=max(16, min(1024, int(max_tokens))), do_sample=False
-        )
+        prepared_at = time.perf_counter()
+        with torch.inference_mode():
+            generated = model.generate(
+                **inputs, max_new_tokens=max(16, min(1024, int(max_tokens))), do_sample=False
+            )
         trimmed = generated[:, inputs["input_ids"].shape[1]:]
         text = processor.batch_decode(trimmed, skip_special_tokens=True, clean_up_tokenization_spaces=False)[0]
+    _logger.warning(
+        "%s caption timing: load %.2fs, preprocess %.2fs, generate/decode %.2fs; input tokens %s, output tokens %s",
+        model_id, loaded_at - started, prepared_at - loaded_at, time.perf_counter() - prepared_at,
+        inputs["input_ids"].shape[1], trimmed.shape[1],
+    )
     return with_trigger(str(text).strip(), trigger)
