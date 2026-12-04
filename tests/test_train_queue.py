@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from PIL import Image
+
+from src.dataset_masks import masked_choice, reset_masked_choice, set_masked_choice
+from src.train_sdxl import _sd_scripts_dataset_config
+from src.web.train_queue import TrainQueue, prepare_job_folder
+
+
+def _rgb(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (8, 8), (20, 40, 80)).save(path)
+
+
+class TrainQueueTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.datasets = self.root / "Datasets"
+        self.jobs = self.root / "Jobs"
+        self.datasets.mkdir()
+        _rgb(self.datasets / "Ada" / "0001.png")
+        _rgb(self.datasets / "Bea" / "0001.png")
+        self.queue = TrainQueue(self.jobs, self.datasets, runner=self._runner)
+        self.ran: list[str] = []
+
+    def _runner(self, job, logger, cancel) -> int:
+        self.ran.append(job["training_name"])
+        logger("steps:  10%| | 1/10 [00:01<00:09, 1.00it/s, avr_loss=0.420]")
+        self.assertEqual(masked_choice(), job.get("masked_loss") == "1")
+        return 0
+
+    def test_one_job_can_combine_datasets(self) -> None:
+        created = self.queue.create_jobs([{
+            "name": "Ada_Bea_SDXL",
+            "model": "sdxl",
+            "datasets": ["Ada", "Bea"],
+            "repeats": 3,
+            "masked": True,
+            "optimizer": "adamw8bit",
+            "lr": "2e-4",
+            "steps": 1000,
+        }])
+        self.assertEqual(created[0]["datasets"], ["Ada", "Bea"])
+        self.assertTrue(created[0]["masked"])
+        stored = json.loads((self.jobs / "Ada_Bea_SDXL" / "settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(json.loads(stored["datasets_json"])[1]["num_repeats"], 3)
+        mixed = self.queue.create_jobs([{
+            "name": "Ada_Bea_mixed",
+            "model": "sdxl",
+            "datasets": [{"name": "Ada", "repeats": 2}, {"name": "Bea", "repeats": 5}],
+        }])
+        self.assertEqual(mixed[0]["datasets"], ["Ada", "Bea"])
+        mixed_stored = json.loads((self.jobs / "Ada_Bea_mixed" / "settings.json").read_text(encoding="utf-8"))
+        repeats = [item["num_repeats"] for item in json.loads(mixed_stored["datasets_json"])]
+        self.assertEqual(repeats, [2, 5])
+        output = prepare_job_folder(self.jobs, self.datasets, stored)
+        text = (self.jobs / "Ada_Bea_SDXL" / "dataset.toml").read_text(encoding="utf-8")
+        self.assertIn(str((self.datasets / "Ada").resolve()), text)
+        self.assertIn(str((self.datasets / "Bea").resolve()), text)
+        self.assertEqual(text.count("[[datasets]]"), 2)
+        self.assertTrue(output.is_dir())
+
+    def test_prodigy_forces_learning_rate_and_duplicate_names(self) -> None:
+        first = self.queue.create_jobs([{"name": "Ada_SDXL", "model": "sdxl", "datasets": ["Ada"], "optimizer": "prodigy", "lr": "2e-4"}])
+        second = self.queue.create_jobs([{"name": "Ada_SDXL", "model": "sdxl", "datasets": ["Ada"], "optimizer": "adamw8bit"}])
+        self.assertEqual(first[0]["name"], "Ada_SDXL")
+        self.assertEqual(second[0]["name"], "Ada_SDXL_2")
+        stored = json.loads((self.jobs / "Ada_SDXL" / "settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(stored["learning_rate"], "1")
+        self.assertIn("weight_decay=0.01", stored["optimizer_args"])
+
+    def test_start_records_the_loss_line(self) -> None:
+        self.queue.create_jobs([{"name": "Ada_SDXL", "model": "sdxl", "datasets": ["Ada"], "masked": False}])
+        self.queue.start()
+        self.queue._thread.join(timeout=5)
+        snap = self.queue.run_snapshot(0)
+        self.assertEqual(snap["state"], "done")
+        self.assertEqual(self.ran, ["Ada_SDXL"])
+        self.assertEqual(snap["progress"]["step"], 1)
+        self.assertEqual(snap["loss"], [0.42])
+        self.assertEqual(self.queue.list_jobs()[0]["status"], "done")
+
+    def test_masked_choice_can_turn_loss_off(self) -> None:
+        dataset = self.datasets / "Ada"
+        Image.new("L", (8, 8), 255).save(dataset / "0001-masklabel.png")
+        config = self.root / "dataset.toml"
+        config.write_text(f'[[datasets]]\nimage_directory = "{dataset}"\nnum_repeats = 1\n', encoding="utf-8")
+        token = set_masked_choice(False)
+        try:
+            _out, masked = _sd_scripts_dataset_config(config, lambda _line: None)
+        finally:
+            reset_masked_choice(token)
+        self.assertFalse(masked)
+        self.assertNotIn("conditioning_data_dir", _out.read_text(encoding="utf-8"))

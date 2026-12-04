@@ -19,6 +19,7 @@ import tomllib
 from pathlib import Path
 from typing import Callable
 
+from .dataset_masks import is_mask_sidecar
 from .launcher_shared import VALID_IMAGE_EXTENSIONS, VALID_VIDEO_EXTENSIONS
 from .runtime_config import RuntimeConfig
 from .train_utils import (
@@ -113,6 +114,8 @@ def _build_minimax_cache_manifest(dataset_config: Path) -> dict[str, object]:
                 continue
             for source_path in sorted(source_dir.iterdir()):
                 if not source_path.is_file() or source_path.suffix.lower() not in valid_extensions:
+                    continue
+                if directory_key == "image_directory" and is_mask_sidecar(source_path):
                     continue
                 try:
                     source_stat = source_path.stat()

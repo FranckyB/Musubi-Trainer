@@ -23,6 +23,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable
 
+from .dataset_masks import is_mask_sidecar
+
 # ---------------------------------------------------------------------------
 # Common defaults
 # ---------------------------------------------------------------------------
@@ -219,7 +221,7 @@ def dataset_image_files(training_dir: Path, dataset_name: str) -> list[Path]:
     if images_dir.exists() and images_dir.is_dir():
         return sorted(
             p for p in images_dir.iterdir()
-            if p.is_file() and p.suffix.lower() in VALID_IMAGE_EXTENSIONS
+            if p.is_file() and p.suffix.lower() in VALID_IMAGE_EXTENSIONS and not is_mask_sidecar(p)
         )
 
     configured_images_dir = dataset_image_directory_from_config(training_dir, dataset_name)
@@ -230,7 +232,7 @@ def dataset_image_files(training_dir: Path, dataset_name: str) -> list[Path]:
 
     return sorted(
         p for p in configured_images_dir.iterdir()
-        if p.is_file() and p.suffix.lower() in VALID_IMAGE_EXTENSIONS
+        if p.is_file() and p.suffix.lower() in VALID_IMAGE_EXTENSIONS and not is_mask_sidecar(p)
     )
 
 

@@ -2,11 +2,13 @@
 
 # Musubi-Trainer UI/runtime
 Pillow>=11.3.0
-tkinterdnd2==0.4.3
 huggingface-hub==1.32.0
 hf_xet>=1.5.0
+# Person masks. ai-edge-litert is preferred; tflite-runtime is the fallback.
+ai-edge-litert>=1.0.1
 openai-whisper
 audio-separator==0.30.2
+faster-whisper
 packaging==23.2
 wheel==0.44.0
 

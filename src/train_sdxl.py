@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import tomllib
 from pathlib import Path
 from typing import Callable
 
+from .dataset_masks import IMAGE_EXTENSIONS, conditioning_dir_for_images, is_mask_sidecar, masked_choice
 from .runtime_config import RuntimeConfig
 from .train_utils import (
     build_config_file_command,
@@ -75,45 +77,96 @@ def _recommended_sdxl_dataloader_workers() -> int:
     return max(2, min(8, cpu_count // 2))
 
 
-def _sd_scripts_dataset_config(dataset_config: Path, logger: Callable[[str], None]) -> Path:
+def _image_dir_without_sidecars(image_dir: Path, link_root: Path, index: int) -> str:
+    """Point sd-scripts at the photos only.
+
+    A ``-masklabel`` file sitting next to a photo is a preview. sd-scripts
+    treats every image in the folder as a training picture, so those previews
+    are linked out of the folder it reads.
+    """
+    if not image_dir.is_dir():
+        return str(image_dir)
+    has_sidecar = any(path.is_file() and is_mask_sidecar(path) for path in image_dir.iterdir())
+    if not has_sidecar:
+        return str(image_dir)
+    destination = link_root / f"{index:02d}-{image_dir.name}"
+    if destination.exists():
+        shutil.rmtree(destination)
+    destination.mkdir(parents=True)
+    for path in sorted(image_dir.iterdir()):
+        if not path.is_file() or is_mask_sidecar(path):
+            continue
+        if path.suffix.lower() not in IMAGE_EXTENSIONS:
+            continue
+        (destination / path.name).symlink_to(path.resolve())
+        caption = path.with_suffix(".txt")
+        if caption.is_file():
+            (destination / caption.name).symlink_to(caption.resolve())
+    return str(destination)
+
+
+def _sd_scripts_dataset_config(dataset_config: Path, logger: Callable[[str], None]) -> tuple[Path, bool]:
+    """Return the sd-scripts dataset file and whether every picture has a training mask.
+
+    A ``-masklabel`` file beside a photo is copied into ``masks/<stem>.png``.
+    Masked loss is on only when that file exists for every picture, because
+    sd-scripts stops if one conditioning image is missing.
+    """
     try:
         parsed = tomllib.loads(dataset_config.read_text(encoding="utf-8"))
     except Exception:
-        return dataset_config
+        return dataset_config, False
 
     datasets_raw = parsed.get("datasets")
     if not isinstance(datasets_raw, list):
-        return dataset_config
+        return dataset_config, False
 
+    general = parsed.get("general") if isinstance(parsed.get("general"), dict) else {}
+    groups: list[tuple[str, list[tuple[str, int, Path | None]]]] = []
+    saw_image_dir = False
+    link_root = dataset_config.parent / "sd_train_images"
+    image_index = 0
     for entry in datasets_raw:
         if not isinstance(entry, dict):
             continue
         subsets = entry.get("subsets")
-        if not isinstance(subsets, list):
-            continue
-        for subset in subsets:
-            if isinstance(subset, dict) and str(subset.get("image_dir", "")).strip():
-                return dataset_config
+        sources: list[dict] = subsets if isinstance(subsets, list) and subsets else [entry]
+        rows: list[tuple[str, int, Path | None]] = []
+        for source in sources:
+            if not isinstance(source, dict):
+                continue
+            image_dir = str(source.get("image_dir") or source.get("image_directory") or "").strip()
+            if not image_dir:
+                continue
+            saw_image_dir = True
+            repeats_raw = source.get("num_repeats", entry.get("num_repeats", 1))
+            try:
+                repeats = max(1, int(repeats_raw))
+            except (TypeError, ValueError):
+                repeats = 1
+            mask_dir, ready, total = conditioning_dir_for_images(image_dir)
+            if mask_dir is None and total:
+                logger(f"  masked loss off for {image_dir}: {ready} of {total} pictures have a mask")
+            elif mask_dir is not None:
+                logger(f"  masked loss: {ready} pictures, masks in {mask_dir}")
+            training_dir = _image_dir_without_sidecars(Path(image_dir), link_root, image_index)
+            image_index += 1
+            rows.append((training_dir, repeats, mask_dir))
+        if rows:
+            cache_directory = str(entry.get("cache_directory") or "").strip()
+            groups.append((cache_directory, rows))
 
-    general = parsed.get("general") if isinstance(parsed.get("general"), dict) else {}
+    if not saw_image_dir or not groups:
+        return dataset_config, False
 
-    subset_rows: list[tuple[str, int]] = []
-    for entry in datasets_raw:
-        if not isinstance(entry, dict):
-            continue
-        image_dir = str(entry.get("image_dir") or entry.get("image_directory") or "").strip()
-        if not image_dir:
-            continue
-        repeats_raw = entry.get("num_repeats", 1)
-        try:
-            repeats = max(1, int(repeats_raw))
-        except Exception:
-            repeats = 1
-        subset_rows.append((image_dir, repeats))
-
-    if not subset_rows:
-        return dataset_config
-
+    covered = all(mask_dir is not None for _cache, rows in groups for _image_dir, _repeats, mask_dir in rows)
+    choice = masked_choice()
+    if choice is False:
+        masked = False
+    elif choice is True and not covered:
+        raise RuntimeError("Masked training needs a mask for every picture.")
+    else:
+        masked = covered
     out_path = dataset_config.with_name("dataset.sdxl.toml")
     lines: list[str] = []
     if general:
@@ -134,15 +187,22 @@ def _sd_scripts_dataset_config(dataset_config: Path, logger: Callable[[str], Non
                 lines.append(f"{key} = {_toml_scalar(value)}")
         lines.append("")
 
-    lines.append("[[datasets]]")
-    for image_dir, repeats in subset_rows:
-        lines.append("  [[datasets.subsets]]")
-        lines.append(f"  image_dir = {_toml_scalar(image_dir)}")
-        lines.append(f"  num_repeats = {repeats}")
+    for cache_directory, rows in groups:
+        lines.append("[[datasets]]")
+        if cache_directory:
+            lines.append(f"cache_directory = {_toml_scalar(cache_directory)}")
+        for image_dir, repeats, mask_dir in rows:
+            lines.append("  [[datasets.subsets]]")
+            lines.append(f"  image_dir = {_toml_scalar(image_dir)}")
+            lines.append(f"  num_repeats = {repeats}")
+            if masked and mask_dir is not None:
+                lines.append(f"  conditioning_data_dir = {_toml_scalar(str(mask_dir))}")
+        lines.append("")
 
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    logger(f"  normalized dataset config for sd-scripts: {out_path.name}")
-    return out_path
+    if out_path != dataset_config:
+        logger(f"  normalized dataset config for sd-scripts: {out_path.name}")
+    return out_path, masked
 
 
 def run_steps_for_model(
@@ -226,7 +286,7 @@ def run_steps_for_model(
             plural = "y" if cleared_cache_dirs == 1 else "ies"
             logger(f"  cache reset: cleared {cleared_cache_dirs} cache director{plural}")
 
-    dataset_config_for_sd = _sd_scripts_dataset_config(dataset_config, logger)
+    dataset_config_for_sd, masked_loss = _sd_scripts_dataset_config(dataset_config, logger)
 
     # Resolve model paths
     sdxl_base = require_model_file(runtime_config.dit, "SDXL base checkpoint")
@@ -251,6 +311,8 @@ def run_steps_for_model(
         ]
         if vae_override is not None:
             cache_latents_args += ["--vae", str(vae_override)]
+        if masked_loss:
+            cache_latents_args.append("--masked_loss")
 
         logger(f"  command: {format_command_for_log(cache_latents_args)}")
         try:
@@ -286,6 +348,8 @@ def run_steps_for_model(
             "--pretrained_model_name_or_path", str(sdxl_base),
             "--sdxl",
         ]
+        if masked_loss:
+            cache_text_args.append("--masked_loss")
 
         logger(f"  command: {format_command_for_log(cache_text_args)}")
         try:
@@ -391,6 +455,8 @@ def run_steps_for_model(
             "persistent_data_loader_workers = true",
             f"max_data_loader_n_workers = {resolved_workers}",
         ]
+        if masked_loss:
+            runtime_lines.append("masked_loss = true")
         checkpoint_lines = [
             f"save_every_n_steps = {save_every_n_steps}",
             "save_state = true",

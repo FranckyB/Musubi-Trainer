@@ -214,7 +214,7 @@ def run_steps_for_model(
             plural = "y" if cleared_cache_dirs == 1 else "ies"
             logger(f"  cache reset: cleared {cleared_cache_dirs} cache director{plural}")
 
-    dataset_config_for_sd = _sd_scripts_dataset_config(dataset_config, logger)
+    dataset_config_for_sd, masked_loss = _sd_scripts_dataset_config(dataset_config, logger)
 
     dit_path = require_model_file(runtime_config.dit, "MOSS-Image DiT")
     vae_path = require_model_file(runtime_config.vae, "MOSS-Image FLUX.2 VAE")
@@ -242,6 +242,8 @@ def run_steps_for_model(
             "--dataset_config", str(dataset_config_for_sd),
             "--vae", str(vae_path),
         ]
+        if masked_loss:
+            cache_latents_args.append("--masked_loss")
         logger(f"  command: {format_command_for_log(cache_latents_args)}")
         try:
             run_command(
@@ -276,6 +278,8 @@ def run_steps_for_model(
             "--dataset_config", str(dataset_config_for_sd),
             "--text_encoder", str(text_encoder_path),
         ]
+        if masked_loss:
+            cache_text_args.append("--masked_loss")
         logger(f"  command: {format_command_for_log(cache_text_args)}")
         try:
             run_command(
@@ -387,6 +391,8 @@ def run_steps_for_model(
             "persistent_data_loader_workers = true",
             f"max_data_loader_n_workers = {resolved_workers}",
         ]
+        if masked_loss:
+            runtime_lines.append("masked_loss = true")
         checkpoint_lines = [
             f"save_every_n_steps = {save_every_n_steps}",
             "save_state = true",

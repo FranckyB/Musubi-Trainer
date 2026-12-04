@@ -101,12 +101,7 @@ and run Setup with `--sage-wheel` pointing to the downloaded file.
 pip package automatically. If that optional install fails, Setup continues and
 you can rerun it with `--sage-wheel` pointing to a compatible local wheel.
 
-On Linux, the visual launcher also needs the system Tk runtime for `tkinter`.
-On CachyOS/Arch, install it with:
-
-```bash
-sudo pacman -S tk
-```
+Launch opens a page on this computer, at `http://127.0.0.1:8780/`. No Tk runtime is required.
 
 
 ## Launch
@@ -194,11 +189,9 @@ When a step is already complete, it is logged as skipped instead of silently omi
 
 If one job fails, the queue continues with the next runnable job.
 
-## LoRA Merge Drag-and-Drop
+## LoRA merge
 
-- The standalone LoRA merge tool supports dragging `.safetensors` files onto the LoRAs list or Merge order list.
-- Job context merge writes outputs to `Jobs/<JobName>/output/merged`.
-- This uses `tkinterdnd2`, installed by `Setup.bat` through `requirements.txt`.
+A finished job has a Merge action. It lists the LoRA files in that job's output folder and writes the merged file beside them.
 
 ## Cancel Behavior
 
@@ -217,7 +210,7 @@ If one job fails, the queue continues with the next runnable job.
 You can still run from CLI for direct execution:
 
 ```bat
-python -m src.app DatasetA DatasetB
+python -m src.web
 ```
 
 Optional flags:

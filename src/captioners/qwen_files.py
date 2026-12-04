@@ -1,0 +1,201 @@
+"""Locate the Qwen3-VL text encoder already set for training and turn it into weights.
+
+Captioning uses that file. A 4B or 8B ``.safetensors`` from Settings, or one sitting
+in the text-encoder folder, is the same checkpoint the trainer conditions on.
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import torch
+
+from .. import app_settings
+
+_SIZES = {"qwen3-vl-4b": "4b", "qwen3-vl-8b": "8b"}
+
+
+def _size_token(name: str) -> str:
+    lowered = name.lower().replace("_", "").replace("-", "")
+    if "qwen3vl" not in lowered or "32b" in lowered:
+        return ""
+    if "8b" in lowered:
+        return "8b"
+    if "4b" in lowered:
+        return "4b"
+    return ""
+
+
+def _rank(path: Path) -> tuple[int, int]:
+    name = path.name.lower()
+    if any(mark in name for mark in ("fp8", "nvfp4", "awq", "gptq")):
+        quality = 2
+    elif "int8" in name:
+        quality = 1
+    else:
+        quality = 0
+    return quality, len(str(path))
+
+
+def _configured_encoder(size: str) -> Path | None:
+    raw = app_settings.load_settings().get(app_settings.MODEL_PATHS_KEY, "")
+    try:
+        paths = json.loads(raw) if raw.strip() else {}
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(paths, dict):
+        return None
+    for components in paths.values():
+        if not isinstance(components, dict):
+            continue
+        candidate = Path(str(components.get("text_encoder", "") or "")).expanduser()
+        if _size_token(candidate.name) == size and candidate.is_file():
+            return candidate
+    return None
+
+
+def _search_roots() -> list[Path]:
+    roots: list[Path] = []
+    settings = app_settings.load_settings()
+    raw_paths = settings.get(app_settings.MODEL_PATHS_KEY, "")
+    try:
+        paths = json.loads(raw_paths) if raw_paths.strip() else {}
+    except json.JSONDecodeError:
+        paths = {}
+    if isinstance(paths, dict):
+        for components in paths.values():
+            if not isinstance(components, dict):
+                continue
+            for value in components.values():
+                parent = Path(str(value or "")).expanduser().parent
+                if parent.is_dir():
+                    roots.append(parent)
+    raw_extra = settings.get(app_settings.EXTRA_SEARCH_PATHS_KEY, "")
+    try:
+        extra = json.loads(raw_extra) if raw_extra.strip() else []
+    except json.JSONDecodeError:
+        extra = []
+    if isinstance(extra, list):
+        roots.extend(Path(str(item)).expanduser() for item in extra if str(item).strip())
+    roots.append(app_settings._workspace_root() / "Models")
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for root in roots:
+        key = str(root)
+        if key not in seen:
+            seen.add(key)
+            unique.append(root)
+    return unique
+
+
+def _iter_encoders(root: Path):
+    if not root.is_dir():
+        return
+    bases: list[Path] = []
+    if root.name == "text_encoders" or root.name == "Models":
+        bases.append(root)
+    nested = root / "text_encoders"
+    if nested.is_dir():
+        bases.append(nested)
+    for base in bases:
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = [name for name in dirnames if not name.startswith(".")]
+            for name in filenames:
+                if name.endswith(".safetensors") and _size_token(name):
+                    yield Path(dirpath) / name
+
+
+def find_text_encoder(model_id: str) -> Path | None:
+    """The 4B or 8B text encoder to caption with, or None when none is on disk."""
+    size = _SIZES.get(model_id, "")
+    if not size:
+        return None
+    configured = _configured_encoder(size)
+    if configured is not None:
+        return configured
+    found = [path for root in _search_roots() for path in _iter_encoders(root) if _size_token(path.name) == size]
+    if not found:
+        return None
+    return min(found, key=_rank)
+
+
+def _quant_spec(tensor: torch.Tensor) -> dict[str, object]:
+    try:
+        text = bytes(tensor.detach().cpu().contiguous().numpy()).decode("utf-8")
+        spec = json.loads(text)
+    except (UnicodeError, json.JSONDecodeError, ValueError):
+        return {}
+    return spec if isinstance(spec, dict) else {}
+
+
+def _hadamard(size: int) -> torch.Tensor:
+    if size < 4 or (size & (size - 1)) != 0:
+        raise ValueError(f"ConvRot group size must be a power of 4, got {size}")
+    block = torch.tensor(
+        [[1, 1, 1, -1], [1, 1, -1, 1], [1, -1, 1, 1], [-1, 1, 1, 1]],
+        dtype=torch.float32,
+    )
+    matrix = block
+    while matrix.shape[0] < size:
+        matrix = torch.kron(matrix, block)
+    return matrix / (size**0.5)
+
+
+def _unrotate(weight: torch.Tensor, group_size: int) -> torch.Tensor:
+    out_features, in_features = weight.shape
+    if in_features % group_size != 0:
+        raise ValueError(f"in_features {in_features} is not divisible by {group_size}")
+    groups = in_features // group_size
+    hadamard = _hadamard(group_size).T.to(dtype=weight.dtype)
+    rotated = torch.matmul(weight.reshape(out_features, groups, group_size), hadamard)
+    return rotated.reshape(out_features, in_features)
+
+
+def _dequantize(weight: torch.Tensor, scale: torch.Tensor, spec: dict[str, object]) -> torch.Tensor:
+    factor = scale.to(dtype=torch.float32)
+    if factor.ndim == 1 and weight.ndim == 2 and factor.shape[0] == weight.shape[0]:
+        factor = factor[:, None]
+    values = weight.to(dtype=torch.float32) * factor
+    if spec.get("convrot"):
+        values = _unrotate(values, int(spec.get("convrot_groupsize") or 256))
+    return values.to(dtype=torch.bfloat16)
+
+
+def _hf_key(key: str) -> str:
+    if key.startswith("model.language_model.") or key.startswith("model.visual.") or key.startswith("lm_head."):
+        return key
+    if key.startswith("visual."):
+        return "model." + key
+    if key.startswith("language_model."):
+        return "model." + key
+    if key.startswith("model."):
+        rest = key[len("model.") :]
+        if rest.startswith("visual."):
+            return key
+        return "model.language_model." + rest
+    return key
+
+
+def load_state_dict(path: Path) -> dict[str, torch.Tensor]:
+    """Read a ComfyUI or Hugging Face Qwen3-VL file and drop its quantization keys."""
+    from safetensors.torch import load_file
+
+    raw = load_file(str(path))
+    specs = {
+        key[: -len(".comfy_quant")]: _quant_spec(value)
+        for key, value in raw.items()
+        if key.endswith(".comfy_quant")
+    }
+    weights: dict[str, torch.Tensor] = {}
+    for key, value in raw.items():
+        if key.endswith(".comfy_quant") or key.endswith(".weight_scale"):
+            continue
+        tensor = value
+        if key.endswith(".weight") and value.dtype == torch.int8:
+            scale_key = key + "_scale"
+            if scale_key not in raw:
+                raise RuntimeError(f"{path.name} is missing the scale for {key}.")
+            tensor = _dequantize(value, raw[scale_key], specs.get(key[: -len(".weight")], {}))
+        weights[_hf_key(key)] = tensor
+    return weights

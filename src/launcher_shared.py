@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 from . import app_settings
+from .dataset_masks import is_mask_sidecar
 
 VALID_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg"}
 VALID_VIDEO_EXTENSIONS = {
@@ -131,7 +132,10 @@ def dataset_image_files(training_dir: Path, dataset_name: str) -> list[Path]:
     if not dataset_dir.exists() or not dataset_dir.is_dir():
         return []
 
-    return sorted([p for p in dataset_dir.iterdir() if p.is_file() and p.suffix.lower() in VALID_IMAGE_EXTENSIONS])
+    return sorted(
+        p for p in dataset_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in VALID_IMAGE_EXTENSIONS and not is_mask_sidecar(p)
+    )
 
 
 def dataset_audio_files(training_dir: Path, dataset_name: str) -> list[Path]:

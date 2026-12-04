@@ -84,15 +84,6 @@ torch_stack_matches() {
     "$PY" -c "import sys; tag='+' + '$CUDA_TAG'; import torch, torchvision, torchaudio; sys.exit(0 if ((tag in getattr(torch, '__version__', '')) and (tag in getattr(torchvision, '__version__', '')) and (tag in getattr(torchaudio, '__version__', ''))) else 1)" >/dev/null 2>&1
 }
 
-check_gui_runtime() {
-    if ! "$PY" -c "import tkinter" >/dev/null 2>&1; then
-        echo "Tkinter is not available in python3.12 on this system." >&2
-        echo "Install the system Tk runtime and rerun Setup.sh." >&2
-        echo "On CachyOS/Arch this is usually: sudo pacman -S tk" >&2
-        return 1
-    fi
-}
-
 find_python() {
     if command -v python3.12 >/dev/null 2>&1; then
         echo "python3.12"
@@ -117,8 +108,6 @@ fi
 
 "$PY" -c "import sys; raise SystemExit(0 if sys.version_info[:2]==(3,12) else 1)"
 "$PY" -c "import struct; raise SystemExit(0 if struct.calcsize('P')*8==64 else 1)"
-
-check_gui_runtime
 
 PY_VERSION="$($PY -c 'import sys; print("{}.{}.{}".format(sys.version_info.major, sys.version_info.minor, sys.version_info.micro))')"
 echo "Using Python $PY_VERSION from $BASE_PYTHON"

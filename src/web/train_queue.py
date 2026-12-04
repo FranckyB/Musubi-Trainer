@@ -1,0 +1,742 @@
+"""The browser queue. Jobs are the same folders the desktop trainer reads under Jobs/."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+from typing import Callable
+
+from ..dataset_masks import reset_masked_choice, set_masked_choice
+from ..launcher_shared import (
+    DATASET_NAME_PATTERN,
+    DEFAULT_PRODIGY_OPTIMIZER_ARGS,
+    JOB_SETTINGS_FILE_NAME,
+    JOBS_ORDER_FILE_NAME,
+    dataset_audio_files,
+    dataset_image_files,
+    dataset_video_files,
+    is_valid_folder_name,
+)
+from .train_view import parse_progress_line
+from .datasets import DatasetError
+
+Runner = Callable[[dict[str, str], Callable[[str], None], Callable[[], bool]], int]
+
+
+def _text(value: object, default: str = "") -> str:
+    if value is None:
+        return default
+    return str(value).strip()
+
+
+def _flag(value: object, default: str = "0") -> str:
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    text = _text(value, default).lower()
+    return "1" if text in {"1", "true", "yes", "on"} else "0"
+
+
+class TrainQueue:
+    def __init__(self, jobs_root: Path, datasets_root: Path, runner: Runner | None = None) -> None:
+        self.jobs_root = jobs_root
+        self.datasets_root = datasets_root
+        self._runner = runner or _run_saved_job
+        self._lock = threading.RLock()
+        self._cancel = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._lines: list[str] = []
+        self._base = 0
+        self._seq = 0
+        self._state = "idle"
+        self._name = ""
+        self._progress: dict[str, object] | None = None
+        self._loss: list[float] = []
+        self._error = ""
+
+    def list_jobs(self) -> list[dict[str, object]]:
+        order = self._order()
+        found: dict[str, dict[str, object]] = {}
+        if self.jobs_root.is_dir():
+            for child in self.jobs_root.iterdir():
+                if not child.is_dir():
+                    continue
+                path = child / JOB_SETTINGS_FILE_NAME
+                if not path.is_file():
+                    continue
+                try:
+                    raw = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if isinstance(raw, dict):
+                    found[child.name] = self._view(raw)
+        names = [name for name in order if name in found]
+        names.extend(sorted(name for name in found if name not in names))
+        return [found[name] for name in names]
+
+    def create_jobs(self, specs: list[object]) -> list[dict[str, object]]:
+        if not isinstance(specs, list) or not specs:
+            raise DatasetError("Expected one or more jobs.")
+        created: list[dict[str, object]] = []
+        for spec in specs:
+            if not isinstance(spec, dict):
+                raise DatasetError("A job must be an object.")
+            job = self._job_from_spec(spec)
+            self._write(job)
+            created.append(self._view(job))
+        return created
+
+    def archive_finished(self, archives_root: Path) -> list[str]:
+        with self._lock:
+            if self._state == "running":
+                running = self._name
+            else:
+                running = ""
+        moved: list[str] = []
+        destination = archives_root / "Jobs"
+        destination.mkdir(parents=True, exist_ok=True)
+        for job in self.list_jobs():
+            name = str(job["name"])
+            if name == running or job["status"] == "running":
+                continue
+            source = self.jobs_root / name
+            if not source.is_dir():
+                continue
+            target = destination / name
+            if target.exists():
+                raise DatasetError(f"{name} is already in the archive.")
+            shutil.move(str(source), str(target))
+            moved.append(name)
+        self._save_order([str(job["name"]) for job in self.list_jobs()])
+        return moved
+
+    def start(self) -> dict[str, object]:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                raise DatasetError("A job is already running.", 409)
+            nxt = next(
+                (job for job in self.list_jobs() if job["status"] in {"queued", "failed", "resume"} and not job.get("hold")),
+                None,
+            )
+            if nxt is None:
+                raise DatasetError("Nothing queued.")
+            name = str(nxt["name"])
+            stored = self._read(name)
+            stored["status"] = "running"
+            self._write(stored)
+            self._cancel.clear()
+            self._lines = []
+            self._base = 0
+            self._seq = 0
+            self._state = "running"
+            self._name = name
+            self._progress = None
+            self._loss = []
+            self._error = ""
+            self._thread = threading.Thread(target=self._worker, args=(stored,), daemon=True)
+            self._thread.start()
+        return self.run_snapshot(0)
+
+    def stop(self) -> dict[str, object]:
+        with self._lock:
+            if self._state != "running":
+                raise DatasetError("Nothing is running.")
+            self._cancel.set()
+            self._note("Stopping…")
+        return self.run_snapshot(0)
+
+    def hold(self, name: str, held: bool) -> dict[str, object]:
+        with self._lock:
+            running = self._name if self._state == "running" else ""
+        if name == running:
+            raise DatasetError("A running job stays until Stop.")
+        stored = self._read(name)
+        status = stored.get("status") or "queued"
+        if status == "done":
+            raise DatasetError("A finished job stays in the list until you archive it.")
+        stored["hold"] = "1" if held else "0"
+        if held and status in {"queued", "failed", "resume", "running"}:
+            stored["status"] = "paused"
+        elif not held and status in {"paused", "failed", "cancelled"}:
+            stored["status"] = "queued"
+        self._write(stored)
+        return self._view(stored)
+
+    def delete_job(self, name: str) -> None:
+        with self._lock:
+            if self._state == "running" and self._name == name:
+                raise DatasetError("Stop the running job before deleting it.")
+        folder = self.jobs_root / name
+        if not (folder / JOB_SETTINGS_FILE_NAME).is_file():
+            raise DatasetError("Job not found.", 404)
+        shutil.rmtree(folder)
+        self._save_order([str(job["name"]) for job in self.list_jobs()])
+
+    def list_archived(self, archives_root: Path) -> list[str]:
+        folder = archives_root / "Jobs"
+        if not folder.is_dir():
+            return []
+        return sorted(
+            (child.name for child in folder.iterdir() if (child / JOB_SETTINGS_FILE_NAME).is_file()),
+            key=str.casefold,
+        )
+
+    def restore_jobs(self, archives_root: Path, names: list[str]) -> list[str]:
+        restored: list[str] = []
+        source_root = archives_root / "Jobs"
+        for raw in names:
+            name = str(raw).strip()
+            if not is_valid_folder_name(name):
+                raise DatasetError("That name is not allowed.")
+            source = source_root / name
+            target = self.jobs_root / name
+            if not (source / JOB_SETTINGS_FILE_NAME).is_file():
+                raise DatasetError(f"{name} is not in the archive.", 404)
+            if target.exists():
+                raise DatasetError(f"{name} is already in the queue.")
+            self.jobs_root.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(source), str(target))
+            restored.append(name)
+        self._save_order([str(job["name"]) for job in self.list_jobs()])
+        return restored
+
+    def stop_one(self, name: str) -> dict[str, object]:
+        with self._lock:
+            if self._state == "running" and self._name == name:
+                self._cancel.set()
+                self._note("Stopping…")
+                return self.run_snapshot(0)
+        stored = self._read(name)
+        if stored.get("status") == "done":
+            raise DatasetError("That job already finished.")
+        stored["status"] = "cancelled"
+        stored["hold"] = "0"
+        self._write(stored)
+        return self._view(stored)
+
+    def list_loras(self, name: str) -> list[str]:
+        folder = self._output_dir(name)
+        if not folder.is_dir():
+            return []
+        return sorted(
+            (path.name for path in folder.iterdir() if path.is_file() and path.suffix.lower() == ".safetensors"),
+            key=str.casefold,
+        )
+
+    def merge_loras(self, name: str, files: list[str], preset: str, mode: str) -> dict[str, str]:
+        from ..lora_merge_utils import next_merged_output_path, post_hoc_ema_mode_args_for_preset
+        from ..post_hoc_ema_compat import merge_lora_weights_with_post_hoc_ema
+
+        folder = self._output_dir(name).resolve()
+        chosen: list[Path] = []
+        for item in files:
+            path = (folder / Path(str(item)).name).resolve()
+            if path.parent != folder or not path.is_file():
+                raise DatasetError(f"{item} is not in this job's output.")
+            chosen.append(path)
+        if len(chosen) < 2:
+            raise DatasetError("Choose at least two LoRA files.")
+        modes = post_hoc_ema_mode_args_for_preset(preset or "balanced")
+        tokens = list(modes.get(mode) or modes["beta"])
+        beta1 = 0.9
+        beta2 = beta1
+        sigma: float | None = None
+        index = 0
+        while index < len(tokens):
+            flag = tokens[index]
+            if flag in {"--beta", "--beta2", "--sigma_rel"} and index + 1 < len(tokens):
+                value = float(tokens[index + 1])
+                if flag == "--beta":
+                    beta1 = value
+                elif flag == "--beta2":
+                    beta2 = value
+                else:
+                    sigma = value
+                index += 2
+            else:
+                index += 1
+        output = next_merged_output_path(name, folder, mode or "beta", preset or "balanced", [path.name for path in chosen])
+        merge_lora_weights_with_post_hoc_ema(
+            [str(path) for path in chosen],
+            False,
+            beta1,
+            beta2,
+            sigma,
+            str(output),
+        )
+        return {"file": output.name}
+
+    def _output_dir(self, name: str) -> Path:
+        stored = self._read(name)
+        raw = stored.get("output_dir") or ""
+        if raw:
+            return Path(raw)
+        training = stored.get("training_dir") or str(self.jobs_root / name)
+        return Path(training) / "output"
+
+    def run_snapshot(self, after: int) -> dict[str, object]:
+        with self._lock:
+            start = max(0, int(after) - self._base)
+            return {
+                "state": self._state,
+                "name": self._name,
+                "progress": self._progress,
+                "loss": list(self._loss),
+                "lines": self._lines[start:],
+                "log_seq": self._base + len(self._lines),
+                "error": self._error,
+            }
+
+    def _worker(self, job: dict[str, str]) -> None:
+        name = job["training_name"]
+        choice = job.get("masked_loss") == "1"
+        explicit = "masked_loss" in job
+        token = set_masked_choice(choice if explicit else None)
+        try:
+            output_dir = prepare_job_folder(self.jobs_root, self.datasets_root, job)
+            job["output_dir"] = str(output_dir)
+            job["training_dir"] = str(self.jobs_root / name)
+            self._write(job)
+            code = self._runner(job, self._note, self._cancel.is_set)
+            status = "cancelled" if self._cancel.is_set() else "done" if code == 0 else "failed"
+            message = "Stopped." if status == "cancelled" else "Finished." if status == "done" else self._error or "The trainer stopped."
+        except Exception as exc:
+            status = "failed"
+            message = str(exc)
+            self._note(message)
+        finally:
+            reset_masked_choice(token)
+        stored = self._read(name)
+        stored["status"] = status
+        self._write(stored)
+        with self._lock:
+            self._state = "cancelled" if status == "cancelled" else "done" if status == "done" else "error"
+            self._error = "" if status == "done" else message
+            if message:
+                self._note(message)
+
+    def _note(self, message: str) -> None:
+        text = str(message or "").strip()
+        if not text:
+            return
+        with self._lock:
+            self._lines.append(text)
+            self._seq += 1
+            if len(self._lines) > 400:
+                drop = len(self._lines) - 400
+                del self._lines[:drop]
+                self._base += drop
+            parsed = parse_progress_line(text)
+            if parsed is None:
+                return
+            self._progress = parsed
+            loss = parsed.get("loss")
+            if loss:
+                try:
+                    self._loss.append(float(str(loss)))
+                except ValueError:
+                    return
+                self._loss = self._loss[-240:]
+
+    def _job_from_spec(self, spec: dict[str, object]) -> dict[str, str]:
+        name = _text(spec.get("name"))
+        if not is_valid_folder_name(name):
+            raise DatasetError("Job name must use letters, numbers, _ and -.")
+        name = self._unused_name(name)
+        raw_datasets = spec.get("datasets")
+        if not isinstance(raw_datasets, list) or not raw_datasets:
+            raise DatasetError("Choose at least one dataset.")
+        datasets: list[dict[str, object]] = []
+        repeats = max(1, _int(spec.get("repeats"), 1))
+        for item in raw_datasets:
+            if isinstance(item, dict):
+                dataset_name = _text(item.get("name"))
+                item_repeats = max(1, _int(item.get("repeats"), repeats))
+            else:
+                dataset_name = _text(item)
+                item_repeats = repeats
+            if not DATASET_NAME_PATTERN.match(dataset_name):
+                raise DatasetError(f"Unknown dataset {dataset_name}.")
+            if not (self.datasets_root / dataset_name).is_dir():
+                raise DatasetError(f"Dataset folder not found: {dataset_name}.", 404)
+            datasets.append({"name": dataset_name, "num_repeats": item_repeats})
+        model = _text(spec.get("model"))
+        if not model:
+            raise DatasetError("Choose a model.")
+        ltx_mode = _text(spec.get("ltx_mode"), "video")
+        if ltx_mode == "Image Training":
+            ltx_mode = "video"
+        elif ltx_mode == "Audio Training":
+            ltx_mode = "audio"
+        optimizer = _text(spec.get("optimizer"), "adamw8bit")
+        optimizer_args = _text(spec.get("optimizer_args"))
+        learning_rate = _text(spec.get("learning_rate") or spec.get("lr"), "1e-4")
+        if optimizer == "prodigy":
+            learning_rate = "1"
+            if not optimizer_args:
+                optimizer_args = DEFAULT_PRODIGY_OPTIMIZER_ARGS
+        masked = spec.get("masked")
+        job: dict[str, str] = {
+            "id": name,
+            "job_name": name,
+            "training_name": name,
+            "dataset_name": str(datasets[0]["name"]),
+            "datasets_json": json.dumps(datasets),
+            "model": model,
+            "status": "queued",
+            "hold": "0",
+            "network_type": _text(spec.get("network"), "lora"),
+            "lokr_factor": _text(spec.get("lokr_factor"), "-1"),
+            "optimizer_type": optimizer,
+            "optimizer_args": optimizer_args,
+            "learning_rate": learning_rate,
+            "krea2_sample_prompts": _text(spec.get("krea2_sample_prompts")),
+            "krea2_sample_every_n_epochs": _text(spec.get("krea2_sample_every_n_epochs")),
+            "krea2_sample_at_first": _flag(spec.get("krea2_sample_at_first")),
+            "krea2_guidance_scale": _text(spec.get("krea2_guidance_scale"), "1.0"),
+            "krea2_turbo_mode": _text(spec.get("krea2_turbo_mode"), "raw"),
+            "krea2_turbo_dit_cache": _flag(spec.get("krea2_turbo_dit_cache")),
+            "krea2_turbo_lora_path": _text(spec.get("krea2_turbo_lora_path")),
+            "krea2_turbo_lora_multiplier": _text(spec.get("krea2_turbo_lora_multiplier"), "1.0"),
+            "train_steps": str(max(1, _int(spec.get("train_steps") or spec.get("steps"), 1000))),
+            "save_every_n_steps": str(max(1, _int(spec.get("save_every_n_steps") or spec.get("save"), 250))),
+            "network_dim": str(max(1, _int(spec.get("network_dim") or spec.get("dim"), 32))),
+            "network_alpha": str(max(1, _int(spec.get("network_alpha") or spec.get("alpha"), 32))),
+            "resolution": str(max(64, _int(spec.get("resolution") or spec.get("res"), 1024))),
+            "batch_size": str(max(1, _int(spec.get("batch_size") or spec.get("batch"), 1))),
+            "lr_scheduler": _text(spec.get("lr_scheduler") or spec.get("scheduler"), "constant"),
+            "lr_warmup_steps": str(max(0, _int(spec.get("lr_warmup_steps") or spec.get("warmup"), 0))),
+            "gradient_accumulation_steps": str(max(1, _int(spec.get("gradient_accumulation_steps") or spec.get("accum"), 1))),
+            "max_data_loader_n_workers": str(max(0, _int(spec.get("max_data_loader_n_workers") or spec.get("workers"), 0))),
+            "blocks_to_swap": str(max(0, _int(spec.get("blocks_to_swap") or spec.get("blocks"), 0))),
+            "timestep_sampling": _text(spec.get("timestep_sampling") or spec.get("sampling"), "sigma"),
+            "weighting_scheme": _text(spec.get("weighting_scheme") or spec.get("weighting"), "none"),
+            "discrete_flow_shift": _text(spec.get("discrete_flow_shift") or spec.get("shift")),
+            "ltx_mode": ltx_mode,
+            "ltx_lora_target_preset": _text(spec.get("ltx_lora_target_preset"), "t2v"),
+            "ltx_first_frame_conditioning_p": _text(spec.get("ltx_first_frame_conditioning_p"), "0.5"),
+            "ltx_gemma_load_in_4bit": _flag(spec.get("ltx_gemma_load_in_4bit"), "1"),
+            "sd_unet_lr": _text(spec.get("unet_lr")),
+            "sd_text_encoder_lr": _text(spec.get("text_encoder_lr")),
+            "enable_compile": _flag(spec.get("compile") if "compile" in spec else spec.get("enable_compile")),
+            "enable_fp8": _flag(spec.get("fp8") if "fp8" in spec else spec.get("enable_fp8")),
+            "enable_grad_ckpt": _flag(spec.get("gradckpt") if "gradckpt" in spec else spec.get("enable_grad_ckpt"), "1"),
+            "enable_gc": _flag(spec.get("cpu_offload") if "cpu_offload" in spec else spec.get("enable_gc")),
+            "enable_tf32": _flag(spec.get("tf32") if "tf32" in spec else spec.get("enable_tf32"), "1"),
+            "enable_cudnn": _flag(spec.get("cudnn") if "cudnn" in spec else spec.get("enable_cudnn"), "1"),
+        }
+        if masked is not None:
+            job["masked_loss"] = _flag(masked)
+        return job
+
+    def _unused_name(self, name: str) -> str:
+        candidate = name
+        number = 2
+        while (self.jobs_root / candidate / JOB_SETTINGS_FILE_NAME).is_file():
+            candidate = f"{name}_{number}"
+            number += 1
+        return candidate
+
+    def _write(self, job: dict[str, str]) -> None:
+        name = job["training_name"]
+        folder = self.jobs_root / name
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / JOB_SETTINGS_FILE_NAME).write_text(json.dumps(job, indent=2) + "\n", encoding="utf-8")
+        order = self._order()
+        if name not in order:
+            order.append(name)
+            self._save_order(order)
+
+    def _read(self, name: str) -> dict[str, str]:
+        path = self.jobs_root / name / JOB_SETTINGS_FILE_NAME
+        if not path.is_file():
+            raise DatasetError("Job not found.", 404)
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise DatasetError(f"Job file for {name} is unreadable.")
+        return {str(key): str(value) for key, value in raw.items()}
+
+    def _order(self) -> list[str]:
+        path = self.jobs_root / JOBS_ORDER_FILE_NAME
+        if not path.is_file():
+            return []
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+        if not isinstance(raw, list):
+            return []
+        return [str(item) for item in raw if str(item).strip()]
+
+    def _save_order(self, names: list[str]) -> None:
+        self.jobs_root.mkdir(parents=True, exist_ok=True)
+        (self.jobs_root / JOBS_ORDER_FILE_NAME).write_text(json.dumps(names, indent=2) + "\n", encoding="utf-8")
+
+    def _view(self, raw: dict[str, object]) -> dict[str, object]:
+        try:
+            datasets_raw = json.loads(str(raw.get("datasets_json") or "[]"))
+        except json.JSONDecodeError:
+            datasets_raw = []
+        names = [str(item.get("name")) for item in datasets_raw if isinstance(item, dict) and item.get("name")]
+        if not names and raw.get("dataset_name"):
+            names = [str(raw.get("dataset_name"))]
+        name = str(raw.get("training_name") or raw.get("job_name") or "")
+        status = str(raw.get("status") or "queued")
+        with self._lock:
+            if name and name == self._name and self._state == "running":
+                status = "running"
+        return {
+            "name": name,
+            "datasets": names,
+            "model": str(raw.get("model") or ""),
+            "masked": str(raw.get("masked_loss") or "0") == "1",
+            "status": status,
+            "hold": str(raw.get("hold") or "0") == "1" or status == "paused",
+        }
+
+
+def _lokr_factor(raw_value: object) -> int:
+    try:
+        value = int(str(raw_value).strip())
+    except (TypeError, ValueError):
+        return -1
+    return value if value == -1 or value > 0 else -1
+
+
+def _int(value: object, default: int) -> int:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def prepare_job_folder(jobs_root: Path, datasets_root: Path, job: dict[str, str]) -> Path:
+    """Write dataset.toml for one job and return its output folder."""
+    name = job["training_name"]
+    job_dir = jobs_root / name
+    output_dir = job_dir / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        datasets = json.loads(job.get("datasets_json") or "[]")
+    except json.JSONDecodeError as exc:
+        raise DatasetError(f"{name} has an unreadable dataset list.") from exc
+    if not isinstance(datasets, list) or not datasets:
+        raise DatasetError(f"{name} has no datasets.")
+    model = job.get("model", "").strip().lower()
+    resolution = max(64, _int(job.get("resolution"), 1024))
+    if model == "ltx-2.3" and resolution <= 64:
+        width, height = 64, 64
+    elif model == "ltx-2.3" and resolution == 1280:
+        width, height = 1280, 720
+    elif model == "ltx-2.3":
+        width, height = 1920, 1080
+    else:
+        width, height = resolution, resolution
+    batch = 1 if model == "minimax-h3" else max(1, _int(job.get("batch_size"), 1))
+    lines = [
+        "[general]",
+        f"resolution = [{width}, {height}]",
+        'caption_extension = ".txt"',
+        f"batch_size = {batch}",
+        "enable_bucket = true",
+        "bucket_no_upscale = false",
+        "",
+    ]
+    audio_mode = model == "ltx-2.3" and job.get("ltx_mode") == "audio"
+    for index, entry in enumerate(datasets):
+        if not isinstance(entry, dict):
+            continue
+        dataset_name = str(entry.get("name") or "").strip()
+        repeats = max(1, _int(entry.get("num_repeats"), 1))
+        kind, media_dir = _media_dir(jobs_root, datasets_root, dataset_name, model, audio_mode, index)
+        cache_dir = job_dir / "cache" if index == 0 else job_dir / f"cache_{dataset_name}"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        lines.append("[[datasets]]")
+        if kind == "audio":
+            lines.append(f'audio_directory = "{media_dir.resolve().as_posix()}"')
+        elif kind == "video":
+            lines.append(f'video_directory = "{media_dir.resolve().as_posix()}"')
+        else:
+            lines.append(f'image_directory = "{media_dir.resolve().as_posix()}"')
+        lines += [
+            f'cache_directory = "{cache_dir.resolve().as_posix()}"',
+            f"num_repeats = {repeats}",
+        ]
+        if kind == "audio":
+            lines += ['audio_bucket_strategy = "truncate"', "audio_bucket_interval = 15.0"]
+        elif kind == "video":
+            lines += ["target_frames = [124]", 'frame_extraction = "head"']
+        lines.append("")
+    (job_dir / "dataset.toml").write_text("\n".join(lines), encoding="utf-8")
+    return output_dir
+
+
+def _media_dir(
+    jobs_root: Path,
+    datasets_root: Path,
+    dataset_name: str,
+    model: str,
+    audio_mode: bool,
+    index: int,
+) -> tuple[str, Path]:
+    if audio_mode:
+        audio = dataset_audio_files(datasets_root, dataset_name)
+        if not audio:
+            raise DatasetError(f"{dataset_name} has no audio clips.")
+        return "audio", audio[0].parent
+    if model == "minimax-h3":
+        videos = dataset_video_files(datasets_root, dataset_name)
+        images = dataset_image_files(datasets_root, dataset_name)
+        audio = dataset_audio_files(datasets_root, dataset_name)
+        if videos:
+            return "video", videos[0].parent
+        if audio and not images:
+            folder = jobs_root / ("video_dataset" if index == 0 else f"video_dataset_{dataset_name}")
+            _minimax_videos_from_audio(dataset_name, audio, folder)
+            return "video", folder
+        if not images:
+            raise DatasetError(f"{dataset_name} has no video, audio, or images for MiniMax.")
+        return "image", images[0].parent
+    images = dataset_image_files(datasets_root, dataset_name)
+    if not images:
+        raise DatasetError(f"{dataset_name} has no pictures.")
+    return "image", images[0].parent
+
+
+def _minimax_videos_from_audio(dataset_name: str, audio_files: list[Path], folder: Path) -> None:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise DatasetError("ffmpeg is required to turn MiniMax audio clips into videos.")
+    folder.mkdir(parents=True, exist_ok=True)
+    for audio in audio_files:
+        video = folder / f"{audio.stem}.mp4"
+        caption = audio.with_suffix(".txt")
+        if caption.is_file():
+            shutil.copyfile(caption, folder / f"{audio.stem}.txt")
+        if video.is_file():
+            continue
+        completed = subprocess.run(
+            [
+                ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "color=c=black:s=512x512:r=24",
+                "-i", str(audio), "-shortest",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                "-movflags", "+faststart", str(video),
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        if completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout or "ffmpeg failed").strip()
+            raise DatasetError(f"Could not convert {dataset_name}/{audio.name}: {detail}")
+
+
+def _run_saved_job(job: dict[str, str], logger: Callable[[str], None], cancel: Callable[[], bool]) -> int:
+    import inspect
+
+    from .. import app_settings
+    from ..train_dispatch import moss_run_job_kwargs as _moss_run_job_kwargs, run_job_for_model as _run_job_for_model
+    from ..launcher_shared import get_non_negative_int_setting, get_positive_int_setting, get_train_log_backend_setting, is_truthy
+    from ..runtime_config import runtime_config_for_model
+    from ..train_utils import (
+        DEFAULT_LEARNING_RATE,
+        DEFAULT_NETWORK_ALPHA,
+        DEFAULT_NETWORK_DIM,
+        DEFAULT_RESOLUTION,
+        DEFAULT_SAVE_EVERY_N_STEPS,
+        DEFAULT_TRAIN_STEPS,
+    )
+
+    model_name = job.get("model", "").strip()
+    run_job = _run_job_for_model(model_name)
+    if run_job is None:
+        raise DatasetError(f"Unsupported model {model_name}.")
+    settings = app_settings.load_settings()
+    runtime = runtime_config_for_model(settings, model_name)
+    if runtime is None:
+        raise DatasetError(f"No trainer is configured for {model_name}.")
+    training_name = job["training_name"]
+    output_dir = Path(job.get("output_dir") or (Path(job["training_dir"]) / "output"))
+    kwargs: dict[str, object] = {
+        "dataset_name": training_name,
+        "output_name": training_name,
+        "output_dir": output_dir,
+        "default_caption_keyword": settings.get(app_settings.DEFAULT_CAPTION_KEYWORD_KEY, ""),
+        "resolution": get_positive_int_setting(job, "resolution", DEFAULT_RESOLUTION, minimum=64),
+        "network_dim": get_positive_int_setting(job, "network_dim", DEFAULT_NETWORK_DIM),
+        "network_alpha": get_positive_int_setting(job, "network_alpha", DEFAULT_NETWORK_ALPHA),
+        "network_type": job.get("network_type", "lora") or "lora",
+        "lokr_factor": _lokr_factor(job.get("lokr_factor", "-1")),
+        "optimizer_type": job.get("optimizer_type", "adamw8bit"),
+        "optimizer_args": job.get("optimizer_args", ""),
+        "learning_rate": job.get("learning_rate", DEFAULT_LEARNING_RATE),
+        "train_steps": get_positive_int_setting(job, "train_steps", DEFAULT_TRAIN_STEPS),
+        "save_every_n_steps": get_positive_int_setting(job, "save_every_n_steps", DEFAULT_SAVE_EVERY_N_STEPS, minimum=1),
+        "enable_compile_optimizations": is_truthy(job.get("enable_compile", "0")),
+        "enable_cuda_allow_tf32": is_truthy(job.get("enable_tf32", "1"), default=True),
+        "enable_cuda_cudnn_benchmark": is_truthy(job.get("enable_cudnn", "1"), default=True),
+        "enable_fp8_dit": is_truthy(job.get("enable_fp8", "0")),
+        "enable_gradient_checkpointing": is_truthy(job.get("enable_grad_ckpt", "1"), default=True),
+        "enable_gradient_checkpointing_cpu_offload": is_truthy(job.get("enable_gc", "0")),
+        "enable_training_logging": is_truthy(settings.get(app_settings.TRAIN_ENABLE_LOGGING_KEY), default=True),
+        "training_log_backend": get_train_log_backend_setting(settings),
+        "training_log_tracker_name": settings.get(app_settings.TRAIN_LOG_TRACKER_NAME_KEY, "").strip(),
+        "stream_training_output": True,
+        "auto_cleanup_states": is_truthy(settings.get(app_settings.TRAIN_AUTO_CLEANUP_STATES_KEY), default=True),
+        "logger": logger,
+        "do_prep_dataset": True,
+        "do_cache_latents": True,
+        "do_cache_text": True,
+        "do_train": True,
+        "cancel_requested": cancel,
+        "lr_scheduler": job.get("lr_scheduler", "constant") or "constant",
+        "lr_warmup_steps": get_non_negative_int_setting(job, "lr_warmup_steps", 0),
+        "gradient_accumulation_steps": get_positive_int_setting(job, "gradient_accumulation_steps", 1, minimum=1),
+        "blocks_to_swap": get_non_negative_int_setting(job, "blocks_to_swap", 0),
+        "timestep_sampling": job.get("timestep_sampling", "sigma") or "sigma",
+        "weighting_scheme": job.get("weighting_scheme", "none") or "none",
+        "discrete_flow_shift": job.get("discrete_flow_shift", "") or "",
+        "ltx_mode": job.get("ltx_mode", "video") or "video",
+        "ltx_lora_target_preset": job.get("ltx_lora_target_preset", "t2v") or "t2v",
+        "ltx_gemma_load_in_4bit": is_truthy(job.get("ltx_gemma_load_in_4bit", "1"), default=True),
+        "unet_lr": job.get("sd_unet_lr", "") or "",
+        "text_encoder_lr": job.get("sd_text_encoder_lr", "") or "",
+    }
+    try:
+        kwargs["ltx_first_frame_conditioning_p"] = float(job.get("ltx_first_frame_conditioning_p", "0.1") or "0.1")
+    except ValueError:
+        kwargs["ltx_first_frame_conditioning_p"] = 0.1
+    workers = _int(job.get("max_data_loader_n_workers"), 0)
+    if workers > 0:
+        kwargs["max_data_loader_n_workers"] = workers
+    if model_name == "moss-image":
+        kwargs.update(_moss_run_job_kwargs(job))
+    if model_name == "krea2":
+        prompts = (job.get("krea2_sample_prompts") or "").strip()
+        if prompts:
+            kwargs["sample_prompts_path"] = Path(prompts).expanduser()
+        every = _int(job.get("krea2_sample_every_n_epochs"), 0)
+        if every > 0:
+            kwargs["sample_every_n_epochs"] = every
+        kwargs["sample_at_first"] = is_truthy(job.get("krea2_sample_at_first", "0"))
+        try:
+            kwargs["guidance_scale"] = float(job.get("krea2_guidance_scale") or "1.0")
+        except ValueError:
+            kwargs["guidance_scale"] = 1.0
+        try:
+            kwargs["turbo_lora_multiplier"] = float(job.get("krea2_turbo_lora_multiplier") or "1.0")
+        except ValueError:
+            kwargs["turbo_lora_multiplier"] = 1.0
+        mode = (job.get("krea2_turbo_mode") or "raw").strip().lower()
+        if mode == "turbo_dit":
+            kwargs["turbo_dit_cache"] = is_truthy(job.get("krea2_turbo_dit_cache", "0"))
+        elif mode == "turbo_lora":
+            lora_path = (job.get("krea2_turbo_lora_path") or "").strip()
+            if lora_path:
+                kwargs["turbo_lora_path"] = Path(lora_path).expanduser()
+    accepted = {
+        name
+        for name, param in inspect.signature(run_job).parameters.items()
+        if param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    }
+    return int(run_job(runtime, **{key: value for key, value in kwargs.items() if key in accepted}))

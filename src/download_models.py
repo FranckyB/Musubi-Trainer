@@ -650,6 +650,52 @@ JOB_NAME_EQUIVALENCE_BY_MODEL: dict[str, str] = {
 }
 
 
+_PRECISION_SUFFIXES = (
+    "_bf16",
+    "-bf16",
+    "_fp16",
+    "-fp16",
+    "_fp32",
+    "-fp32",
+    "_fp8_e4m3fn",
+    "_fp8_e5m2",
+    "_fp8",
+    "-fp8",
+)
+
+
+def _bare_stem(filename: str) -> str:
+    """Drop a precision suffix so the ConvRot twin can be named from the same stem."""
+    stem = Path(filename).stem
+    folded = stem.casefold()
+    for marker in _PRECISION_SUFFIXES:
+        if folded.endswith(marker):
+            return stem[: -len(marker)]
+    return stem
+
+
+def _is_shard_name(filename: str) -> bool:
+    stem = Path(filename).stem.casefold()
+    return stem.startswith("model-") or "of-" in stem
+
+
+def convrot_aliases(filename: str) -> list[str]:
+    """Standard ComfyUI ConvRot names for one registered file.
+
+    ``weights_bf16.safetensors`` is also searched as ``weights_int8_convrot.safetensors``
+    and ``weights-int8-convrot.safetensors``. Shard files are left alone.
+    """
+    path = Path(filename)
+    if "convrot" in path.stem.casefold() or _is_shard_name(filename):
+        return []
+    suffix = path.suffix or ".safetensors"
+    bare = _bare_stem(filename)
+    names = [f"{bare}_int8_convrot{suffix}", f"{bare}-int8-convrot{suffix}"]
+    if str(path.parent) not in {"", "."}:
+        names = [str(path.parent / name) for name in names]
+    return names
+
+
 def _candidate_filenames(info: dict) -> list[str]:
     primary = str(info.get("filename", "") or "").strip()
     alternates = info.get("alt_filenames", [])
@@ -658,7 +704,30 @@ def _candidate_filenames(info: dict) -> list[str]:
         values.append(primary)
     if isinstance(alternates, list):
         values.extend(str(value).strip() for value in alternates if str(value).strip())
+    for name in list(values):
+        for alias in convrot_aliases(name):
+            if alias not in values:
+                values.append(alias)
     return values
+
+
+def _convrot_stems(info: dict) -> list[str]:
+    stems: list[str] = []
+    for filename in _candidate_filenames(info):
+        if "convrot" in Path(filename).name.casefold() or _is_shard_name(filename):
+            continue
+        bare = _bare_stem(filename)
+        needle = "".join(ch for ch in bare.casefold() if ch.isalnum())
+        if len(needle) >= 8 and needle not in stems:
+            stems.append(needle)
+    return stems
+
+
+def _is_convrot_variation(filename: str, stems: list[str]) -> bool:
+    folded = "".join(ch for ch in Path(filename).name.casefold() if ch.isalnum())
+    if "convrot" not in folded:
+        return False
+    return any(stem in folded for stem in stems)
 
 # Canonical model version strings used as --model_version CLI argument
 # (keyed by model_name, value is the string passed to Musubi-Tuner training scripts)
@@ -726,6 +795,14 @@ def find_in_models_folder(
         candidate = folder / Path(filename).name
         if candidate.is_file():
             return candidate
+    if folder.is_dir():
+        variations = [
+            path
+            for path in folder.iterdir()
+            if path.is_file() and _is_convrot_variation(path.name, _convrot_stems(info))
+        ]
+        if variations:
+            return min(variations, key=lambda path: (len(path.name), path.name.casefold()))
     return None
 
 
@@ -780,16 +857,21 @@ def find_in_extra_paths(
     if not info:
         return None
     target_lowers = {Path(filename).name.casefold() for filename in _candidate_filenames(info)}
+    stems = _convrot_stems(info)
+    variations: list[Path] = []
     for root_dir in extra_paths:
         root = Path(root_dir)
         if not root.is_dir():
             continue
         for dirpath, _dirs, files in os.walk(root):
-            match_name = next((name for name in files if name.casefold() in target_lowers), None)
-            if match_name:
-                candidate = Path(dirpath) / match_name
-                if candidate.is_file():
+            for name in files:
+                candidate = Path(dirpath) / name
+                if name.casefold() in target_lowers and candidate.is_file():
                     return candidate
+                if candidate.is_file() and _is_convrot_variation(name, stems):
+                    variations.append(candidate)
+    if variations:
+        return min(variations, key=lambda path: (len(path.name), path.name.casefold()))
     return None
 
 

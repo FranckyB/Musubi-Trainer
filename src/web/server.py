@@ -1,0 +1,880 @@
+"""Local browser UI for Musubi Trainer.
+
+Listens on 127.0.0.1 only. Dataset tools and caption models are Musubi Trainer
+code. The queue starts the same trainers as the desktop app.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import time
+import webbrowser
+import mimetypes
+import os
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+from .. import app_settings
+from ..captioners import caption_image, captioner_by_id, list_captioners, unload_captioner
+from .caption_prefs import default_model, read_choices, store_choices
+from ..dataset_masks import KINDS, generate_masks, training_images
+from .model_settings import browse_directory, read_model_settings, scan_model_paths, write_model_settings
+from .train_queue import TrainQueue
+from .train_view import machine_status
+from .duplicates import find_duplicates, move_duplicates
+from .job_presets import delete_preset, list_presets, save_preset
+from .datasets import (
+    DatasetError,
+    archive_datasets,
+    create_dataset,
+    add_files,
+    dataset_detail,
+    dataset_dir,
+    edit_captions,
+    list_archives,
+    list_datasets,
+    mask_file,
+    remove_image,
+    replace_captions,
+    restore_datasets,
+    media_file,
+    write_caption,
+)
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+PORT = 8780
+mimetypes.add_type("audio/wav", ".wav")
+mimetypes.add_type("audio/mpeg", ".mp3")
+mimetypes.add_type("audio/flac", ".flac")
+mimetypes.add_type("audio/ogg", ".ogg")
+mimetypes.add_type("audio/mp4", ".m4a")
+mimetypes.add_type("video/mp4", ".mp4")
+mimetypes.add_type("video/webm", ".webm")
+mimetypes.add_type("video/quicktime", ".mov")
+
+
+def workspace_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def default_datasets_root() -> Path:
+    override = os.environ.get("MUSUBI_DATASETS_ROOT", "").strip()
+    if override:
+        return Path(override).expanduser()
+    return workspace_root() / "Datasets"
+
+
+def default_archives_root(datasets_root: Path | None = None) -> Path:
+    override = os.environ.get("MUSUBI_ARCHIVES_ROOT", "").strip()
+    if override:
+        return Path(override).expanduser()
+    root = datasets_root if datasets_root is not None else default_datasets_root()
+    return root.parent / "Archives" / "Datasets"
+
+
+class ToolJobs:
+    def __init__(self, datasets_root: Path) -> None:
+        self.datasets_root = datasets_root
+        self._lock = threading.Lock()
+        self._cancel = {"mask": False, "caption": False, "audio": False}
+        self._mask = _idle_job()
+        self._caption = _idle_job()
+        self._audio = _idle_job()
+
+    def _bucket(self, kind: str) -> dict[str, object]:
+        if kind == "mask":
+            return self._mask
+        if kind == "audio":
+            return self._audio
+        return self._caption
+
+    def _store(self, kind: str, job: dict[str, object]) -> None:
+        if kind == "mask":
+            self._mask = job
+        elif kind == "audio":
+            self._audio = job
+        else:
+            self._caption = job
+
+    def snapshot(self, kind: str) -> dict[str, object]:
+        with self._lock:
+            return dict(self._bucket(kind))
+
+    def start_masks(self, name: str, kind: str, floor: float, overwrite: bool) -> dict[str, object]:
+        if kind not in KINDS:
+            raise DatasetError("Unknown mask kind.")
+        if floor < 0 or floor > 1:
+            raise DatasetError("Background weight must be between 0 and 1.")
+        dataset = dataset_dir(self.datasets_root, name)
+        if not dataset.is_dir():
+            raise DatasetError("Dataset folder not found.", 404)
+        self._begin("mask", name, len(training_images(dataset)))
+
+        def worker() -> None:
+            try:
+                counts = generate_masks(
+                    dataset,
+                    kind=kind,
+                    background_floor=floor,
+                    overwrite=overwrite,
+                    log=lambda line: self._note("mask", line),
+                    stop=lambda: self._cancelled("mask"),
+                )
+                message = (
+                    f"made {counts['made']}, kept {counts['kept']}, "
+                    f"skipped {counts['skipped']}, no subject {counts['no_subject']}"
+                )
+                if self._cancelled("mask"):
+                    message = "Stopped. " + message
+                self._finish("mask", message)
+            except Exception as exc:
+                self._fail("mask", str(exc))
+
+        threading.Thread(target=worker, daemon=True).start()
+        return self.snapshot("mask")
+
+    def cancel(self, kind: str) -> dict[str, object]:
+        if kind not in {"mask", "caption", "audio"}:
+            raise DatasetError("Unknown job.", 404)
+        with self._lock:
+            job = self._bucket(kind)
+            if job["state"] != "running":
+                raise DatasetError("Nothing is running.")
+            self._cancel[kind] = True
+            job["message"] = "Stopping…"
+            return dict(job)
+
+    def start_captions(
+        self,
+        name: str,
+        model_id: str,
+        task: str,
+        only_missing: bool,
+        stems: list[str] | None,
+        trigger: str,
+        max_tokens: int = 120,
+        append: bool = False,
+        static: bool = False,
+    ) -> dict[str, object]:
+        item = captioner_by_id(model_id) if not static else {"label": "Trigger word", "available": True}
+        if not static:
+            if item is None:
+                raise DatasetError("Unknown caption model.")
+            if not item["available"]:
+                raise DatasetError(str(item["detail"]))
+        word = trigger.strip().strip(",")
+        if static and not word:
+            raise DatasetError("Enter a trigger word.")
+        dataset = dataset_dir(self.datasets_root, name)
+        if not dataset.is_dir():
+            raise DatasetError("Dataset folder not found.", 404)
+        wanted = set(stems or [])
+        targets = []
+        for image in training_images(dataset):
+            if wanted and image.stem not in wanted:
+                continue
+            caption_path = image.with_suffix(".txt")
+            existing = caption_path.read_text(encoding="utf-8") if caption_path.is_file() else ""
+            if only_missing and existing.strip():
+                continue
+            targets.append((image, existing))
+        if not targets:
+            raise DatasetError("Nothing to caption.")
+        limit = max(16, min(1024, int(max_tokens)))
+        self._begin("caption", name, len(targets))
+
+        def worker() -> None:
+            done = 0
+            try:
+                for image, existing in targets:
+                    if self._cancelled("caption"):
+                        self._finish("caption", f"Stopped after {done}.")
+                        return
+                    if static:
+                        text = word
+                    else:
+                        text = caption_image(model_id, task, image, trigger, max_tokens=limit)
+                        if append and existing.strip():
+                            text = existing.rstrip() + "\n" + text
+                    image.with_suffix(".txt").write_text(text, encoding="utf-8")
+                    done += 1
+                    self._progress("caption", done, f"Captioned {image.name}")
+                label = "the trigger word" if static else item["label"]
+                self._finish("caption", f"Captioned {done} pictures with {label}.")
+            except Exception as exc:
+                self._fail("caption", str(exc))
+
+        threading.Thread(target=worker, daemon=True).start()
+        return self.snapshot("caption")
+
+    def _begin(self, kind: str, name: str, total: int) -> None:
+        with self._lock:
+            if any(job["state"] == "running" for job in (self._mask, self._caption, self._audio)):
+                raise DatasetError("A dataset tool is already running.", 409)
+            self._cancel[kind] = False
+            self._store(kind, {
+                "state": "running",
+                "dataset": name,
+                "done": 0,
+                "total": total,
+                "message": "Working…",
+            })
+
+    def _cancelled(self, kind: str) -> bool:
+        with self._lock:
+            return bool(self._cancel.get(kind))
+
+    def _note(self, kind: str, message: str) -> None:
+        with self._lock:
+            self._bucket(kind)["message"] = message
+
+    def _progress(self, kind: str, done: int, message: str) -> None:
+        with self._lock:
+            job = self._bucket(kind)
+            job["done"] = done
+            job["message"] = message
+
+    def _finish(self, kind: str, message: str) -> None:
+        with self._lock:
+            job = self._bucket(kind)
+            job["state"] = "done"
+            job["done"] = job["total"]
+            job["message"] = message
+
+    def _fail(self, kind: str, message: str) -> None:
+        with self._lock:
+            job = self._bucket(kind)
+            job["state"] = "error"
+            job["message"] = message
+
+    def start_audio(self, name: str, task: str, body: dict[str, object]) -> dict[str, object]:
+        from ..dataset_audio import (
+            audio_files,
+            apply_tool,
+            fix_dataset,
+            fix_targets,
+            revert_dataset,
+            revert_targets,
+            split_dataset,
+            trim_clip,
+            video_files,
+        )
+
+        dataset = dataset_dir(self.datasets_root, name)
+        if not dataset.is_dir():
+            raise DatasetError("Dataset folder not found.", 404)
+        raw_stems = body.get("stems", [])
+        stems = {str(item) for item in raw_stems} if isinstance(raw_stems, list) and raw_stems else None
+        if task == "fix":
+            targets = fix_targets(dataset, stems)
+            if not targets:
+                raise DatasetError("Nothing to fix.")
+        elif task == "revert":
+            targets = revert_targets(dataset, stems)
+            if not targets:
+                raise DatasetError("Nothing to put back.")
+        elif task == "split":
+            targets = [path for path in audio_files(dataset) if stems is None or path.stem in stems]
+            if not targets:
+                raise DatasetError("Nothing to split.")
+        elif task == "trim":
+            targets = [path for path in audio_files(dataset) if stems and path.stem in stems]
+            if len(targets) != 1:
+                raise DatasetError("Choose one clip to trim.")
+        elif task == "extract":
+            targets = [path for path in video_files(dataset) if stems is None or path.stem in stems]
+            if not targets:
+                raise DatasetError("Nothing to extract.")
+        elif task in {"transcribe", "normalize", "denoise", "separate"}:
+            targets = [path for path in audio_files(dataset) if stems is None or path.stem in stems]
+            if not targets:
+                raise DatasetError("Nothing to process.")
+        else:
+            raise DatasetError("Unknown audio tool.")
+        self._begin("audio", name, len(targets))
+
+        def worker() -> None:
+            def log(line: str) -> None:
+                self._note("audio", line)
+
+            def progress(done: int, _total: int, line: str) -> None:
+                self._progress("audio", done, line)
+
+            try:
+                if task == "revert":
+                    counts = revert_dataset(dataset, log, lambda: self._cancelled("audio"), stems=stems, progress=progress)
+                    message = f"Restored {counts['restored']}."
+                    if counts["errors"]:
+                        message += f" {counts['errors']} failed."
+                        if counts["error"]:
+                            message += " " + str(counts["error"])
+                elif task == "split":
+                    counts = split_dataset(
+                        dataset, log, lambda: self._cancelled("audio"),
+                        language=str(body.get("language") or "English"),
+                        stems=stems,
+                        split_min=float(body.get("split_min", 15)),
+                        split_max=float(body.get("split_max", 25)),
+                        silence_trim=float(body.get("silence_trim", 1)),
+                        discard_under=float(body.get("discard_under", 1)),
+                        progress=progress,
+                    )
+                    message = f"{counts['chunks']} clips, {counts['skipped']} skipped, {counts['errors']} errors."
+                    if counts["error"]:
+                        message += " " + str(counts["error"])
+                elif task == "trim":
+                    start = float(body.get("start", 0))
+                    end = float(body.get("end", 0))
+                    written = trim_clip(dataset, targets[0], start, end)
+                    log(f"Trimmed {written}.")
+                    counts = {"stopped": False}
+                    message = f"Trimmed {written}."
+                elif task in {"transcribe", "extract", "normalize", "denoise", "separate"}:
+                    counts = apply_tool(
+                        dataset, log, lambda: self._cancelled("audio"),
+                        tool=task,
+                        language=str(body.get("language") or "English"),
+                        stems=stems,
+                        progress=progress,
+                    )
+                    message = f"{counts['changed']} done, {counts['errors']} errors."
+                    if counts["error"]:
+                        message += " " + str(counts["error"])
+                else:
+                    counts = fix_dataset(
+                        dataset,
+                        log,
+                        lambda: self._cancelled("audio"),
+                        language=str(body.get("language") or "English"),
+                        stems=stems,
+                        progress=progress,
+                    )
+                    message = (
+                        f"Fixed {counts['fixed']}, left {counts['unchanged']} as they were, "
+                        f"transcribed {counts['transcribed']}, {counts['errors']} errors."
+                    )
+                    if counts["error"]:
+                        message += " " + str(counts["error"])
+                if self._cancelled("audio") or counts.get("stopped"):
+                    message = "Stopped. " + message
+                self._finish("audio", message)
+            except Exception as exc:
+                self._fail("audio", str(exc))
+
+        threading.Thread(target=worker, daemon=True).start()
+        return self.snapshot("audio")
+
+
+def _idle_job() -> dict[str, object]:
+    return {"state": "idle", "dataset": "", "done": 0, "total": 0, "message": ""}
+
+
+def update_checkout(which: str) -> str:
+    key = {
+        "musubi": app_settings.MUSUBI_MAIN_DIR_KEY,
+        "sd-scripts": app_settings.SD_SCRIPTS_DIR_KEY,
+    }.get(which)
+    if key is None:
+        raise DatasetError("Choose Musubi or sd-scripts.")
+    folder = Path(app_settings.load_settings().get(key, "")).expanduser()
+    if not folder.is_dir() or not (folder / ".git").exists():
+        raise DatasetError("That trainer folder is not a git checkout.")
+    result = subprocess.run(
+        ["git", "-C", str(folder), "pull", "--ff-only"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    output = (result.stdout or result.stderr or "").strip()
+    if result.returncode != 0:
+        raise DatasetError(output or "git pull failed.")
+    return output or "Updated."
+
+
+def download_missing(model_name: str) -> dict[str, object]:
+    from ..download_models import MODELS, download_component
+
+    if model_name not in MODELS:
+        raise DatasetError("That model is not in the catalog.")
+    current = read_model_settings()
+    paths = current["paths"]
+    if not isinstance(paths, dict):
+        paths = {}
+    location = str(current.get("download_location") or "")
+    general = current.get("general") if isinstance(current.get("general"), dict) else {}
+    token = str(general.get("hf_token") or "").strip() or None
+    saved: list[str] = []
+    for component in MODELS[model_name]:
+        stored = paths.get(model_name, {}).get(component, "") if isinstance(paths.get(model_name), dict) else ""
+        from .model_settings import path_exists
+
+        if stored and path_exists(str(stored)):
+            continue
+        try:
+            written = download_component(model_name, component, location, workspace_root(), token=token)
+        except Exception as exc:
+            raise DatasetError(str(exc)) from exc
+        paths.setdefault(model_name, {})[component] = str(written)
+        saved.append(component)
+    if saved:
+        write_model_settings(str(current.get("comfy_path") or ""), location, paths, general)
+    return {"downloaded": saved}
+
+
+class App:
+    def __init__(self, datasets_root: Path, archives_root: Path) -> None:
+        self.datasets_root = datasets_root
+        self.archives_root = archives_root
+        self.jobs = ToolJobs(datasets_root)
+        self.queue = TrainQueue(datasets_root.parent / "Jobs", datasets_root)
+        self.tensorboard: subprocess.Popen[bytes] | None = None
+
+    def open_tensorboard(self) -> str:
+        if self.tensorboard is not None and self.tensorboard.poll() is None:
+            return "http://127.0.0.1:6006/"
+        logdir = self.datasets_root.parent / "Jobs"
+        logdir.mkdir(parents=True, exist_ok=True)
+        try:
+            self.tensorboard = subprocess.Popen(
+                [sys.executable, "-m", "tensorboard.main", "--logdir", str(logdir), "--host", "127.0.0.1", "--port", "6006"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError as exc:
+            raise DatasetError(f"TensorBoard did not start. {exc}") from exc
+        return "http://127.0.0.1:6006/"
+
+
+class TrainerHandler(BaseHTTPRequestHandler):
+    server: "TrainerServer"
+
+    def log_message(self, format: str, *args: object) -> None:
+        return
+
+    def do_GET(self) -> None:
+        self._dispatch("GET")
+
+    def do_POST(self) -> None:
+        self._dispatch("POST")
+
+    def do_PUT(self) -> None:
+        self._dispatch("PUT")
+
+    def do_DELETE(self) -> None:
+        self._dispatch("DELETE")
+
+    def _dispatch(self, method: str) -> None:
+        if not self._local_host():
+            self._json(403, {"error": "This page is only served to this computer."})
+            return
+        try:
+            self._route(method)
+        except DatasetError as exc:
+            self._json(exc.status, {"error": str(exc)})
+        except Exception as exc:
+            self._json(500, {"error": str(exc)})
+
+    def _local_host(self) -> bool:
+        host = (self.headers.get("Host") or "").split(":")[0].strip("[]").lower()
+        return host in LOCAL_HOSTS
+
+    def _route(self, method: str) -> None:
+        parts = [unquote(part) for part in urlparse(self.path).path.split("/") if part]
+        app = self.server.app
+        if method == "GET" and not parts:
+            self._file(STATIC_DIR / "index.html", "text/html; charset=utf-8")
+            return
+        if method == "GET" and parts == ["api", "datasets"]:
+            self._json(200, {"datasets": list_datasets(app.datasets_root)})
+            return
+        if method == "GET" and parts == ["api", "archives"]:
+            self._json(200, {"datasets": list_archives(app.archives_root)})
+            return
+        if method == "GET" and parts == ["api", "captioners"]:
+            self._json(200, {"captioners": list_captioners(), "choices": read_choices(), "default_model": default_model()})
+            return
+        if method == "POST" and parts == ["api", "caption-settings"]:
+            settings = app_settings.load_settings()
+            choices = store_choices(settings, self._body())
+            app_settings.save_settings(settings)
+            self._json(200, {"choices": choices})
+            return
+        if method == "POST" and parts == ["api", "captioners", "unload"]:
+            unload_captioner()
+            self._json(200, {"ok": True})
+            return
+        if method == "GET" and parts == ["api", "mask-kinds"]:
+            self._json(200, {"kinds": [[key, label] for key, label in KINDS.items()]})
+            return
+        if method == "GET" and parts == ["api", "model-settings"]:
+            self._json(200, read_model_settings())
+            return
+        if method == "GET" and parts == ["api", "browse"]:
+            query = parse_qs(urlparse(self.path).query)
+            raw_path = (query.get("path") or [""])[0]
+            only = (query.get("only") or [""])[0]
+            try:
+                self._json(200, browse_directory(raw_path, only))
+            except FileNotFoundError as exc:
+                self._json(404, {"error": str(exc)})
+            except PermissionError as exc:
+                self._json(403, {"error": str(exc)})
+            return
+        if method == "POST" and parts == ["api", "model-settings", "scan"]:
+            body = self._body()
+            self._json(200, scan_model_paths(str(body.get("comfy_path", "")), body.get("paths", {})))
+            return
+        if method == "POST" and parts == ["api", "model-settings"]:
+            body = self._body()
+            self._json(200, write_model_settings(
+                str(body.get("comfy_path", "")),
+                str(body.get("download_location", "")),
+                body.get("paths", {}),
+                body.get("general"),
+            ))
+            return
+        if method == "POST" and parts == ["api", "trainers", "update"]:
+            body = self._body()
+            self._json(200, {"output": update_checkout(str(body.get("which", "")))})
+            return
+        if method == "POST" and parts == ["api", "tensorboard"]:
+            self._json(200, {"url": app.open_tensorboard()})
+            return
+        if method == "POST" and parts == ["api", "models", "download"]:
+            body = self._body()
+            self._json(200, download_missing(str(body.get("model", ""))))
+            return
+        if method == "GET" and parts == ["api", "machine"]:
+            self._json(200, machine_status())
+            return
+        if method == "GET" and parts == ["api", "job-presets"]:
+            self._json(200, {"presets": list_presets()})
+            return
+        if method == "POST" and parts == ["api", "job-presets"]:
+            body = self._body()
+            self._json(200, {"preset": save_preset(
+                str(body.get("model", "")),
+                str(body.get("family", "")),
+                str(body.get("name", "")),
+                body.get("values", {}),
+            )})
+            return
+        if method == "DELETE" and parts == ["api", "job-presets"]:
+            query = parse_qs(urlparse(self.path).query)
+            delete_preset((query.get("family") or [""])[0], (query.get("name") or [""])[0])
+            self._json(200, {"ok": True})
+            return
+        if method == "GET" and parts == ["api", "jobs"]:
+            self._json(200, {"jobs": app.queue.list_jobs()})
+            return
+        if method == "POST" and parts == ["api", "jobs"]:
+            body = self._body()
+            specs = body.get("jobs", body)
+            self._json(200, {"jobs": app.queue.create_jobs(specs if isinstance(specs, list) else [specs])})
+            return
+        if method == "POST" and parts == ["api", "jobs", "start"]:
+            self._json(200, app.queue.start())
+            return
+        if method == "POST" and parts == ["api", "jobs", "stop"]:
+            self._json(200, app.queue.stop())
+            return
+        if method == "POST" and parts == ["api", "jobs", "archive"]:
+            self._json(200, {"archived": app.queue.archive_finished(app.archives_root)})
+            return
+        if method == "GET" and parts == ["api", "job-archives"]:
+            self._json(200, {"jobs": app.queue.list_archived(app.archives_root)})
+            return
+        if method == "POST" and parts == ["api", "jobs", "restore"]:
+            body = self._body()
+            names = body.get("names", [])
+            if not isinstance(names, list):
+                raise DatasetError("Expected a list of jobs.")
+            self._json(200, {"restored": app.queue.restore_jobs(app.archives_root, [str(item) for item in names])})
+            return
+        if method == "POST" and parts == ["api", "jobs", "hold"]:
+            body = self._body()
+            self._json(200, {"job": app.queue.hold(str(body.get("name", "")), bool(body.get("hold", True)))})
+            return
+        if method == "POST" and parts == ["api", "jobs", "delete"]:
+            body = self._body()
+            app.queue.delete_job(str(body.get("name", "")))
+            self._json(200, {"ok": True})
+            return
+        if method == "POST" and parts == ["api", "jobs", "stop-one"]:
+            body = self._body()
+            self._json(200, app.queue.stop_one(str(body.get("name", ""))))
+            return
+        if method == "GET" and parts == ["api", "jobs", "loras"]:
+            query = parse_qs(urlparse(self.path).query)
+            self._json(200, {"files": app.queue.list_loras((query.get("name") or [""])[0])})
+            return
+        if method == "POST" and parts == ["api", "jobs", "merge"]:
+            body = self._body()
+            files = body.get("files", [])
+            if not isinstance(files, list):
+                raise DatasetError("Choose the LoRA files to merge.")
+            self._json(200, app.queue.merge_loras(
+                str(body.get("name", "")),
+                [str(item) for item in files],
+                str(body.get("preset", "balanced")),
+                str(body.get("mode", "beta")),
+            ))
+            return
+        if method == "GET" and parts == ["api", "run"]:
+            query = parse_qs(urlparse(self.path).query)
+            after = (query.get("after") or ["0"])[0]
+            try:
+                marker = int(after)
+            except ValueError:
+                marker = 0
+            self._json(200, app.queue.run_snapshot(marker))
+            return
+        if method == "GET" and len(parts) == 5 and parts[:2] == ["api", "datasets"] and parts[3] == "wave":
+            from ..dataset_audio import audio_files, waveform_peaks
+
+            dataset = dataset_dir(app.datasets_root, parts[2])
+            match = next((path for path in audio_files(dataset) if path.stem == parts[4]), None)
+            if match is None:
+                raise DatasetError("Clip not found.", 404)
+            self._json(200, waveform_peaks(match))
+            return
+        if method == "GET" and len(parts) == 3 and parts[:2] == ["api", "datasets"]:
+            self._json(200, dataset_detail(app.datasets_root, parts[2]))
+            return
+        if method == "GET" and parts[:3] == ["api", "datasets", "jobs"] and len(parts) == 4:
+            kind = {"masks": "mask", "captions": "caption", "audio": "audio"}.get(parts[3], "")
+            if not kind:
+                raise DatasetError("Unknown job.", 404)
+            self._json(200, app.jobs.snapshot(kind))
+            return
+        if method == "GET" and len(parts) == 3 and parts[0] == "media":
+            path = media_file(dataset_dir(app.datasets_root, parts[1]), parts[2])
+            self._file(path)
+            return
+        if method == "GET" and len(parts) == 4 and parts[0] == "media" and parts[2] == "mask":
+            path = mask_file(dataset_dir(app.datasets_root, parts[1]), parts[3])
+            self._file(path)
+            return
+        if method == "POST" and parts == ["api", "datasets"]:
+            body = self._body()
+            self._json(200, create_dataset(app.datasets_root, str(body.get("name", "")), str(body.get("media", "image"))))
+            return
+        if method == "POST" and parts == ["api", "datasets", "archive"]:
+            body = self._body()
+            names = _names(body.get("names"))
+            self._json(200, {"archived": archive_datasets(app.datasets_root, app.archives_root, names)})
+            return
+        if method == "POST" and parts == ["api", "datasets", "restore"]:
+            body = self._body()
+            names = _names(body.get("names"))
+            self._json(200, {"restored": restore_datasets(app.datasets_root, app.archives_root, names)})
+            return
+        if method == "PUT" and len(parts) == 6 and parts[:2] == ["api", "datasets"] and parts[3:5] == ["images", "caption"]:
+            # /api/datasets/{name}/images/caption/{stem} is awkward. Use the path below.
+            raise DatasetError("Not found.", 404)
+        if method == "PUT" and len(parts) == 6 and parts[:2] == ["api", "datasets"] and parts[3] == "images" and parts[5] == "caption":
+            body = self._body()
+            write_caption(app.datasets_root, parts[2], parts[4], str(body.get("caption", "")))
+            self._json(200, {"ok": True})
+            return
+        if method == "POST" and parts == ["api", "datasets", "jobs", "audio", "cancel"]:
+            self._json(200, app.jobs.cancel("audio"))
+            return
+        if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "files":
+            saved = add_files(app.datasets_root, parts[2], self._uploads())
+            self._json(200, saved)
+            return
+        if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "audio":
+            body = self._body()
+            self._json(200, app.jobs.start_audio(parts[2], str(body.get("task", "fix")), body))
+            return
+        if method == "POST" and parts == ["api", "datasets", "jobs", "captions", "cancel"]:
+            self._json(200, app.jobs.cancel("caption"))
+            return
+        if method == "POST" and parts == ["api", "datasets", "jobs", "masks", "cancel"]:
+            self._json(200, app.jobs.cancel("mask"))
+            return
+        if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "duplicates":
+            self._json(200, find_duplicates(app.datasets_root, parts[2]))
+            return
+        if method == "POST" and len(parts) == 5 and parts[:2] == ["api", "datasets"] and parts[3:5] == ["duplicates", "move"]:
+            body = self._body()
+            files = body.get("files", [])
+            if not isinstance(files, list):
+                raise DatasetError("Select the copies to move.")
+            self._json(200, move_duplicates(app.datasets_root, parts[2], [str(item) for item in files]))
+            return
+        if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "text":
+            body = self._body()
+            self._json(200, edit_captions(
+                app.datasets_root,
+                parts[2],
+                find=str(body.get("find", "")),
+                replacement=str(body.get("replacement", "")),
+                prefix=str(body.get("prefix", "")),
+                suffix=str(body.get("suffix", "")),
+                trigger=str(body.get("trigger", "")),
+                ignore_case=bool(body.get("ignore_case", True)),
+                write=bool(body.get("write", False)),
+            ))
+            return
+        if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "replace":
+            body = self._body()
+            updated = replace_captions(
+                app.datasets_root,
+                parts[2],
+                str(body.get("find", "")),
+                str(body.get("replacement", "")),
+            )
+            self._json(200, {"updated": updated})
+            return
+        if method == "DELETE" and len(parts) == 5 and parts[:2] == ["api", "datasets"] and parts[3] == "images":
+            remove_image(app.datasets_root, parts[2], parts[4])
+            self._json(200, {"ok": True})
+            return
+        if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "masks":
+            body = self._body()
+            job = app.jobs.start_masks(
+                parts[2],
+                str(body.get("kind", "person")),
+                float(body.get("floor", 0.1)),
+                bool(body.get("overwrite", False)),
+            )
+            self._json(200, job)
+            return
+        if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "captions":
+            body = self._body()
+            stems = body.get("stems")
+            job = app.jobs.start_captions(
+                parts[2],
+                str(body.get("model", "")),
+                str(body.get("task", "")),
+                bool(body.get("only_missing", False)),
+                [str(item) for item in stems] if isinstance(stems, list) else None,
+                str(body.get("trigger", "")),
+                max_tokens=int(body.get("max_tokens", 120) or 120),
+                append=bool(body.get("append", False)),
+                static=bool(body.get("static", False)),
+            )
+            self._json(200, job)
+            return
+        self._json(404, {"error": "Not found."})
+
+    def _uploads(self) -> list[tuple[str, bytes]]:
+        import re
+
+        content_type = self.headers.get("Content-Type", "")
+        match = re.search(r'boundary=(?:"([^"]+)"|([^;]+))', content_type)
+        if match is None:
+            raise DatasetError("Choose files to add.")
+        boundary = (match.group(1) or match.group(2) or "").strip().encode("utf-8")
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        if length <= 0 or length > 2_000_000_000:
+            raise DatasetError("That upload is empty or too large.")
+        payload = self.rfile.read(length)
+        files: list[tuple[str, bytes]] = []
+        for part in payload.split(b"--" + boundary):
+            if not part or part in {b"--", b"--\r\n"}:
+                continue
+            chunk = part.strip(b"\r\n")
+            if chunk.endswith(b"--"):
+                chunk = chunk[:-2].rstrip(b"\r\n")
+            header, separator, data = chunk.partition(b"\r\n\r\n")
+            if not separator:
+                continue
+            named = re.search(br'filename="([^"]*)"', header) or re.search(br"filename=([^;\r\n]+)", header)
+            if named is None:
+                continue
+            filename = named.group(1).decode("utf-8", "replace").strip().strip('"')
+            if filename:
+                files.append((filename, data))
+        if not files:
+            raise DatasetError("Choose files to add.")
+        return files
+
+    def _body(self) -> dict[str, object]:
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        if length < 0 or length > 2_000_000:
+            raise DatasetError("Request is too large.", 413)
+        raw = self.rfile.read(length) if length else b""
+        if not raw:
+            return {}
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeError, json.JSONDecodeError):
+            raise DatasetError("Expected JSON.") from None
+        if not isinstance(payload, dict):
+            raise DatasetError("Expected a JSON object.")
+        return payload
+
+    def _json(self, status: int, payload: dict[str, object]) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _file(self, path: Path, content_type: str = "") -> None:
+        if not path.is_file():
+            self._json(404, {"error": "Not found."})
+            return
+        ctype = content_type or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        size = path.stat().st_size
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(size))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with path.open("rb") as handle:
+            while True:
+                chunk = handle.read(256 * 1024)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+
+
+def _names(value: object) -> list[str]:
+    if not isinstance(value, list):
+        raise DatasetError("Expected a list of dataset names.")
+    return [str(item) for item in value]
+
+
+class TrainerServer(ThreadingHTTPServer):
+    def __init__(self, address: tuple[str, int], app: App) -> None:
+        self.app = app
+        super().__init__(address, TrainerHandler)
+
+
+def serve(datasets_root: Path, archives_root: Path, port: int = PORT) -> TrainerServer:
+    server = TrainerServer(("127.0.0.1", port), App(datasets_root, archives_root))
+    return server
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Musubi Trainer in the browser, on this computer only.")
+    parser.add_argument("--port", type=int, default=PORT)
+    parser.add_argument("--open", action="store_true", help="Open the page in the system browser.")
+    args = parser.parse_args(argv)
+    datasets_root = default_datasets_root()
+    archives_root = default_archives_root(datasets_root)
+    datasets_root.mkdir(parents=True, exist_ok=True)
+    server = serve(datasets_root, archives_root, args.port)
+    host, port = server.server_address[:2]
+    print(f"Musubi Trainer at http://{host}:{port}/", flush=True)
+    if args.open:
+        page = f"http://127.0.0.1:{port}/"
+        threading.Thread(target=lambda: (time.sleep(0.4), webbrowser.open(page)), daemon=True).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.", flush=True)
+    finally:
+        server.server_close()
+    return 0

@@ -1,0 +1,2201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Musubi Trainer</title>
+<style>
+  :root {
+    --bg: #1b1d21;
+    --bg-deep: #14161a;
+    --panel: #22262c;
+    --panel-2: #2a2f36;
+    --line: #3a4048;
+    --text: #e7e9ee;
+    --muted: #9aa1ab;
+    --faint: #8b939e;
+    --blue: #1f6feb;
+    --blue-2: #388bfd;
+    --green: #2f9e4f;
+    --green-2: #3cba61;
+    --ready: #6fcf6f;
+    --partial: #f0b429;
+    --shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 "Segoe UI", "Noto Sans", sans-serif; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:disabled, input:disabled { cursor: default; opacity: 0.55; }
+  .app { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+  .topbar { display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 14px; background: #20242a; border-bottom: 1px solid var(--line); }
+  .topbar h1 { font-size: 14px; font-weight: 600; margin: 0; }
+  .mock-tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; }
+  .spacer { flex: 1; }
+  .icon-btn, .tool-btn, .text-btn { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; height: 28px; padding: 0 10px; }
+  .icon-btn { width: 28px; padding: 0; }
+  .icon-btn:hover, .tool-btn:hover { background: var(--panel-2); }
+  .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .view[hidden] { display: none !important; }
+  .section-label { display: flex; align-items: baseline; gap: 8px; padding: 10px 14px 0; color: var(--muted); font-size: 12px; }
+  .toolbar { display: flex; gap: 8px; align-items: center; padding: 8px 14px; }
+  .dataset-scroll { flex: 1; min-height: 120px; overflow: auto; padding: 4px 14px 14px; }
+  .cards { display: flex; flex-wrap: wrap; gap: 14px; align-content: flex-start; }
+  .card { width: 168px; background: #1a1d22; border: 2px solid #2c3138; border-radius: 6px; overflow: hidden; text-align: left; padding: 0; position: relative; }
+  .card.selected { border-color: #4c8dff; }
+  .card-hit { display: block; width: 100%; background: transparent; border: 0; padding: 0; text-align: left; color: inherit; }
+  .thumb { height: 148px; background: #111; }
+  .thumb svg, .thumb img { width: 100%; height: 100%; display: block; object-fit: contain; background: #101216; }
+  .card-meta { padding: 8px 10px 6px; }
+  .card-meta strong { display: block; font-size: 13px; }
+  .card-meta span { color: var(--muted); font-size: 12px; }
+  .edit-btn { width: 100%; height: 26px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: #22262c; }
+  .edit-btn:hover { background: #3a424c; }
+  .create-job { margin: 0 14px 10px; height: 34px; border: 0; border-radius: 3px; background: var(--blue); color: white; font-weight: 600; }
+  .create-job:hover { background: var(--blue-2); }
+  .queue { flex: 0 0 46%; display: flex; flex-direction: column; min-height: 180px; background: var(--bg-deep); border-top: 1px solid var(--line); }
+  .queue-tools { display: flex; gap: 8px; align-items: center; padding: 8px 14px; }
+  .queue-tools .start { margin-left: auto; background: var(--green); color: white; border: 0; height: 28px; padding: 0 16px; border-radius: 4px; font-weight: 600; }
+  .queue-tools .start.running { background: #8a4b32; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 14px; border-bottom: 1px solid #262a30; font-weight: 500; }
+  th { color: var(--muted); font-size: 12px; font-weight: 500; }
+  .status.queued { color: #d6ba74; }
+  .status.running { color: #8fceff; }
+  .status.done { color: #8dcea2; }
+  .queue-grip { flex: 0 0 7px; height: 7px; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: ns-resize; }
+  .queue-grip:hover, .queue-grip.dragging { background: #2a4a72; }
+  .queue-list { flex: 1 1 auto; min-height: 72px; overflow: auto; }
+  .log { flex: 0 0 64px; min-height: 0; overflow: auto; margin: 0; padding: 6px 14px 10px; color: #b7c0c8; font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; }
+  .editor-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); background: #20242a; position: sticky; top: 0; z-index: 2; }
+  .mask-toggle { width: 40px; height: 40px; padding: 2px; display: inline-flex; align-items: center; justify-content: center; background: #111; border: 1px solid #2c2c2c; border-radius: 4px; color: #f4f4f4; }
+  .mask-toggle svg { width: 100%; height: 100%; display: block; }
+  .mask-toggle:hover:not(:disabled) { border-color: #666; }
+  .mask-toggle[aria-pressed="true"] { background: #24344a; border-color: #4c8dff; color: #8fceff; }
+  .mask-toggle:disabled { opacity: 0.35; }
+  .editor-bar .cluster { display: flex; gap: 8px; align-items: flex-end; padding-right: 10px; border-right: 1px solid var(--line); }
+  .editor-bar .cluster:last-child { border-right: 0; }
+  .field { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 11px; }
+  .field input, .field select, .replace-row input, .modal input, .modal select {
+    background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; height: 28px; padding: 0 8px; width: 100%;
+  }
+  .modal input[type="checkbox"], .check input, .multi input { width: auto; height: auto; padding: 0; background: transparent; border: 0; }
+  .field input[type="text"] { width: 160px; }
+  .replace-row { display: flex; gap: 8px; align-items: flex-end; }
+  .replace-row input { width: 120px; }
+  .editor-body { flex: 1; min-height: 0; overflow: auto; background: #16181c; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; padding: 14px; align-items: start; }
+  .pic { background: #1c2026; border: 1px solid #2e343c; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; }
+  .pic .frame { height: 168px; background: #101216; }
+  .pic .frame svg, .pic .frame img, .thumb svg { width: 100%; height: 100%; display: block; object-fit: contain; background: #101216; }
+  .pic .frame audio, .pic .frame video { width: 100%; height: 100%; display: block; background: #101216; }
+  .pic .meta { padding: 6px 10px 0; color: var(--faint); font-size: 11px; }
+  .pic .meta b { color: var(--text); font-weight: 600; display: block; }
+  .pic textarea { margin: 8px 10px; height: 76px; min-height: 76px; max-height: 76px; resize: none; width: auto; }
+  .pic .actions { display: flex; gap: 6px; padding: 0 10px 10px; }
+  .pic .actions button { flex: 1; height: 26px; }
+  .path { margin: 8px 0 10px; color: var(--faint); font: 11px/1.4 ui-monospace, monospace; word-break: break-all; }
+  textarea { width: 100%; min-height: 72px; resize: vertical; background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; padding: 8px; }
+  .mask-box { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .mask-box h2, .modal h2, .modal h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+  .mask-box p, .note { margin: 0 0 8px; color: var(--muted); }
+  input[type="range"] { width: 100%; accent-color: var(--blue-2); }
+  .floor-read, .sum { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
+  .check { display: flex; gap: 8px; align-items: center; margin: 8px 0; white-space: nowrap; }
+  .tool-pick { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 12px; }
+  .tool-pick .check { white-space: normal; align-items: flex-start; }
+  .wave { position: relative; height: 96px; background: #141414; border-radius: 4px; touch-action: none; }
+  .wave canvas { width: 100%; height: 96px; display: block; }
+  .wave-readout { display: flex; gap: 16px; margin-top: 8px; }
+  .primary { background: var(--blue); color: white; border: 0; border-radius: 4px; height: 30px; padding: 0 12px; font-weight: 600; }
+  .primary:hover { background: var(--blue-2); }
+  .primary.danger { background: #8a3a3a; }
+  .primary.danger:hover { background: #a34747; }
+  .row-actions, .modal-actions { display: flex; gap: 8px; }
+  .modal-actions { justify-content: flex-end; margin-top: 12px; }
+  .modal-back { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex; align-items: flex-start; justify-content: center; padding: 28px 16px; z-index: 5; }
+  .modal-back[hidden] { display: none; }
+  .modal { width: min(880px, 100%); max-height: calc(100vh - 56px); overflow: auto; background: #24282f; border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 14px 16px 16px; }
+  .modal.compact { width: min(420px, 100%); }
+  .modal.compact h2 { margin-bottom: 12px; }
+  .modal.compact .field input[type="text"], .modal.compact .field select, .modal.sheet .field select { width: 100%; height: 34px; }
+  .modal.compact .note { margin: 8px 0 0; }
+  .modal.compact .pick-list { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+  .modal.compact .check { white-space: normal; align-items: flex-start; }
+  .modal.sheet { width: min(560px, 100%); }
+  .modal.sheet .field input[type="text"], .modal.sheet .field input[type="number"], .modal.sheet .field input[type="range"] { width: 100%; }
+  .stack { display: flex; flex-direction: column; gap: 8px; }
+  .stack .field input, .stack .field select { width: 100%; }
+  .model-pick { position: relative; }
+  .model-pick-btn { width: 100%; height: 34px; text-align: left; font-size: 14px; font-weight: 650; background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; padding: 0 10px; }
+  .model-menu { margin-top: 4px; border: 1px solid var(--line); border-radius: 6px; background: #171a1f; max-height: 340px; overflow: auto; padding: 4px 0 8px; }
+  .model-menu h3 { margin: 12px 12px 2px; font-size: 17px; font-weight: 750; letter-spacing: 0.01em; color: #f4f6f8; }
+  .model-menu .model-opt { display: block; width: 100%; text-align: left; background: transparent; border: 0; padding: 6px 14px 6px 22px; font-size: 14px; font-weight: 650; color: #e7e9ee; }
+  .model-menu .model-opt.on, .model-menu .model-opt:hover { background: #24344a; color: #d7e8ff; }
+  .modal.sheet .field input[type="range"] { height: auto; padding: 8px 0; }
+  .text-preview { margin-top: 10px; max-height: 200px; overflow: auto; }
+  .text-preview article { padding: 8px 0; border-top: 1px solid var(--line); }
+  .text-preview .before { color: var(--muted); }
+  .dupe-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .dupe-col { min-width: 0; }
+  .dupe-card { display: block; width: 100%; text-align: left; background: #1a1d22; border: 2px solid #2c3138; border-radius: 4px; padding: 0; margin-top: 6px; color: inherit; }
+  .dupe-card.selected { border-color: #4c8dff; }
+  .dupe-card img { width: 100%; height: 180px; object-fit: contain; background: #101216; display: block; }
+  .dupe-card span { display: block; padding: 6px 8px; font-size: 12px; }
+  .tabs { display: flex; gap: 0; border-bottom: 1px solid var(--line); margin: -4px 0 12px; }
+  .tabs button { background: transparent; border: 0; border-bottom: 2px solid transparent; height: 32px; padding: 0 14px; color: var(--muted); }
+  .tabs button.on { color: var(--text); border-bottom-color: var(--blue-2); }
+  .block { border: 1px solid var(--line); border-radius: 6px; padding: 10px; margin-bottom: 10px; }
+  .block h3 { font-size: 12px; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+  .form-grid { display: grid; grid-template-columns: 140px 1fr auto auto; gap: 8px 8px; align-items: center; }
+  .path-row { display: flex; gap: 8px; }
+  .path-row input { flex: 1; }
+  .form-grid.two { grid-template-columns: 1fr 1fr; }
+  .hint { color: var(--faint); font-size: 11px; }
+  .family { border-top: 1px solid #2e333a; }
+  .family > button, .model-row, .disc > button { width: 100%; display: flex; align-items: center; gap: 8px; background: transparent; border: 0; text-align: left; padding: 7px 4px; }
+  .family > button { font-weight: 600; }
+  .model-row { padding-left: 22px; color: var(--text); }
+  .comp-paths { display: flex; flex-direction: column; gap: 4px; margin: 2px 8px 10px 22px; }
+  .comp-row { display: grid; grid-template-columns: minmax(140px, 200px) 1fr auto; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
+  .comp-row input { width: 100%; height: 28px; background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; }
+  .picker-path { margin: 0; color: var(--muted); font: 11px/1.4 ui-monospace, monospace; word-break: break-all; }
+  .picker-list { max-height: 360px; overflow: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 4px; }
+  .picker-list button { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-bottom: 1px solid #2a2e34; padding: 7px 10px; }
+  .picker-list button:hover { background: #2a2f36; }
+  #picker { z-index: 7; }
+  .status-ready { color: var(--ready); }
+  .status-partial { color: var(--partial); }
+  .status-missing { color: var(--muted); }
+  .mini { height: 24px; padding: 0 8px; }
+  .multi { display: flex; align-items: center; gap: 8px; background: #16325c; border-radius: 3px; padding: 6px 8px; margin: 8px 0; }
+  .multi.off { background: #2a2e34; }
+  .disc { border: 1px solid var(--line); border-radius: 6px; margin-top: 8px; }
+  .disc > button strong { font-weight: 600; }
+  .disc .body { padding: 0 10px 10px; }
+  .disc .body[hidden] { display: none; }
+  .preset-line { color: var(--text); font-size: 13px; margin: 4px 0 0; }
+  .banner { margin: 8px 0 0; padding: 8px 10px; background: #1c2836; border: 1px solid #2d4a6d; border-radius: 4px; color: #c5d8ee; }
+  .banner.warn { background: #2a261c; border-color: #5c5130; color: #e6d7a8; }
+  .dset-row { display: grid; grid-template-columns: 1fr auto 88px auto; gap: 8px; align-items: center; padding: 4px 0; }
+  .preset-actions { display: flex; gap: 8px; align-items: center; }
+  .preset-actions input { flex: 1; background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; height: 28px; padding: 0 8px; }
+  .dset-row .field input { width: 100%; }
+  .run-card { margin: 0 14px 8px; padding: 10px 12px; background: #1c2026; border: 1px solid var(--line); border-radius: 8px; }
+  .run-head { display: flex; align-items: baseline; gap: 10px; }
+  .run-head strong { font-size: 13px; }
+  .run-bar { height: 6px; margin: 8px 0; background: #121418; border-radius: 99px; overflow: hidden; }
+  .run-bar > span { display: block; height: 100%; width: 0; background: var(--blue-2); }
+  .run-tiles { display: flex; flex-wrap: wrap; gap: 8px; }
+  .run-tile { min-width: 88px; }
+  .run-tile span { display: block; color: var(--faint); font-size: 11px; }
+  .run-tile b { font-weight: 600; }
+  .loss-chart { width: 100%; height: 72px; margin-top: 8px; display: block; }
+  .loss-chart[hidden] { display: none; }
+  .meters { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+  .meter { flex: 1 1 140px; }
+  .meter-head { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; }
+  .meter-bar { height: 4px; margin-top: 3px; background: #121418; border-radius: 99px; overflow: hidden; }
+  .meter-bar > span { display: block; height: 100%; background: #6f8fad; }
+  .meter.warn .meter-bar > span { background: #c47b4a; }
+  .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #111418; border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; box-shadow: var(--shadow); z-index: 6; }
+  .toast[hidden] { display: none; }
+  .empty { color: var(--muted); padding: 18px 8px; }
+  @media (max-width: 860px) {
+    .editor-body, .form-grid, .form-grid.two { grid-template-columns: 1fr; }
+    .detail { border-left: 0; border-top: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <h1>Musubi Trainer</h1>
+    <span class="spacer"></span>
+    <button class="tool-btn" id="settings-open" type="button">Settings</button>
+  </header>
+
+  <section class="view" id="view-library">
+    <div class="section-label">Datasets: <span id="dataset-count"></span></div>
+    <div class="toolbar">
+      <button class="icon-btn" id="refresh" type="button" title="Rescan dataset folders">↻</button>
+      <button class="tool-btn" id="select-all" type="button">Select all</button>
+      <button class="tool-btn" id="archive" type="button">Archive datasets</button>
+      <button class="tool-btn" id="restore" type="button">Restore datasets</button>
+      <span class="spacer"></span>
+      <button class="tool-btn" id="create-dataset" type="button">Create dataset</button>
+    </div>
+    <div class="dataset-scroll"><div class="cards" id="cards"></div></div>
+    <button class="create-job" id="open-job" type="button">Create Job</button>
+    <section class="queue" id="queue">
+      <button class="queue-grip" id="queue-grip" type="button" aria-label="Resize queue"></button>
+      <div class="section-label">Queue</div>
+      <div class="queue-tools">
+        <button class="icon-btn" id="queue-refresh" type="button" title="Refresh queue">↻</button>
+        <button class="tool-btn" id="archive-jobs" type="button">Archive jobs</button>
+        <button class="tool-btn" id="restore-jobs" type="button">Restore jobs</button>
+        <button class="start" id="start" type="button">Start</button>
+      </div>
+      <div class="queue-list">
+        <table>
+          <thead><tr><th>LoRA name</th><th>Source dataset</th><th>Model</th><th>Masks</th><th>Status</th><th></th></tr></thead>
+          <tbody id="queue-body"></tbody>
+        </table>
+      </div>
+      <div class="run-card" id="run-card">
+        <div class="run-head"><strong id="run-name">No run yet</strong><span class="hint" id="run-note">Step, loss, speed, and time left show here while a job trains.</span></div>
+        <div class="run-bar"><span id="run-bar"></span></div>
+        <div class="run-tiles" id="run-tiles"></div>
+        <svg id="loss-chart" class="loss-chart" viewBox="0 0 320 72" role="img" aria-label="Loss" hidden></svg>
+        <div class="meters" id="meters"></div>
+      </div>
+      <pre class="log" id="log"></pre>
+    </section>
+  </section>
+
+  <section class="view" id="view-editor" hidden>
+    <div class="editor-bar">
+      <button class="tool-btn" id="back" type="button">Datasets</button>
+      <button class="mask-toggle" id="show-all-masks" type="button" aria-pressed="false" aria-label="Show masks" title="Show masks">
+        <svg viewBox="0 0 64 64" aria-hidden="true">
+          <path fill="currentColor" d="M2 62C16 48 22 42 24 36C22 32 18 28 20 24C14 24 14 16 22 14C22 8 26 4 32 4C38 4 42 8 42 14C50 16 50 24 44 24C46 28 42 32 40 36C42 42 48 48 62 62Z"/>
+        </svg>
+      </button>
+      <strong id="editor-title"></strong>
+      <span class="spacer"></span>
+      <button class="tool-btn" id="add-files" type="button">Add files</button>
+      <input id="file-input" type="file" multiple hidden>
+      <button class="tool-btn" id="open-audio" type="button" hidden>Audio</button>
+      <button class="tool-btn" id="open-masks" type="button">Masks</button>
+      <button class="tool-btn" id="open-captions" type="button">Captions</button>
+      <button class="tool-btn" id="open-text" type="button">Edit text</button>
+      <button class="tool-btn" id="open-dupes" type="button">Duplicates</button>
+    </div>
+    <div class="editor-body"><div class="grid" id="grid"></div></div>
+  </section>
+</div>
+<div class="modal-back" id="modal" hidden><div class="modal" id="modal-card" role="dialog" aria-modal="true"></div></div>
+<div class="modal-back" id="picker" hidden><div class="modal sheet" id="picker-card" role="dialog" aria-modal="true"></div></div>
+<div class="toast" id="toast" hidden></div>
+<script>
+const FAMILIES = {
+  SDXL: ["sdxl", "pony", "illustrious"],
+  "FLUX.2": ["flux2-dev", "klein-base-9b", "klein-9b", "klein-base-4b", "klein-4b"],
+  Krea2: ["krea2"],
+  LTX: ["ltx-2.3"],
+  MiniMax: ["minimax-h3"],
+  "MOSS-Image": ["moss-image"],
+  Wan: ["wan2.1-t2v-14b", "wan2.1-i2v-720p-14b", "wan2.1-i2v-480p-14b", "wan2.2-t2v-14b"],
+  "Z-Image": ["zimage-de-turbo"],
+  "Qwen-Image": ["qwen-image", "qwen-image-edit", "qwen-image-edit-2509", "qwen-image-edit-2511", "qwen-image-layered"],
+};
+const NAMES = {
+  sdxl: "SDXL", pony: "Pony", illustrious: "Illustrious",
+  "flux2-dev": "FLUX.2-dev", "klein-base-9b": "Klein base 9B", "klein-9b": "Klein 9B",
+  "klein-base-4b": "Klein base 4B", "klein-4b": "Klein 4B", "ltx-2.3": "LTX2.3",
+  "wan2.1-t2v-14b": "Wan 2.1 T2V 14B", "wan2.1-i2v-720p-14b": "Wan 2.1 I2V 720p 14B",
+  "wan2.1-i2v-480p-14b": "Wan 2.1 I2V 480p 14B", "wan2.2-t2v-14b": "Wan 2.2 T2V 14B",
+  "zimage-de-turbo": "Z-Image De-Turbo", "qwen-image": "Qwen-Image",
+  "qwen-image-edit": "Qwen-Image Edit", "qwen-image-edit-2509": "Qwen-Image Edit 25.09",
+  "qwen-image-edit-2511": "Qwen-Image Edit 25.11", "qwen-image-layered": "Qwen-Image Layered",
+  krea2: "Krea 2", "minimax-h3": "MiniMax H3", "moss-image": "MOSS-Image",
+};
+const SUFFIX = { sdxl: "SDXL", pony: "Pony", illustrious: "ILXL", "flux2-dev": "Flux2", "klein-base-9b": "Klein", "klein-9b": "Klein", "klein-base-4b": "Klein4B", "klein-4b": "Klein4B", "ltx-2.3": "LTX", krea2: "Krea2", "minimax-h3": "MiniMax", "moss-image": "MOSS", "zimage-de-turbo": "ZIT", "qwen-image": "Qwen" };
+const SD_SCRIPTS = new Set(["sdxl", "pony", "illustrious", "moss-image"]);
+let KINDS = [
+  ["person", "The person (hair to clothes)"],
+  ["no_clothes", "The person, not their clothes"],
+  ["head", "Just the face and hair"],
+  ["body_clothes", "The body and clothes, not the face or hair"],
+  ["body", "The body's skin, not the face, hair or clothes"],
+  ["clothes", "Just the clothes"],
+  ["not_faces", "Everything but the faces"],
+  ["background", "Just the background, not the people"],
+];
+const OPTIMIZERS = ["adamw8bit", "prodigy", "adamw", "adafactor", "pagedadamw8bit", "pagedadam8bit", "came8bit"];
+function preset(name, optimizer, lr, steps, dim, alpha, extra = {}) {
+  return {
+    name, optimizer, lr, steps, dim, alpha,
+    save: extra.save ?? 250, batch: 1,
+    scheduler: extra.scheduler || "constant", warmup: extra.warmup ?? 0,
+    repeats: extra.repeats ?? 1, fp8: extra.fp8 ?? false, compile: extra.compile ?? false,
+    gradckpt: extra.gradckpt ?? false, tf32: true, cudnn: true, workers: 8,
+    res: extra.res ?? 1024, blocks: extra.blocks ?? 0, sampling: extra.sampling || "sigma",
+    ltxMode: extra.ltxMode || "Image Training", weighting: extra.weighting || "none", shift: extra.shift ?? "",
+    models: extra.models || null,
+  };
+}
+const KLEIN = ["klein-base-9b", "klein-9b", "klein-base-4b", "klein-4b"];
+const PRESETS = {
+  SDXL: [preset("SDXL", "adamw8bit", "2e-4", 1000, 32, 32, { save: 200, scheduler: "constant_with_warmup", warmup: 100, repeats: 4, fp8: true, res: 1024, gradckpt: true })],
+  "FLUX.2": [
+    preset("FLUX.2-dev", "adamw8bit", "1e-4", 2000, 32, 16, { res: 1024, compile: true, models: ["flux2-dev"] }),
+    preset("Klein Small Dataset", "adamw8bit", "1e-4", 1500, 32, 32, { res: 512, scheduler: "cosine", warmup: 300, compile: true, repeats: 4, models: KLEIN }),
+    preset("Klein Large Dataset", "adamw8bit", "1e-4", 3000, 32, 32, { res: 1024, scheduler: "constant_with_warmup", warmup: 100, models: KLEIN }),
+  ],
+  Krea2: [
+    preset("Small Datasets", "adamw8bit", "1e-4", 1000, 32, 32, { res: 512, sampling: "krea2_shift", repeats: 4, shift: 2.5 }),
+    preset("Large Datasets Adamw8bit", "adamw8bit", "1e-4", 3000, 32, 32, { res: 512, sampling: "krea2_shift", repeats: 4, shift: 2.5 }),
+    preset("Large Datasets Prodigy", "prodigy", "1", 3000, 32, 32, { res: 768, scheduler: "cosine", shift: 2.5 }),
+    preset("Large Datasets ConvRot", "adamw8bit", "1e-4", 3000, 16, 16, { res: 512, save: 500, sampling: "krea2_shift", shift: 2.5 }),
+  ],
+  LTX: [
+    preset("LTX Small Dataset", "adamw8bit", "2e-4", 1000, 32, 32, { res: 1280, fp8: true, repeats: 4, ltxMode: "Image Training" }),
+    preset("LTX Larger Dataset", "adamw8bit", "2e-4", 3000, 16, 16, { res: 1920, blocks: 1, ltxMode: "Image Training" }),
+    preset("LTX Audio Training", "adamw8bit", "7e-5", 1000, 16, 16, { res: 64, repeats: 4, ltxMode: "Audio Training" }),
+  ],
+  MiniMax: [preset("MiniMax H3", "adamw8bit", "1e-4", 2000, 32, 16, { res: 768, blocks: 4, sampling: "shift", shift: 3, gradckpt: true })],
+  "MOSS-Image": [preset("MOSS-Image", "adamw8bit", "1e-4", 3000, 16, 16, { res: 1024, compile: true, sampling: "sigma", weighting: "logit_normal", shift: 1, gradckpt: true })],
+  Wan: [preset("Wan", "adamw8bit", "2e-4", 1500, 32, 16, { res: 1024, fp8: true, repeats: 4, gradckpt: true })],
+  "Z-Image": [preset("Z-Image", "adamw8bit", "1e-4", 1500, 32, 16, { res: 1024, sampling: "shift", gradckpt: true })],
+  "Qwen-Image": [preset("Qwen-Image", "adamw8bit", "1e-4", 2000, 32, 16, { res: 1024, sampling: "qwen_shift", shift: 1, fp8: true, gradckpt: true })],
+};
+const OPTIMIZE = "Optimize for this GPU";
+let modelCatalog = {};
+let modelPaths = {};
+let pathFound = {};
+let downloadLocation = "Models Folder";
+let downloadLocations = ["Models Folder", "HuggingFace Cache"];
+let modelSettingsLoaded = false;
+let captioners = [];
+let captionSettings = { trigger: "", task: "", maxTokens: 256, overwrite: false, append: false };
+let datasets = [];
+let archived = [];
+let selected = new Set();
+let jobs = [];
+let editorName = null;
+let captionerId = "";
+let logLines = ["Ready. Click a dataset to select it. Edit opens the folder."];
+let toolTimer = null;
+
+async function api(path, options = {}) {
+  const opts = { ...options };
+  if (opts.body && typeof opts.body !== "string") {
+    opts.headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+    opts.body = JSON.stringify(opts.body);
+  }
+  const response = await fetch(path, opts);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || response.statusText);
+  return data;
+}
+function mediaUrl(dataset, file) {
+  return `/media/${encodeURIComponent(dataset)}/${encodeURIComponent(file)}`;
+}
+function maskUrl(dataset, stem) {
+  return `/media/${encodeURIComponent(dataset)}/mask/${encodeURIComponent(stem)}`;
+}
+let runTimer = null;
+let toastTimer = null;
+let settingsTab = "general";
+let openFamily = "FLUX.2";
+let comfyPath = "";
+let general = {
+  trainers_root: "", musubi_main_dir: "", sd_scripts_dir: "", hf_token: "",
+  caption_keyword: "", save_every: "250", tensorboard: false, tracker: "",
+  stream_log: false, tensorboard_background: false,
+};
+const modelStatus = {};
+Object.keys(NAMES).forEach((id) => { modelStatus[id] = "Not configured"; });
+const preferred = { SDXL: "SDXL", "FLUX.2": "Klein Small Dataset", Krea2: "Small Datasets", LTX: "LTX Small Dataset", Wan: "Wan", "MOSS-Image": "MOSS-Image", MiniMax: "MiniMax H3", "Z-Image": "Z-Image", "Qwen-Image": "Qwen-Image" };
+let gpuGb = 0;
+
+const $ = (id) => document.getElementById(id);
+function esc(value) {
+  return String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function toast(message) {
+  const el = $("toast");
+  el.hidden = false;
+  el.textContent = message;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
+}
+function log(line) {
+  logLines.push(line);
+  $("log").textContent = logLines.join("\n");
+  $("log").scrollTop = $("log").scrollHeight;
+}
+function familyOf(model) {
+  return Object.keys(FAMILIES).find((name) => FAMILIES[name].includes(model)) || "";
+}
+function profilesFor(model) {
+  return (PRESETS[familyOf(model)] || []).filter((item) => !item.models || item.models.includes(model));
+}
+function optimizePreset(model, images, memoryGb) {
+  const base = profilesFor(model)[0] || preset("Custom", "adamw8bit", "1e-4", 2000, 32, 16, { res: 1024, gradckpt: true });
+  const fit = { ...base, name: OPTIMIZE, optimized: true, saved: false };
+  const small = images > 0 && images < 40;
+  const large = images >= 120;
+  fit.steps = small ? Math.min(base.steps, 1200) : large ? Math.max(base.steps, 3000) : base.steps;
+  fit.repeats = small ? Math.max(base.repeats || 1, 4) : large ? 1 : (base.repeats || 1);
+  fit.batch = 1;
+  fit.gradckpt = true;
+  fit.tf32 = true;
+  fit.cudnn = true;
+  const heavy = ["Wan", "Qwen-Image", "MiniMax", "FLUX.2", "LTX"].includes(familyOf(model));
+  if (!memoryGb || memoryGb <= 16) {
+    fit.fp8 = true;
+    fit.blocks = heavy ? Math.max(base.blocks || 0, memoryGb && memoryGb <= 12 ? 8 : 4) : 0;
+    if (fit.res > 1024 && familyOf(model) !== "LTX") fit.res = 768;
+  } else if (memoryGb < 24) {
+    fit.fp8 = heavy;
+    fit.blocks = heavy ? Math.max(base.blocks || 0, 2) : 0;
+  } else {
+    fit.fp8 = heavy && memoryGb < 40;
+    fit.blocks = 0;
+  }
+  return fit;
+}
+function modelPicker(current) {
+  const groups = Object.keys(FAMILIES).map((name) => `<h3>${esc(name)}</h3>` + FAMILIES[name].map((id) => `<button type="button" class="model-opt ${id === current ? "on" : ""}" data-model="${id}">${esc(NAMES[id])}</button>`).join("")).join("");
+  return `<div class="model-pick"><button type="button" class="model-pick-btn" id="job-model-btn">${esc(NAMES[current] || current)}</button><div class="model-menu" id="job-model-menu" hidden>${groups}</div></div>`;
+}
+function datasetByName(name) { return datasets.find((d) => d.name === name); }
+function isImageDataset(d) { return !d || !d.media || d.media === "image"; }
+function countLabel(d) {
+  if (d.media === "audio") return `${d.audio || 0} clips`;
+  if (d.media === "video") return d.audio ? `${d.videos || 0} videos · ${d.audio} clips` : `${d.videos || 0} videos`;
+  return `${d.images} IMG`;
+}
+function syncEditorTools(d) {
+  const image = isImageDataset(d);
+  ["show-all-masks", "open-masks", "open-captions", "open-dupes"].forEach((id) => { $(id).hidden = !image; });
+  $("open-audio").hidden = image;
+}
+function statusClass(text) {
+  if (text === "Ready") return "status-ready";
+  if (String(text).startsWith("Partial")) return "status-partial";
+  return "status-missing";
+}
+
+function renderCards() {
+  $("dataset-count").textContent = `(${datasets.length})`;
+  $("select-all").textContent = datasets.length && selected.size === datasets.length ? "Select none" : "Select all";
+  const host = $("cards");
+  if (!datasets.length) {
+    host.innerHTML = `<p class="empty">No datasets in the folder. Create one, or restore an archived folder.</p>`;
+    return;
+  }
+  host.innerHTML = datasets.map((d) => {
+    const on = selected.has(d.name) ? " selected" : "";
+    const thumb = d.thumb ? `<img src="${esc(d.thumb)}" alt="">` : "";
+    return `<article class="card${on}" data-name="${esc(d.name)}">
+      <button class="card-hit" type="button" data-select="${esc(d.name)}" aria-pressed="${selected.has(d.name)}">
+        <div class="thumb">${thumb}</div>
+        <span class="sr" style="position:absolute;left:-999px">${esc(d.name)}</span>
+      </button>
+      <div class="card-meta">
+        <div data-select="${esc(d.name)}"><strong>${esc(d.name)}</strong><span>${countLabel(d)}</span></div>
+      </div>
+      <button class="edit-btn" type="button" data-edit="${esc(d.name)}">Edit</button>
+    </article>`;
+  }).join("");
+}
+
+async function loadJobs() {
+  const data = await api("/api/jobs");
+  jobs = data.jobs || [];
+  renderQueue();
+}
+function renderQueue() {
+  const body = $("queue-body");
+  if (!jobs.length) {
+    body.innerHTML = `<tr><td colspan="6" class="empty">No jobs queued.</td></tr>`;
+    return;
+  }
+  body.innerHTML = jobs.map((job) => {
+    const held = Boolean(job.hold);
+    const canStop = job.status === "running" || ["queued", "failed", "resume", "paused"].includes(job.status);
+    const merge = job.status === "done" ? `<button class="tool-btn" type="button" data-merge="${esc(job.name)}">Merge</button>` : "";
+    const hold = job.status === "done" ? "" : `<button class="tool-btn" type="button" data-hold="${esc(job.name)}" data-held="${held ? "1" : "0"}">${held ? "Release" : "Hold"}</button>`;
+    return `<tr>
+      <td>${esc(job.name)}</td><td>${esc((job.datasets || []).join(", "))}</td><td>${esc(NAMES[job.model] || job.model)}</td>
+      <td>${job.masked ? "on" : "off"}</td><td class="status ${esc(job.status)}">${esc(job.status)}</td>
+      <td class="row-actions">${hold}${canStop ? `<button class="tool-btn" type="button" data-stop-job="${esc(job.name)}">Stop</button>` : ""}${merge}<button class="tool-btn" type="button" data-delete-job="${esc(job.name)}">Delete</button></td>
+    </tr>`;
+  }).join("");
+}
+async function openMerge(name) {
+  const data = await api(`/api/jobs/loras?name=${encodeURIComponent(name)}`);
+  const files = data.files || [];
+  if (files.length < 2) { toast("This job needs at least two LoRA files to merge."); return; }
+  const rows = files.map((file) => `<label class="check"><input type="checkbox" value="${esc(file)}" checked> ${esc(file)}</label>`).join("");
+  openModal(`<h2>Merge LoRAs</h2>
+    <p class="note">${esc(name)}. The merged file is written beside these checkpoints.</p>
+    <div class="choices">${rows}</div>
+    <label class="field">Preset<select id="merge-preset"><option value="balanced">Balanced</option><option value="smooth">Smooth</option><option value="anti-overfit">Anti-overfit</option></select></label>
+    <label class="field">Mode<select id="merge-mode"><option value="beta">Beta</option><option value="beta2">Beta and beta2</option><option value="sigma_rel">Sigma</option></select></label>
+    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="primary" id="merge-run" type="button">Merge</button></div>`, "sheet");
+  $("modal-close").onclick = closeModal;
+  $("merge-run").onclick = async () => {
+    const chosen = [...document.querySelectorAll("#modal-card .choices input:checked")].map((box) => box.value);
+    try {
+      const result = await api("/api/jobs/merge", { method: "POST", body: { name, files: chosen, preset: $("merge-preset").value, mode: $("merge-mode").value } });
+      closeModal();
+      toast(`Wrote ${result.file}.`);
+    } catch (error) { toast(error.message); }
+  };
+}
+async function openRestoreJobs() {
+  const data = await api("/api/job-archives");
+  const names = data.jobs || [];
+  if (!names.length) { toast("No archived jobs."); return; }
+  const rows = names.map((name) => `<label class="check"><input type="checkbox" value="${esc(name)}"> ${esc(name)}</label>`).join("");
+  openModal(`<h2>Restore jobs</h2><div class="choices">${rows}</div>
+    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="primary" id="restore-run" type="button">Restore</button></div>`, true);
+  $("modal-close").onclick = closeModal;
+  $("restore-run").onclick = async () => {
+    const chosen = [...document.querySelectorAll("#modal-card .choices input:checked")].map((box) => box.value);
+    if (!chosen.length) { toast("Select a job."); return; }
+    try {
+      await api("/api/jobs/restore", { method: "POST", body: { names: chosen } });
+      closeModal();
+      await loadJobs();
+    } catch (error) { toast(error.message); }
+  };
+}
+
+function captioner() { return captioners.find((item) => item.id === captionerId) || captioners[0] || { id: "", label: "Caption model", tasks: ["Caption"], available: false, detail: "" }; }
+function fillCaptionTasks(selectedTask) {
+  const select = $("caption-task");
+  if (!select) return;
+  const model = captioner();
+  const tasks = model.tasks || ["Caption"];
+  select.innerHTML = tasks.map((task) => `<option ${task === selectedTask ? "selected" : ""}>${esc(task)}</option>`).join("");
+}
+function modelState(id) {
+  const components = modelCatalog[id] || [];
+  if (!components.length) return modelStatus[id] || "Not configured";
+  const found = components.filter((component) => pathFound[id] && pathFound[id][component.key]).length;
+  if (!found) return "Not configured";
+  if (found < components.length) return `Partial (${found}/${components.length})`;
+  return "Ready";
+}
+function applyModelSettings(data) {
+  modelCatalog = data.components || {};
+  modelPaths = data.paths || {};
+  pathFound = data.found || {};
+  comfyPath = data.comfy_path || "";
+  downloadLocation = data.download_location || "Models Folder";
+  if (data.download_locations?.length) downloadLocations = data.download_locations;
+  if (data.general) {
+    general = { ...general, ...data.general };
+    if (data.general.preferred && typeof data.general.preferred === "object") {
+      Object.keys(preferred).forEach((key) => delete preferred[key]);
+      Object.assign(preferred, data.general.preferred);
+    }
+  }
+  Object.keys(NAMES).forEach((id) => { modelStatus[id] = modelState(id); });
+  modelSettingsLoaded = true;
+}
+function componentRows(id) {
+  const components = modelCatalog[id] || [];
+  if (!components.length) return "";
+  const stored = modelPaths[id] || {};
+  return `<div class="comp-paths">${components.map((component) => `<label class="comp-row"><span>${esc(component.label)}</span><input data-model-path="${esc(id)}" data-comp="${esc(component.key)}" value="${esc(stored[component.key] || "")}" placeholder="Path to the file" spellcheck="false"><button class="tool-btn mini" type="button" data-browse-model="${esc(id)}" data-browse-comp="${esc(component.key)}">Browse</button></label>`).join("")}</div>`;
+}
+function megapixels(shot) { return ((shot.w * shot.h) / 1e6).toFixed(1); }
+function clipPlayer(dataset, shot) {
+  if (!shot.playable) return "";
+  const src = mediaUrl(dataset, shot.file);
+  const video = ["mp4", "webm", "mov", "m4v"].includes(shot.ext);
+  const tag = video ? "video" : "audio";
+  return `<${tag} controls preload="none" src="${esc(src)}"></${tag}>`;
+}
+function renderEditor() {
+  const d = datasetByName(editorName);
+  if (!d || !d.shots) return;
+  syncEditorTools(d);
+  const image = isImageDataset(d);
+  $("editor-title").textContent = image ? `${d.name} · ${d.images} images · ${d.masks} training masks` : `${d.name} · ${countLabel(d)}`;
+  if (!captionSettings.trigger) captionSettings.trigger = d.trigger || "";
+  const maskedShots = d.shots.filter((shot) => shot.has_mask);
+  const showing = Boolean(maskedShots.length && maskedShots.every((shot) => shot.show));
+  const maskToggle = $("show-all-masks");
+  maskToggle.disabled = !maskedShots.length;
+  maskToggle.setAttribute("aria-pressed", showing ? "true" : "false");
+  maskToggle.title = showing ? "Showing masks" : "Show masks";
+  maskToggle.setAttribute("aria-label", maskToggle.title);
+  const empty = d.media === "audio"
+    ? "No clips yet. Put audio files in this folder, then use Audio."
+    : d.media === "video"
+      ? "No videos yet. Put video files in this folder, then use Audio."
+      : "No pictures in this dataset.";
+  $("grid").innerHTML = d.shots.map((shot, i) => {
+    if (!image) {
+      const backup = shot.has_backup ? " · original saved" : "";
+      return `<article class="pic" data-shot="${i}">
+        <div class="frame">${clipPlayer(d.name, shot)}</div>
+        <div class="meta"><b>${esc(shot.file)}</b>${esc(shot.ext || "")}${backup}</div>
+        <textarea data-cap="${i}">${esc(shot.caption || "")}</textarea>
+        <div class="actions">
+          <button class="tool-btn" type="button" data-save="${i}">Save</button>
+          ${["mp4", "webm", "mov", "m4v", "mkv", "avi"].includes(shot.ext)
+            ? `<button class="tool-btn" type="button" data-clip-tool="extract" data-stem="${esc(shot.stem)}">Extract</button>`
+            : `<button class="tool-btn" type="button" data-trim="${esc(shot.stem)}">Trim</button><button class="tool-btn" type="button" data-clip-tool="split" data-stem="${esc(shot.stem)}">Auto-cut</button><button class="tool-btn" type="button" data-clip-tool="normalize" data-stem="${esc(shot.stem)}">Normalize</button><button class="tool-btn" type="button" data-clip-tool="denoise" data-stem="${esc(shot.stem)}">Denoise</button><button class="tool-btn" type="button" data-clip-tool="separate" data-stem="${esc(shot.stem)}">Remove music</button><button class="tool-btn" type="button" data-clip-tool="transcribe" data-stem="${esc(shot.stem)}">Transcribe</button>`}
+          ${shot.has_backup ? `<button class="tool-btn" type="button" data-revert="${i}">Revert</button>` : ""}
+          <button class="tool-btn" type="button" data-remove="${i}">Remove</button>
+        </div>
+      </article>`;
+    }
+    const show = Boolean(shot.show && shot.has_mask);
+    const src = show ? maskUrl(d.name, shot.stem) : mediaUrl(d.name, shot.file);
+    return `<article class="pic" data-shot="${i}">
+      <div class="frame"><img src="${esc(src)}" alt=""></div>
+      <div class="meta"><b>${esc(shot.file)}</b>${shot.w}×${shot.h} · ${megapixels(shot)} MP · ${shot.has_mask ? "has a mask" : "no mask"}</div>
+      <textarea data-cap="${i}">${esc(shot.caption)}</textarea>
+      <div class="actions">
+        <button class="tool-btn" type="button" data-save="${i}">Save</button>
+        <button class="tool-btn" type="button" data-recap="${i}">Re-caption</button>
+      </div>
+      <div class="actions">
+        <button class="tool-btn" type="button" data-mask="${i}">${show ? "Show picture" : "Show mask"}</button>
+        <button class="tool-btn" type="button" data-remove="${i}">Remove</button>
+      </div>
+    </article>`;
+  }).join("") || `<p class="empty">${empty}</p>`;
+}
+
+async function reloadEditor() {
+  if (!editorName) return;
+  const current = datasetByName(editorName);
+  const shown = new Set((current?.shots || []).filter((shot) => shot.show).map((shot) => shot.stem));
+  const detail = await api(`/api/datasets/${encodeURIComponent(editorName)}`);
+  const record = {
+    ...detail,
+    kind: current?.kind || "person",
+    floor: current?.floor ?? 0.1,
+    trigger: current?.trigger || captionSettings.trigger || "",
+    shots: detail.shots.map((shot) => ({ ...shot, show: shown.has(shot.stem) })),
+  };
+  const index = datasets.findIndex((item) => item.name === editorName);
+  if (index >= 0) datasets[index] = { ...datasets[index], ...record };
+  renderCards();
+  renderEditor();
+}
+
+async function makeMasks(d) {
+  const status = $("mask-status");
+  if (status) status.textContent = "Making masks…";
+  const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/masks`, {
+    method: "POST",
+    body: { kind: d.kind || "person", floor: Number(d.floor ?? 0.1), overwrite: Boolean(d.overwrite) },
+  });
+  pollTool("masks", job, `${d.name}: masks`);
+}
+
+function showLibrary() {
+  $("view-editor").hidden = true;
+  $("view-library").hidden = false;
+  editorName = null;
+  renderCards();
+}
+async function openEditor(name) {
+  editorName = name;
+  $("view-library").hidden = true;
+  $("view-editor").hidden = false;
+  $("editor-title").textContent = name;
+  $("grid").innerHTML = `<p class="empty">Loading pictures…</p>`;
+  try {
+    await reloadEditor();
+  } catch (error) {
+    toast(error.message);
+    showLibrary();
+  }
+}
+async function loadShelf() {
+  const data = await api("/api/datasets");
+  const previous = new Map(datasets.map((item) => [item.name, item]));
+  datasets = data.datasets.map((item) => {
+    const old = previous.get(item.name) || {};
+    return { ...item, shots: old.shots || [], kind: old.kind || "person", floor: old.floor ?? 0.1, trigger: old.trigger || "" };
+  });
+  selected = new Set([...selected].filter((name) => datasets.some((item) => item.name === name)));
+  renderCards();
+}
+function pollTool(kind, job, label) {
+  clearInterval(toolTimer);
+  const tick = async () => {
+    try {
+      const status = await api(`/api/datasets/jobs/${kind}`);
+      const maskStatus = kind === "masks" ? $("mask-status") : null;
+      if (maskStatus) maskStatus.textContent = status.message || "Working…";
+      const audioStatus = kind === "audio" ? $("audio-status") : null;
+      if (audioStatus) audioStatus.textContent = status.message || "Working…";
+      if (status.state === "running") return;
+      clearInterval(toolTimer);
+      toolTimer = null;
+      if (status.state === "error") toast(status.message || "The dataset tool failed.");
+      else log(`${label}: ${status.message || "done"}`);
+      await loadShelf();
+      if (editorName) await reloadEditor();
+    } catch (error) {
+      clearInterval(toolTimer);
+      toolTimer = null;
+      toast(error.message);
+    }
+  };
+  if (job.state !== "running") { tick(); return; }
+  toolTimer = setInterval(tick, 800);
+}
+async function runCaptions(onlyMissing, stems) {
+  const d = datasetByName(editorName);
+  const model = captioner();
+  if (!d) return;
+  if (!model.available) { toast(model.detail || `${model.label} is not built yet.`); return; }
+  try {
+    const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/captions`, {
+      method: "POST",
+      body: {
+        model: model.id,
+        task: $("caption-task").value,
+        only_missing: onlyMissing,
+        stems,
+        trigger: captionSettings.trigger,
+        max_tokens: captionSettings.maxTokens,
+        append: captionSettings.append,
+        static: false,
+      },
+    });
+    toast(`${model.label} is captioning.`);
+    pollTool("captions", job, `${model.label}`);
+  } catch (error) {
+    toast(error.message);
+  }
+}
+let settleConfirm = null;
+function confirmAction(title, message, okLabel) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (accepted) => {
+      if (settled) return;
+      settled = true;
+      settleConfirm = null;
+      closeModal();
+      resolve(accepted);
+    };
+    settleConfirm = () => finish(false);
+    openModal(`<h2>${esc(title)}</h2>
+      <p class="note">${esc(message)}</p>
+      <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="primary danger" id="modal-ok" type="button">${esc(okLabel)}</button></div>`, "compact");
+    $("modal-close").onclick = () => finish(false);
+    $("modal-ok").onclick = () => finish(true);
+  });
+}
+function openModal(html, kind) {
+  $("modal-card").classList.remove("compact", "sheet");
+  if (kind === true) kind = "compact";
+  if (kind) $("modal-card").classList.add(kind);
+  $("modal-card").innerHTML = html;
+  $("modal").hidden = false;
+}
+function closeModal() {
+  $("modal").hidden = true;
+  $("modal-card").classList.remove("compact", "sheet");
+  $("modal-card").innerHTML = "";
+}
+
+function renderSettings() {
+  const families = Object.keys(FAMILIES).map((name) => {
+    const open = openFamily === name;
+    const models = FAMILIES[name].map((id) => {
+      const text = modelStatus[id];
+      return `<div class="model-block"><div class="model-row"><span style="flex:1">${esc(NAMES[id])}</span><span class="${statusClass(text)}">${esc(text)}</span><button class="tool-btn mini" type="button" data-download="${id}">Auto-download</button></div>${open ? componentRows(id) : ""}</div>`;
+    }).join("");
+    const presets = PRESETS[name] || [];
+    const presetSelect = `<label class="field" style="margin:0 0 8px 22px">Preferred preset<select data-preferred="${esc(name)}">${["--------", ...presets.map((p) => p.name)].map((n) => `<option ${n === (preferred[name] || "--------") ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`;
+    return `<div class="family"><button type="button" data-family="${esc(name)}">${open ? "▼" : "▶"}  ${esc(name)}</button>${open ? presetSelect + models : ""}</div>`;
+  }).join("");
+  openModal(`<h2>Settings</h2>
+    <div class="tabs">
+      <button type="button" data-tab="general" class="${settingsTab === "general" ? "on" : ""}">General</button>
+      <button type="button" data-tab="models" class="${settingsTab === "models" ? "on" : ""}">Models</button>
+    </div>
+    <div ${settingsTab === "general" ? "" : "hidden"}>
+      <div class="block"><h3>Trainers</h3>
+        <label class="field">Trainers root<span class="path-row"><input id="trainers-root" value="${esc(general.trainers_root || "")}" spellcheck="false"><button class="tool-btn" type="button" data-browse-dir="trainers-root">Browse</button></span></label>
+        <label class="field">Musubi<span class="path-row"><input id="musubi-dir" value="${esc(general.musubi_main_dir || "")}" spellcheck="false"><button class="tool-btn" type="button" data-browse-dir="musubi-dir">Browse</button><button class="tool-btn" type="button" data-update="musubi">Update</button></span></label>
+        <p class="hint">Used for FLUX.2, Krea2, LTX, MiniMax, Qwen-Image, Wan, and Z-Image. Update runs git pull in this checkout.</p>
+        <label class="field">sd-scripts<span class="path-row"><input id="sd-scripts-dir" value="${esc(general.sd_scripts_dir || "")}" spellcheck="false"><button class="tool-btn" type="button" data-browse-dir="sd-scripts-dir">Browse</button><button class="tool-btn" type="button" data-update="sd-scripts">Update</button></span></label>
+        <p class="hint">Used for SDXL, Pony, Illustrious, and MOSS-Image.</p>
+      </div>
+      <div class="block"><h3>Captions</h3>
+        <label class="field">Default caption keyword<input id="caption-keyword" value="${esc(general.caption_keyword || "")}"></label>
+        <p class="hint">Leave blank to create empty .txt captions.</p>
+      </div>
+      <div class="block"><h3>Training defaults</h3>
+        <label class="field">Save every N steps<input id="save-every" type="number" min="1" value="${esc(general.save_every || "250")}"></label>
+      </div>
+      <div class="block"><h3>Logging</h3>
+        <label class="check"><input id="tb-enable" type="checkbox" ${general.tensorboard ? "checked" : ""}> Enable TensorBoard</label>
+        <label class="field">Tracker name<input id="tb-tracker" value="${esc(general.tracker || "")}"></label>
+        <label class="check"><input id="tb-stream" type="checkbox" ${general.stream_log ? "checked" : ""}> Show full training output in the log</label>
+        <label class="check"><input id="tb-background" type="checkbox" ${general.tensorboard_background ? "checked" : ""}> Keep TensorBoard running in the background</label>
+        <button class="tool-btn" id="tb-open" type="button">Open TensorBoard</button>
+        <p class="hint">The loss chart on the run card stays. TensorBoard reads the job logs on this computer.</p>
+      </div>
+    </div>
+    <div ${settingsTab === "models" ? "" : "hidden"}>
+      <div class="stack">
+        <label class="field">Download location<select id="download-location">${downloadLocations.map((place) => `<option ${place === downloadLocation ? "selected" : ""}>${esc(place)}</option>`).join("")}</select></label>
+        <label class="field">Hugging Face token<input id="hf-token" type="password" value="${esc(general.hf_token || "")}" autocomplete="off"></label>
+      </div>
+      <div class="form-grid" style="grid-template-columns:160px 1fr auto auto;margin-top:8px">
+        <span>ComfyUI models path</span>
+        <input id="comfy-path" value="${esc(comfyPath)}">
+        <button class="tool-btn" type="button" id="comfy-browse">Browse…</button>
+        <button class="primary mini" type="button" id="comfy-scan">Scan for models</button>
+      </div>
+      <p class="hint">Open a family to set the file for each part of the model. Scan looks in Models, the Hugging Face cache, and the ComfyUI folder.</p>
+      <div class="block" style="padding:4px 8px">${families}</div>
+    </div>
+    <div class="modal-actions">
+      <button class="tool-btn" type="button" id="modal-cancel" style="margin-right:auto">Reset settings</button>
+      <button class="tool-btn" type="button" id="modal-close">Cancel</button>
+      <button class="primary" type="button" id="modal-ok">Save</button>
+    </div>`);
+  $("modal-card").querySelectorAll("[data-tab]").forEach((button) => {
+    button.onclick = () => { settingsTab = button.dataset.tab; renderSettings(); };
+  });
+  $("modal-card").querySelectorAll("[data-family]").forEach((button) => {
+    button.onclick = () => { openFamily = openFamily === button.dataset.family ? "" : button.dataset.family; renderSettings(); };
+  });
+  $("modal-card").querySelectorAll("[data-preferred]").forEach((select) => {
+    select.onchange = () => {
+      const value = select.value;
+      if (value === "--------") delete preferred[select.dataset.preferred];
+      else preferred[select.dataset.preferred] = value;
+    };
+  });
+  $("modal-card").querySelectorAll("[data-download]").forEach((button) => {
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        const result = await api("/api/models/download", { method: "POST", body: { model: button.dataset.download } });
+        applyModelSettings(await api("/api/model-settings"));
+        const count = (result.downloaded || []).length;
+        toast(count ? `Downloaded ${count} file${count === 1 ? "" : "s"}.` : "Those files are already on disk.");
+        renderSettings();
+      } catch (error) { toast(error.message); button.disabled = false; }
+    };
+  });
+  $("modal-card").querySelectorAll("[data-update]").forEach((button) => {
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        const result = await api("/api/trainers/update", { method: "POST", body: { which: button.dataset.update } });
+        toast(result.output || "Updated.");
+      } catch (error) { toast(error.message); }
+      button.disabled = false;
+    };
+  });
+  $("modal-card").querySelectorAll("[data-browse-dir]").forEach((button) => {
+    button.onclick = () => openPicker({ kind: "dir", input: $(button.dataset.browseDir) });
+  });
+  const openBoard = $("tb-open");
+  if (openBoard) openBoard.onclick = async () => {
+    try {
+      const result = await api("/api/tensorboard", { method: "POST", body: {} });
+      window.open(result.url, "_blank", "noopener");
+    } catch (error) { toast(error.message); }
+  };
+  $("modal-card").querySelectorAll("[data-model-path]").forEach((input) => {
+    input.oninput = () => {
+      const id = input.dataset.modelPath;
+      const component = input.dataset.comp;
+      const value = input.value.trim();
+      modelPaths[id] = { ...(modelPaths[id] || {}) };
+      if (value) modelPaths[id][component] = value;
+      else delete modelPaths[id][component];
+    };
+  });
+  $("modal-card").querySelectorAll("[data-browse-model]").forEach((button) => {
+    button.onclick = () => {
+      const row = button.closest(".comp-row");
+      openPicker({ kind: "file", input: row.querySelector("[data-model-path]") });
+    };
+  });
+  const location = $("download-location");
+  if (location) location.onchange = () => { downloadLocation = location.value; };
+  const comfy = $("comfy-path");
+  if (comfy) comfy.oninput = () => { comfyPath = comfy.value.trim(); };
+  const browse = $("comfy-browse");
+  if (browse) browse.onclick = () => openPicker({ kind: "dir", input: comfy });
+  const scan = $("comfy-scan");
+  if (scan) scan.onclick = async () => {
+    comfyPath = $("comfy-path").value.trim();
+    scan.disabled = true;
+    try {
+      const result = await api("/api/model-settings/scan", { method: "POST", body: { comfy_path: comfyPath, paths: modelPaths } });
+      applyModelSettings(result);
+      const count = result.found_count || 0;
+      toast(count ? `Found ${count} file${count === 1 ? "" : "s"}. Save to keep them.` : "No new files found.");
+      renderSettings();
+    } catch (error) {
+      toast(error.message);
+      scan.disabled = false;
+    }
+  };
+  $("modal-close").onclick = closeModal;
+  $("modal-cancel").onclick = async () => {
+    try { applyModelSettings(await api("/api/model-settings")); renderSettings(); toast("Reloaded the saved settings."); }
+    catch (error) { toast(error.message); }
+  };
+  $("modal-ok").onclick = async () => {
+    if ($("comfy-path")) comfyPath = $("comfy-path").value.trim();
+    if ($("download-location")) downloadLocation = $("download-location").value;
+    const next = {
+      trainers_root: ($("trainers-root") && $("trainers-root").value.trim()) || general.trainers_root || "",
+      musubi_main_dir: ($("musubi-dir") && $("musubi-dir").value.trim()) || general.musubi_main_dir || "",
+      sd_scripts_dir: ($("sd-scripts-dir") && $("sd-scripts-dir").value.trim()) || general.sd_scripts_dir || "",
+      hf_token: ($("hf-token") && $("hf-token").value.trim()) || "",
+      caption_keyword: ($("caption-keyword") && $("caption-keyword").value) || "",
+      save_every: ($("save-every") && $("save-every").value) || general.save_every || "250",
+      tensorboard: Boolean($("tb-enable") && $("tb-enable").checked),
+      tracker: ($("tb-tracker") && $("tb-tracker").value.trim()) || "",
+      stream_log: Boolean($("tb-stream") && $("tb-stream").checked),
+      tensorboard_background: Boolean($("tb-background") && $("tb-background").checked),
+      preferred: { ...preferred },
+    };
+    if (!modelSettingsLoaded) { closeModal(); return; }
+    try {
+      applyModelSettings(await api("/api/model-settings", {
+        method: "POST",
+        body: { comfy_path: comfyPath, download_location: downloadLocation, paths: modelPaths, general: next },
+      }));
+      closeModal();
+      toast("Settings saved.");
+    } catch (error) { toast(error.message); }
+  };
+}
+
+function epochs(images, steps, repeats, batch, accum) {
+  const eff = Math.max(1, batch * (accum || 1));
+  const per = Math.max(1, images * Math.max(1, repeats) / eff);
+  return { per, epochs: steps / per, eff };
+}
+
+let savedPresets = [];
+function savedPreset(family, name) {
+  return savedPresets.find((item) => item.family === family && item.name === name) || null;
+}
+function presetFromSaved(record) {
+  const values = record.values || {};
+  const on = (key) => values[key] === "1";
+  const ltxMode = values.ltx_mode === "audio" ? "Audio Training" : "Image Training";
+  const built = preset(record.name, values.optimizer_type || "adamw8bit", values.learning_rate || "1e-4", Number(values.train_steps) || 1000, Number(values.network_dim) || 32, Number(values.network_alpha) || 32, {
+    save: Number(values.save_every_n_steps) || 250,
+    scheduler: values.lr_scheduler || "constant",
+    warmup: Number(values.lr_warmup_steps) || 0,
+    repeats: Number(values.global_repeats) || 1,
+    fp8: on("enable_fp8"),
+    compile: on("enable_compile"),
+    gradckpt: on("enable_grad_ckpt"),
+    res: Number(values.resolution) || 1024,
+    blocks: Number(values.blocks_to_swap) || 0,
+    sampling: values.timestep_sampling || "sigma",
+    weighting: values.weighting_scheme || "none",
+    shift: values.discrete_flow_shift || "",
+    ltxMode,
+  });
+  built.saved = true;
+  built.batch = Number(values.batch_size) || 1;
+  built.workers = Number(values.max_data_loader_n_workers) || built.workers;
+  built.tf32 = on("enable_tf32");
+  built.cudnn = on("enable_cudnn");
+  built.cpu = on("enable_gc");
+  built.network = values.network_type === "lokr" ? "lokr" : "lora";
+  built.optimizerArgs = values.optimizer_args || "";
+  built.lokr = values.lokr_factor || "-1";
+  built.accum = Number(values.gradient_accumulation_steps) || 1;
+  built.ltxTarget = values.ltx_lora_target_preset || (ltxMode === "Audio Training" ? "audio" : "t2v");
+  built.firstFrame = values.ltx_first_frame_conditioning_p || "0.5";
+  built.gemma = values.ltx_gemma_load_in_4bit !== "0";
+  built.prompts = values.krea2_sample_prompts || "";
+  built.everyEpochs = values.krea2_sample_every_n_epochs || "";
+  built.sampleFirst = on("krea2_sample_at_first");
+  built.guidance = values.krea2_guidance_scale || "1.0";
+  built.turbo = values.krea2_turbo_mode || "raw";
+  built.turboCache = on("krea2_turbo_dit_cache");
+  built.turboPath = values.krea2_turbo_lora_path || "";
+  built.turboMult = values.krea2_turbo_lora_multiplier || "1.0";
+  built.unet = values.sd_unet_lr || "";
+  built.textLr = values.sd_text_encoder_lr || "";
+  return built;
+}
+async function openJob() {
+  const names = [...selected];
+  if (!names.length) { toast("Select one or more datasets first."); return; }
+  const jobNames = [...names];
+  try {
+    savedPresets = (await api("/api/job-presets")).presets || [];
+  } catch (error) {
+    savedPresets = [];
+  }
+  try {
+    const machine = await api("/api/machine");
+    const total = machine.gpu && machine.gpu.vram ? machine.gpu.vram[1] : 0;
+    gpuGb = total ? total / (1024 ** 3) : 0;
+  } catch (error) {
+    gpuGb = 0;
+  }
+  let model = "sdxl";
+  let multi = jobNames.length > 1;
+  let network = "lora";
+  const sections = { training: false, advanced: false, flags: false, datasets: true, specific: false, masks: false };
+  const draw = () => {
+    const family = familyOf(model);
+    const chosen = jobNames.map(datasetByName).filter(Boolean);
+    const list = profilesFor(model);
+    const savedNames = savedPresets.filter((item) => item.family === family).map((item) => item.name);
+    const optionNames = [OPTIMIZE, ...list.map((item) => item.name)];
+    savedNames.forEach((name) => { if (!optionNames.includes(name)) optionNames.push(name); });
+    if (!draw.presetName || !optionNames.includes(draw.presetName)) draw.presetName = OPTIMIZE;
+    const saved = savedPreset(family, draw.presetName);
+    const current = list.find((item) => item.name === draw.presetName) || null;
+    const p = draw.presetName === OPTIMIZE ? optimizePreset(model, chosen.reduce((sum, d) => sum + d.images, 0), gpuGb) : saved ? presetFromSaved(saved) : (current || preset("Custom", "adamw8bit", "1e-4", 3000, 32, 32));
+    if (saved) network = p.network;
+    const locked = p.saved || p.optimized;
+    const gradOn = locked ? !!p.gradckpt : true;
+    const tfOn = locked ? p.tf32 !== false : true;
+    const cudnnOn = locked ? p.cudnn !== false : true;
+    const cpuOn = locked ? !!p.cpu : false;
+    const supported = SD_SCRIPTS.has(model);
+    const moss = model === "moss-image";
+    const scripts = supported;
+    const swap = ["LTX", "Krea2", "MiniMax", "MOSS-Image"].includes(family);
+    const sampling = ["LTX", "Krea2", "MOSS-Image"].includes(family);
+    const missing = chosen.filter((d) => !d.images || d.masks < d.images);
+    const covered = chosen.reduce((sum, d) => sum + d.masks, 0);
+    const items = chosen.reduce((sum, d) => sum + d.images, 0);
+    const repeated = items * p.repeats;
+    const est = epochs(items, p.steps, p.repeats, p.batch, 1);
+    const summary = `${p.optimizer} · ${p.steps} steps · lr ${p.lr} · dim ${p.dim}/${p.alpha} · ${p.res}px`;
+    const resChoices = family === "LTX" && p.ltxMode === "Audio Training" ? [64] : family === "LTX" ? [1280, 1920] : [256, 512, 768, 1024, 1280];
+    const specific = family === "LTX"
+      ? disclosure("specific", "LTX", p.ltxMode, `<div class="stack">
+          <label class="field">LTX mode<select><option ${p.ltxMode === "Image Training" ? "selected" : ""}>Image Training</option><option ${p.ltxMode === "Audio Training" ? "selected" : ""}>Audio Training</option></select></label>
+          <label class="field">LoRA target preset<select>${(p.ltxMode === "Audio Training" ? ["audio"] : ["t2v", "v2v", "video_sa", "video_sa_ff", "video_sa_ca_ff", "full", "lycoris"]).map((name) => `<option ${name === (p.ltxTarget || (p.ltxMode === "Audio Training" ? "audio" : "t2v")) ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+          <label class="field">First-frame conditioning p<input value="${esc(p.firstFrame || "0.5")}"></label>
+          <label class="check"><input type="checkbox" ${p.gemma === false ? "" : "checked"}> Gemma load in 4-bit</label>
+        </div>`)
+      : family === "Krea2"
+      ? disclosure("specific", "Krea 2", `shift ${p.shift || 2.5}`, `<div class="stack">
+          <label class="field">Weighting scheme<select><option>none</option><option>sigma_sqrt</option><option>logit_normal</option><option>mode</option><option>cosmap</option></select></label>
+          <label class="field">Discrete flow shift<input value="${p.shift || 2.5}"></label>
+          <label class="field">Sample prompts<input value="${esc(p.prompts || "")}" placeholder="prompts.txt"></label>
+          <label class="field">Every N epochs<input value="${esc(p.everyEpochs || "")}" placeholder="blank skips sampling"></label>
+          <label class="check"><input type="checkbox" ${p.sampleFirst ? "checked" : ""}> Sample at first</label>
+          <label class="field">Guidance scale<input value="${esc(p.guidance || "1.0")}"></label>
+          <label class="field">Turbo sampling<select>${["raw", "turbo_dit", "turbo_lora"].map((name) => `<option ${name === (p.turbo || "raw") ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+          <label class="check"><input type="checkbox" ${p.turboCache ? "checked" : ""}> Cache Turbo DiT in CPU RAM</label>
+          <label class="field">Turbo LoRA path<input value="${esc(p.turboPath || "")}" placeholder="turbo lora .safetensors"></label>
+          <label class="field">Turbo LoRA multiplier<input value="${esc(p.turboMult || "1.0")}"></label>
+        </div>`)
+      : moss
+      ? disclosure("specific", "MOSS-Image", `${p.weighting}, shift ${p.shift}`, `<div class="stack">
+          <label class="field">Weighting scheme<select>${["logit_normal", "none", "sigma_sqrt", "mode", "cosmap"].map((name) => `<option ${name === p.weighting ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+          <label class="field">Discrete flow shift<input value="${p.shift}"></label>
+          <label class="field">U-Net LR override<input value="${esc(p.unet || "")}" placeholder="optional"></label>
+        </div>`)
+      : scripts
+      ? disclosure("specific", "sd-scripts", "U-Net and text encoder LR", `<div class="stack">
+          <label class="field">U-Net LR override<input value="${esc(p.unet || "")}" placeholder="optional"></label>
+          <label class="field">Text Encoder LR override<input value="${esc(p.textLr || "")}" placeholder="optional"></label>
+        </div>`)
+      : "";
+    const flags = moss
+      ? `<label class="check"><input type="checkbox" ${p.compile ? "checked" : ""}> Enable Torch Compile</label>
+         <label class="check"><input type="checkbox" ${gradOn ? "checked" : ""}> Enable Gradient Checkpointing (Low VRAM, Slower)</label>
+         <label class="check"><input type="checkbox" ${cpuOn ? "checked" : ""}> Enable CPU offload for checkpointing</label>
+         <label class="check"><input type="checkbox" ${tfOn ? "checked" : ""}> Enable Allow TF32</label>
+         <label class="check"><input type="checkbox" ${cudnnOn ? "checked" : ""}> Enable cuDNN benchmark</label>`
+      : scripts
+      ? `<label class="check"><input type="checkbox" ${p.compile ? "checked" : ""}> Enable Torch Compile</label>
+         <label class="check"><input type="checkbox" ${p.fp8 ? "checked" : ""}> Enable FP8 (Low VRAM)</label>
+         <label class="check"><input type="checkbox" ${gradOn ? "checked" : ""}> Enable Gradient Checkpointing (Low VRAM, Slower)</label>
+         <label class="check"><input type="checkbox" ${cpuOn ? "checked" : ""}> Enable CPU offload for checkpointing</label>`
+      : `<label class="check"><input type="checkbox" ${p.compile ? "checked" : ""}> Enable Torch Compile</label>
+         <label class="check"><input type="checkbox" ${p.fp8 ? "checked" : ""}> Enable FP8 (Low VRAM)</label>
+         <label class="check"><input type="checkbox" ${tfOn ? "checked" : ""}> Enable Allow TF32</label>
+         <label class="check"><input type="checkbox" ${cpuOn ? "checked" : ""}> Enable CPU offload for checkpointing</label>
+         <label class="check"><input type="checkbox" ${cudnnOn ? "checked" : ""}> Enable cuDNN benchmark</label>`;
+    openModal(`<h2>Create job</h2>
+      <div class="stack">
+        <label class="field">LoRA name<input id="job-name" value="${esc(multi ? "" : (jobNames[0] || "job") + "_" + (SUFFIX[model] || family))}" ${multi ? "disabled" : ""} placeholder="${multi ? "Named from each dataset" : ""}"></label>
+        <label class="field">Model${modelPicker(model)}</label>
+        <label class="field">Network<select id="job-network"><option ${network === "lora" ? "selected" : ""}>lora</option><option ${network === "lokr" ? "selected" : ""}>lokr</option></select></label>
+      </div>
+      <label class="multi ${multi ? "" : "off"}"><input id="job-multi" type="checkbox" ${multi ? "checked" : ""}> Create 1 job per dataset</label>
+      <p class="note" style="margin-top:0">${multi ? `${chosen.length} jobs, one per dataset: ${esc(jobNames.join(", "))}.` : `One job using ${esc(jobNames.join(", "))}.`}</p>
+      <label class="field">Preset<select id="job-preset">${optionNames.map((name) => `<option ${name === p.name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>
+      ${p.optimized ? `<p class="hint">${gpuGb ? `${gpuGb.toFixed(0)} GB GPU` : "GPU size unknown"} · ${items} image${items === 1 ? "" : "s"}. Steps, repeats, FP8, and block swap follow that.</p>` : ""}
+      <div class="preset-actions">
+        <input id="preset-name" placeholder="Preset name" value="${esc(saved ? p.name : "")}">
+        <button class="tool-btn" id="preset-save" type="button">Save preset</button>
+        <button class="tool-btn" id="preset-delete" type="button" ${saved ? "" : "disabled"}>Delete</button>
+      </div>
+      <p class="preset-line">${esc(summary)}</p>
+      ${disclosure("training", "Training settings", summary, `<div class="stack">
+        <label class="field">Optimizer<select>${OPTIMIZERS.map((name) => `<option ${name === p.optimizer ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+        <label class="field">Training steps<input value="${p.steps}"></label>
+        <label class="field">Learning rate<input value="${esc(p.lr)}"></label>
+        <label class="field">Network dim<input value="${p.dim}"></label>
+        <label class="field">Save every N steps<input value="${p.save}"></label>
+        <label class="field">Network alpha<input value="${p.alpha}"></label>
+        <label class="field">Optimizer args<input value="${esc(p.optimizerArgs || "")}" placeholder="key=value pairs"></label>
+      </div>`)}
+      ${disclosure("advanced", "Advanced", `${p.scheduler}, warmup ${p.warmup}, batch ${p.batch}${swap ? `, swap ${p.blocks}` : ""}`, `<div class="stack">
+        <label class="field">LR scheduler<select><option>${esc(p.scheduler)}</option><option>cosine</option><option>cosine_with_restarts</option><option>constant</option><option>constant_with_warmup</option><option>linear</option><option>polynomial</option></select></label>
+        <label class="field">LR warmup steps<input value="${p.warmup}"></label>
+        <label class="field">Grad accumulation<input value="${p.accum || 1}"></label>
+        <label class="field">Batch size<input value="${p.batch}"></label>
+        <label class="field">Data loader workers<input value="${p.workers}"></label>
+        <label class="field">Resolution<select>${resChoices.map((n) => `<option ${Number(n) === Number(p.res) ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+        ${network === "lokr" ? `<label class="field">LoKr factor<input value="${esc(p.lokr || "-1")}"></label>` : ""}
+        ${swap ? `<label class="field">Blocks to swap<input value="${p.blocks}"></label>` : ""}
+        ${sampling ? `<label class="field">Timestep sampling<select>${["sigma", "uniform", "sigmoid", "shift", "flux_shift", "flux2_shift", "krea2_shift", "qwen_shift", "logsnr", "shifted_logit_normal"].map((name) => `<option ${name === p.sampling ? "selected" : ""}>${name}</option>`).join("")}</select></label>` : ""}
+      </div>`)}
+      ${specific}
+      ${disclosure("flags", "Advanced flags", `${p.compile ? "compile" : "no compile"} · ${moss ? "no FP8" : p.fp8 ? "FP8" : "no FP8"}`, `<div>${flags}</div>`)}
+      ${disclosure("datasets", "Datasets", `${items} images · repeats ${p.repeats}`, `<div class="stack">
+        <label class="field">Repeats for every dataset<input id="repeats" value="${p.repeats}"></label>
+        ${chosen.map((d) => `<div class="dset-row"><span>${esc(d.name)}</span><span class="hint">${d.images} images</span><label class="field">Repeats<input class="ds-repeats" data-dataset="${esc(d.name)}" value="${p.repeats}"></label><button class="tool-btn" type="button" data-drop="${esc(d.name)}">Remove</button></div>`).join("")}
+        <div class="preset-actions">
+          <label class="field" style="flex:1">Add dataset<select id="job-add">${datasets.filter((item) => !jobNames.includes(item.name)).map((item) => `<option>${esc(item.name)}</option>`).join("") || `<option value="">All datasets are in this job</option>`}</select></label>
+          <button class="tool-btn" id="job-add-btn" type="button">Add</button>
+        </div>
+      </div>`)}
+      ${disclosure("masks", "Masked training", supported ? `${covered} of ${items} pictures have a mask` : "not used by this model", supported
+        ? `<label class="check"><input id="job-masked" type="checkbox" ${items && !missing.length ? "checked" : ""}> Train on the parts your masks show</label><p class="note">${missing.length ? esc(missing.map((d) => d.name).join(", ")) + " still need a mask. sd-scripts will not start a masked run until every photo has one." : "Every selected photo has a mask. The background weight is already in the PNG."}</p>`
+        : `<p class="note">This trainer reads the whole picture. Masks stay in the dataset folder for a later sd-scripts job.</p>`)}
+      <p class="hint" style="margin-top:8px">${multi
+        ? chosen.map((d) => `${d.name} ≈ ${epochs(d.images, p.steps, p.repeats, p.batch, 1).epochs.toFixed(1)} epochs`).join(" · ")
+        : `Est. epochs: ${est.epochs.toFixed(2)} (items: ${items}, repeated: ${repeated}, eff batch: ${p.batch}, steps/epoch: ${Math.round(est.per)})`}</p>
+      <div class="modal-actions">
+        <button class="tool-btn" type="button" id="modal-close">Cancel</button>
+        <button class="primary" type="button" id="modal-ok">${multi ? `Create ${chosen.length} jobs` : "Create job"}</button>
+      </div>`);
+    $("job-model-btn").onclick = () => { $("job-model-menu").hidden = !$("job-model-menu").hidden; };
+    $("job-model-menu").querySelectorAll("[data-model]").forEach((button) => {
+      button.onclick = () => {
+        model = button.dataset.model;
+        if (draw.presetName !== OPTIMIZE) draw.presetName = "";
+        draw();
+      };
+    });
+    $("job-network").onchange = () => { network = $("job-network").value; draw(); };
+    $("job-multi").onchange = () => { multi = $("job-multi").checked; draw(); };
+    $("job-preset").onchange = () => { draw.presetName = $("job-preset").value; draw(); };
+    const field = (label) => {
+      const node = [...$("modal-card").querySelectorAll("label.field")].find((el) => (el.childNodes[0] && el.childNodes[0].textContent || "").trim() === label);
+      const input = node && node.querySelector("input, select");
+      return input ? input.value.trim() : "";
+    };
+    const box = (label) => {
+      const node = [...$("modal-card").querySelectorAll("label.check")].find((el) => el.textContent.includes(label));
+      const input = node && node.querySelector("input");
+      return !!(input && input.checked);
+    };
+    $("preset-save").onclick = async () => {
+      const presetName = $("preset-name").value.trim();
+      if (!presetName) { toast("Name the preset first."); return; }
+      const exists = savedPreset(family, presetName);
+      if (exists && $("preset-save").dataset.confirm !== presetName) {
+        $("preset-save").dataset.confirm = presetName;
+        $("preset-save").textContent = "Overwrite";
+        return;
+      }
+      const values = {
+        network_type: network,
+        lokr_factor: field("LoKr factor") || "-1",
+        optimizer_type: field("Optimizer") || p.optimizer,
+        optimizer_args: field("Optimizer args"),
+        learning_rate: field("Learning rate") || p.lr,
+        train_steps: field("Training steps") || String(p.steps),
+        save_every_n_steps: field("Save every N steps") || String(p.save),
+        network_dim: field("Network dim") || String(p.dim),
+        network_alpha: field("Network alpha") || String(p.alpha),
+        resolution: field("Resolution") || String(p.res),
+        batch_size: field("Batch size") || String(p.batch),
+        max_data_loader_n_workers: field("Data loader workers") || String(p.workers),
+        lr_scheduler: field("LR scheduler") || p.scheduler,
+        lr_warmup_steps: field("LR warmup steps") || String(p.warmup),
+        gradient_accumulation_steps: field("Grad accumulation") || "1",
+        blocks_to_swap: field("Blocks to swap") || "0",
+        timestep_sampling: field("Timestep sampling") || p.sampling,
+        weighting_scheme: field("Weighting scheme") || p.weighting,
+        discrete_flow_shift: field("Discrete flow shift"),
+        krea2_sample_prompts: field("Sample prompts"),
+        krea2_sample_every_n_epochs: field("Every N epochs"),
+        krea2_sample_at_first: box("Sample at first") ? "1" : "0",
+        krea2_guidance_scale: field("Guidance scale") || "1.0",
+        krea2_turbo_mode: field("Turbo sampling") || "raw",
+        krea2_turbo_dit_cache: box("Cache Turbo DiT") ? "1" : "0",
+        krea2_turbo_lora_path: field("Turbo LoRA path"),
+        krea2_turbo_lora_multiplier: field("Turbo LoRA multiplier") || "1.0",
+        ltx_mode: (field("LTX mode") || p.ltxMode) === "Audio Training" ? "audio" : "video",
+        ltx_lora_target_preset: field("LoRA target preset") || p.ltxTarget || "t2v",
+        ltx_first_frame_conditioning_p: field("First-frame conditioning p") || "0.5",
+        ltx_gemma_load_in_4bit: box("Gemma load in 4-bit") ? "1" : "0",
+        sd_unet_lr: field("U-Net LR override"),
+        sd_text_encoder_lr: field("Text Encoder LR override"),
+        enable_compile: box("Torch Compile") ? "1" : "0",
+        enable_tf32: box("Allow TF32") ? "1" : "0",
+        enable_cudnn: box("cuDNN") ? "1" : "0",
+        enable_fp8: box("FP8") ? "1" : "0",
+        enable_gc: box("CPU offload") ? "1" : "0",
+        enable_grad_ckpt: box("Gradient Checkpointing") ? "1" : "0",
+        global_repeats: field("Repeats for every dataset") || String(p.repeats),
+      };
+      try {
+        await api("/api/job-presets", { method: "POST", body: { model, family, name: presetName, values } });
+        savedPresets = (await api("/api/job-presets")).presets || [];
+        draw.presetName = presetName;
+        toast(`Saved preset ${presetName}.`);
+        draw();
+      } catch (error) { toast(error.message); }
+    };
+    $("preset-delete").onclick = async () => {
+      if (!saved) { toast("Select a saved preset."); return; }
+      try {
+        await api(`/api/job-presets?family=${encodeURIComponent(family)}&name=${encodeURIComponent(saved.name)}`, { method: "DELETE" });
+        savedPresets = savedPresets.filter((item) => !(item.family === family && item.name === saved.name));
+        draw.presetName = "";
+        toast(`Deleted preset ${saved.name}.`);
+        draw();
+      } catch (error) { toast(error.message); }
+    };
+    $("job-add-btn").onclick = () => {
+      const pick = $("job-add").value;
+      if (!pick || jobNames.includes(pick)) return;
+      jobNames.push(pick);
+      if (jobNames.length > 1) multi = true;
+      draw();
+    };
+    $("modal-card").querySelectorAll("[data-drop]").forEach((button) => {
+      button.onclick = () => {
+        if (jobNames.length < 2) { toast("A job needs at least one dataset."); return; }
+        const index = jobNames.indexOf(button.dataset.drop);
+        if (index >= 0) jobNames.splice(index, 1);
+        if (jobNames.length < 2) multi = false;
+        draw();
+      };
+    });
+    $("modal-card").querySelectorAll("[data-section]").forEach((button) => {
+      button.onclick = () => { sections[button.dataset.section] = !sections[button.dataset.section]; draw(); };
+    });
+    const every = $("repeats");
+    if (every) every.oninput = () => {
+      $("modal-card").querySelectorAll(".ds-repeats").forEach((input) => { input.value = every.value; });
+    };
+    $("modal-close").onclick = closeModal;
+    $("modal-ok").onclick = async () => {
+      const masked = supported && $("job-masked") && $("job-masked").checked;
+      if (masked && missing.length) { toast("Make a mask for every photo before a masked job."); return; }
+      const shared = {
+        model, network, masked,
+        optimizer: field("Optimizer") || p.optimizer,
+        lr: field("Learning rate") || p.lr,
+        steps: Number(field("Training steps")) || p.steps,
+        dim: Number(field("Network dim")) || p.dim,
+        alpha: Number(field("Network alpha")) || p.alpha,
+        save: Number(field("Save every N steps")) || p.save,
+        scheduler: field("LR scheduler") || p.scheduler,
+        warmup: Number(field("LR warmup steps")) || 0,
+        batch: Number(field("Batch size")) || p.batch,
+        workers: Number(field("Data loader workers")) || p.workers,
+        res: Number(field("Resolution")) || p.res,
+        repeats: Number(field("Repeats for every dataset")) || p.repeats,
+        accum: Number(field("Grad accumulation")) || 1,
+        blocks: Number(field("Blocks to swap")) || 0,
+        sampling: field("Timestep sampling") || p.sampling,
+        weighting: field("Weighting scheme") || p.weighting,
+        shift: field("Discrete flow shift"),
+        lokr_factor: field("LoKr factor") || "-1",
+        optimizer_args: field("Optimizer args"),
+        ltx_first_frame_conditioning_p: field("First-frame conditioning p") || "0.5",
+        krea2_sample_prompts: field("Sample prompts"),
+        krea2_sample_every_n_epochs: field("Every N epochs"),
+        krea2_sample_at_first: box("Sample at first"),
+        krea2_guidance_scale: field("Guidance scale") || "1.0",
+        krea2_turbo_mode: field("Turbo sampling") || "raw",
+        krea2_turbo_dit_cache: box("Cache Turbo DiT"),
+        krea2_turbo_lora_path: field("Turbo LoRA path"),
+        krea2_turbo_lora_multiplier: field("Turbo LoRA multiplier") || "1.0",
+        ltx_mode: field("LTX mode") || p.ltxMode,
+        ltx_lora_target_preset: field("LoRA target preset") || (p.ltxMode === "Audio Training" ? "audio" : "t2v"),
+        unet_lr: field("U-Net LR override"),
+        text_encoder_lr: field("Text Encoder LR override"),
+        compile: box("Torch Compile"),
+        fp8: box("FP8"),
+        gradckpt: box("Gradient Checkpointing"),
+        cpu_offload: box("CPU offload"),
+        tf32: box("Allow TF32"),
+        cudnn: box("cuDNN"),
+      };
+      if ([...$("modal-card").querySelectorAll("label.check")].some((el) => el.textContent.includes("Gemma load in 4-bit"))) {
+        shared.ltx_gemma_load_in_4bit = box("Gemma load in 4-bit");
+      }
+      const repeatsFor = (datasetName) => {
+        const input = $("modal-card").querySelector(`[data-dataset="${CSS.escape(datasetName)}"]`);
+        return Number(input && input.value) || shared.repeats;
+      };
+      const built = multi
+        ? chosen.map((d) => ({ ...shared, name: `${d.name}_${SUFFIX[model] || family}`, datasets: [{ name: d.name, repeats: repeatsFor(d.name) }] }))
+        : [{ ...shared, name: $("job-name").value.trim() || `${jobNames[0]}_${SUFFIX[model] || family}`, datasets: jobNames.map((datasetName) => ({ name: datasetName, repeats: repeatsFor(datasetName) })) }];
+      try {
+        await api("/api/jobs", { method: "POST", body: { jobs: built } });
+        closeModal();
+        await loadJobs();
+        log(multi ? `Queued ${built.length} jobs, one per dataset.` : `Queued ${built[0].name} on ${jobNames.join(", ")}.`);
+      } catch (error) {
+        toast(error.message);
+      }
+    };
+  };
+  function disclosure(id, title, hint, body) {
+    const open = sections[id];
+    return `<div class="disc"><button type="button" data-section="${id}"><span>${open ? "▼" : "▶"}</span><strong>${title}</strong><span class="spacer"></span><span class="hint">${esc(hint)}</span></button><div class="body" ${open ? "" : "hidden"}>${body}</div></div>`;
+  }
+  draw();
+}
+
+const AUDIO_LANGUAGES = ["Auto", "English", "Chinese", "Japanese", "Korean", "German", "French", "Russian", "Portuguese", "Spanish", "Italian"];
+function audioBody(task, stems) {
+  const body = {
+    task,
+    language: $("audio-language") ? $("audio-language").value : "English",
+    stems: stems || [],
+  };
+  if (task === "split") {
+    body.split_min = Number($("split-min") && $("split-min").value) || 15;
+    body.split_max = Number($("split-max") && $("split-max").value) || 25;
+    body.silence_trim = Number($("split-silence") && $("split-silence").value) || 0;
+    body.discard_under = Number($("split-discard") && $("split-discard").value) || 0;
+  }
+  if (task === "trim") {
+    body.start = Number($("trim-start") && $("trim-start").value) || 0;
+    body.end = Number($("trim-end") && $("trim-end").value) || 0;
+    const clip = $("trim-clip");
+    body.stems = clip && clip.value ? [clip.value] : body.stems;
+  }
+  return body;
+}
+async function runAudio(task, stems) {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/audio`, {
+    method: "POST",
+    body: audioBody(task, stems),
+  });
+  const status = $("audio-status");
+  if (status) status.textContent = task === "revert" ? "Putting the originals back…" : "Working…";
+  pollTool("audio", job, d.name);
+}
+const AUDIO_TOOLS = [
+  ["fix", "Fix", "Run only the steps this clip needs, in order."],
+  ["split", "Auto-cut", "Split a long clip into phrases. The original stays."],
+  ["transcribe", "Transcribe", "Write a caption from the voice."],
+  ["extract", "Extract", "Pull the audio out of each video."],
+  ["normalize", "Normalize", "Set loudness to -16 LUFS."],
+  ["denoise", "Denoise", "Quiet a noisy pause."],
+  ["separate", "Remove music", "Lift the voice off a music bed."],
+];
+function chosenAudioTool() {
+  const picked = document.querySelector("#modal-card input[name='audio-tool']:checked");
+  return picked ? picked.value : "fix";
+}
+function openAudio(preferredTask, preferredStem) {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  const task = preferredTask || "fix";
+  const languages = AUDIO_LANGUAGES.map((name) => `<option ${name === "English" ? "selected" : ""}>${esc(name)}</option>`).join("");
+  const clips = (d.shots || []).map((shot) => `<option ${shot.stem === preferredStem ? "selected" : ""} value="${esc(shot.stem)}">${esc(shot.file)}</option>`).join("");
+  const tools = AUDIO_TOOLS.map(([id, label, note]) => `<label class="check"><input type="radio" name="audio-tool" value="${id}" ${id === task ? "checked" : ""}> <span><b>${label}</b><br><span class="hint">${note}</span></span></label>`).join("");
+  openModal(`<h2>Audio</h2>
+    <label class="field">Language<select id="audio-language">${languages}</select></label>
+    <label class="field">Clip<select id="audio-clip"><option value="">Every clip</option>${clips}</select></label>
+    <div class="tool-pick">${tools}</div>
+    <div id="audio-split-fields" hidden>
+      <label class="field">Minimum seconds<input id="split-min" type="number" min="1" step="0.5" value="15"></label>
+      <label class="field">Maximum seconds<input id="split-max" type="number" min="1" step="0.5" value="25"></label>
+      <label class="field">Silence gap that starts a new clip<input id="split-silence" type="number" min="0" step="0.1" value="1"></label>
+      <label class="field">Discard clips shorter than<input id="split-discard" type="number" min="0" step="0.1" value="1"></label>
+    </div>
+    <p class="note">Trim is on the clip. It shows the waveform, and you set the in and out points there. Revert puts the saved original back. The original stays saved.</p>
+    <p class="note" id="audio-status"></p>
+    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Close</button><button class="tool-btn" id="audio-revert" type="button">Revert</button><button class="tool-btn" id="audio-stop" type="button">Stop</button><button class="primary" id="audio-run" type="button">Run</button></div>`, "sheet");
+  const showTask = () => { $("audio-split-fields").hidden = chosenAudioTool() !== "split"; };
+  $("modal-card").querySelectorAll("input[name='audio-tool']").forEach((input) => { input.onchange = showTask; });
+  showTask();
+  $("modal-close").onclick = closeModal;
+  $("audio-run").onclick = async () => {
+    const clip = $("audio-clip").value;
+    try { await runAudio(chosenAudioTool(), clip ? [clip] : []); }
+    catch (error) { toast(error.message); }
+  };
+  $("audio-stop").onclick = async () => {
+    try { await api("/api/datasets/jobs/audio/cancel", { method: "POST", body: {} }); }
+    catch (error) { toast(error.message); }
+  };
+  $("audio-revert").onclick = async () => {
+    const clip = $("audio-clip").value;
+    const accepted = await confirmAction("Revert audio", clip ? `Put ${clip} back to the saved original?` : "Put every processed clip back to the saved original? The originals stay saved.", "Revert");
+    if (!accepted) { openAudio(task, preferredStem); return; }
+    try { await runAudio("revert", clip ? [clip] : []); openAudio("fix", preferredStem); }
+    catch (error) { toast(error.message); openAudio("fix", preferredStem); }
+  };
+}
+function formatSeconds(value) {
+  const total = Math.max(0, value);
+  const minutes = Math.floor(total / 60);
+  const seconds = (total - minutes * 60).toFixed(1).padStart(4, "0");
+  return `${minutes}:${seconds}`;
+}
+async function openTrim(stem) {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  const shot = (d.shots || []).find((item) => item.stem === stem);
+  if (!shot) return;
+  let wave;
+  try { wave = await api(`/api/datasets/${encodeURIComponent(d.name)}/wave/${encodeURIComponent(stem)}`); }
+  catch (error) { toast(error.message); return; }
+  const duration = Number(wave.duration) || 0;
+  openModal(`<h2>Trim ${esc(shot.file)}</h2>
+    <div class="wave"><canvas id="trim-wave" width="520" height="96"></canvas></div>
+    <div class="wave-readout"><span>In <b id="trim-in">0:00.0</b></span><span>Out <b id="trim-out">${formatSeconds(duration)}</b></span><span>Length <b id="trim-len">${formatSeconds(duration)}</b></span></div>
+    <audio id="trim-player" controls preload="auto" src="${esc(mediaUrl(d.name, shot.file))}"></audio>
+    <p class="note" id="audio-status"></p>
+    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="primary" id="trim-apply" type="button">Trim</button></div>`, "sheet");
+  const peaks = wave.peaks || [];
+  let start = 0;
+  let end = duration;
+  let drag = "";
+  const canvas = $("trim-wave");
+  const draw = () => {
+    const context = canvas.getContext("2d");
+    const width = canvas.width;
+    const height = canvas.height;
+    context.clearRect(0, 0, width, height);
+    context.fillStyle = "#8fceff";
+    peaks.forEach((peak, index) => {
+      const bar = Math.max(1, peak * (height - 8));
+      const x = (index / Math.max(1, peaks.length)) * width;
+      context.fillRect(x, (height - bar) / 2, Math.max(1, width / peaks.length - 1), bar);
+    });
+    const x0 = duration ? (start / duration) * width : 0;
+    const x1 = duration ? (end / duration) * width : width;
+    context.fillStyle = "rgba(0,0,0,0.55)";
+    context.fillRect(0, 0, x0, height);
+    context.fillRect(x1, 0, width - x1, height);
+    context.fillStyle = "#4c8dff";
+    context.fillRect(x0 - 1, 0, 2, height);
+    context.fillRect(x1 - 1, 0, 2, height);
+    $("trim-in").textContent = formatSeconds(start);
+    $("trim-out").textContent = formatSeconds(end);
+    $("trim-len").textContent = formatSeconds(end - start);
+  };
+  const at = (event) => {
+    const rect = canvas.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+    return ratio * duration;
+  };
+  canvas.onpointerdown = (event) => {
+    const point = at(event);
+    drag = Math.abs(point - start) <= Math.abs(point - end) ? "start" : "end";
+    canvas.setPointerCapture(event.pointerId);
+    canvas.onpointermove(event);
+  };
+  canvas.onpointermove = (event) => {
+    if (!drag) return;
+    const point = at(event);
+    if (drag === "start") start = Math.min(point, end - 0.05);
+    else end = Math.max(point, start + 0.05);
+    draw();
+  };
+  canvas.onpointerup = () => { drag = ""; };
+  draw();
+  $("modal-close").onclick = closeModal;
+  $("trim-apply").onclick = async () => {
+    try {
+      const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/audio`, {
+        method: "POST",
+        body: { task: "trim", stems: [stem], start, end, language: "English" },
+      });
+      const status = $("audio-status");
+      if (status) status.textContent = "Trimming…";
+      pollTool("audio", job, d.name);
+    } catch (error) { toast(error.message); }
+  };
+}
+function openCreateDataset() {
+  openModal(`<h2>Create dataset</h2>
+    <label class="field">Name<input id="new-name" type="text" autocomplete="off" spellcheck="false" placeholder="Ada"></label>
+    <label class="field">Type<select id="new-media"><option value="image">Images</option><option value="audio">Audio</option><option value="video">Video</option></select></label>
+    <p class="note">Letters, numbers, _ and -. The folder is created under Datasets.</p>
+    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="primary" id="modal-ok" type="button">Create</button></div>`, true);
+  const input = $("new-name");
+  input.focus();
+  input.addEventListener("keydown", (event) => { if (event.key === "Enter") $("modal-ok").click(); });
+  $("modal-close").onclick = closeModal;
+  $("modal-ok").onclick = async () => {
+    const name = $("new-name").value.trim();
+    try {
+      await api("/api/datasets", { method: "POST", body: { name, media: $("new-media").value } });
+      closeModal();
+      await loadShelf();
+      log(`Created Datasets/${name}/`);
+    } catch (error) {
+      toast(error.message);
+    }
+  };
+}
+
+async function openRestore() {
+  try {
+    archived = (await api("/api/archives")).datasets;
+  } catch (error) {
+    toast(error.message);
+    return;
+  }
+  if (!archived.length) { toast("No archived datasets."); return; }
+  openModal(`<h2>Restore datasets</h2>
+    <div class="pick-list">${archived.map((d) => `<label class="check"><input type="checkbox" class="restore-pick" value="${esc(d.name)}" checked> ${esc(d.name)} · ${countLabel(d)}</label>`).join("")}</div>
+    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="primary" id="modal-ok" type="button">Restore</button></div>`, "compact");
+  $("modal-close").onclick = closeModal;
+  $("modal-ok").onclick = async () => {
+    const names = [...document.querySelectorAll(".restore-pick:checked")].map((el) => el.value);
+    try {
+      await api("/api/datasets/restore", { method: "POST", body: { names } });
+      closeModal();
+      await loadShelf();
+      log(`Restored ${names.join(", ")}.`);
+    } catch (error) {
+      toast(error.message);
+    }
+  };
+}
+
+let lastCardClick = { name: "", at: 0 };
+$("cards").addEventListener("click", (event) => {
+  const edit = event.target.closest("[data-edit]");
+  if (edit) { openEditor(edit.dataset.edit); return; }
+  const hit = event.target.closest("[data-select]");
+  if (!hit) return;
+  const name = hit.dataset.select;
+  const now = Date.now();
+  if (lastCardClick.name === name && now - lastCardClick.at <= 400) {
+    lastCardClick = { name: "", at: 0 };
+    selected.delete(name);
+    renderCards();
+    openEditor(name);
+    return;
+  }
+  lastCardClick = { name, at: now };
+  if (selected.has(name)) selected.delete(name);
+  else selected.add(name);
+  renderCards();
+});
+$("grid").addEventListener("input", (event) => {
+  const box = event.target.closest("[data-cap]");
+  const d = datasetByName(editorName);
+  if (!box || !d || !d.shots) return;
+  d.shots[Number(box.dataset.cap)].caption = box.value;
+});
+$("grid").addEventListener("click", async (event) => {
+  const d = datasetByName(editorName);
+  if (!d || !d.shots) return;
+  const save = event.target.closest("[data-save]");
+  const recap = event.target.closest("[data-recap]");
+  const mask = event.target.closest("[data-mask]");
+  const revert = event.target.closest("[data-revert]");
+  const trim = event.target.closest("[data-trim]");
+  const clipTool = event.target.closest("[data-clip-tool]");
+  const remove = event.target.closest("[data-remove]");
+  try {
+    if (save) {
+      const shot = d.shots[Number(save.dataset.save)];
+      await api(`/api/datasets/${encodeURIComponent(d.name)}/images/${encodeURIComponent(shot.stem)}/caption`, { method: "PUT", body: { caption: shot.caption } });
+      toast(`Saved ${shot.stem}.txt`);
+      return;
+    }
+    if (recap) {
+      await runCaptions(false, [d.shots[Number(recap.dataset.recap)].stem]);
+      return;
+    }
+    if (trim) {
+      await openTrim(trim.dataset.trim);
+      return;
+    }
+    if (clipTool) {
+      await runAudio(clipTool.dataset.clipTool, [clipTool.dataset.stem]);
+      return;
+    }
+    if (mask) {
+      const shot = d.shots[Number(mask.dataset.mask)];
+      if (!shot.has_mask) { toast("No mask for this picture yet."); return; }
+      shot.show = !shot.show;
+      renderEditor();
+      return;
+    }
+    if (revert) {
+      const shot = d.shots[Number(revert.dataset.revert)];
+      const accepted = await confirmAction("Revert clip", `Put ${shot.file} back to the original saved before Fix? The original stays saved, so Fix can run again.`, "Revert");
+      if (!accepted) return;
+      await runAudio("revert", [shot.stem]);
+      return;
+    }
+    if (remove) {
+      const shot = d.shots[Number(remove.dataset.remove)];
+      const accepted = await confirmAction(isImageDataset(d) ? "Remove picture" : "Remove clip", isImageDataset(d) ? `Remove ${shot.file} from ${d.name}? This deletes the picture, its caption, and its mask.` : `Remove ${shot.file} from ${d.name}? This deletes the file and its caption.`, "Remove");
+      if (!accepted) return;
+      await api(`/api/datasets/${encodeURIComponent(d.name)}/images/${encodeURIComponent(shot.stem)}`, { method: "DELETE" });
+      await loadShelf();
+      await reloadEditor();
+    }
+  } catch (error) {
+    toast(error.message);
+  }
+});
+function readCaptionForm() {
+  if (!$("caption-model")) return;
+  const d = datasetByName(editorName);
+  captionerId = $("caption-model").value;
+  captionSettings = {
+    trigger: $("cap-trigger").value.trim(),
+    task: $("caption-task").value,
+    maxTokens: Math.max(16, Math.min(1024, Number($("cap-tokens").value) || 256)),
+    overwrite: $("cap-overwrite").checked,
+    append: $("cap-append").checked,
+  };
+  if (d) d.trigger = captionSettings.trigger;
+  rememberCaptions();
+}
+function rememberCaptions() {
+  clearTimeout(rememberCaptions.timer);
+  rememberCaptions.timer = setTimeout(() => {
+    api("/api/caption-settings", {
+      method: "POST",
+      body: {
+        model: captionerId,
+        task: captionSettings.task || "",
+        max_tokens: captionSettings.maxTokens,
+        overwrite: captionSettings.overwrite,
+        append: captionSettings.append,
+      },
+    }).catch(() => {});
+  }, 250);
+}
+function captionModelOptions() {
+  return captioners.map((item) => `<option value="${esc(item.id)}" ${item.id === captionerId ? "selected" : ""}>${esc(item.label)}</option>`).join("");
+}
+function openCaptions() {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  if (!captionSettings.trigger) captionSettings.trigger = d.trigger || "";
+  openModal(`<h2>Captions</h2>
+    <p class="note">${esc(d.name)}. The model stays loaded until you unload it, so the next picture is faster.</p>
+    <label class="field">Trigger word<input id="cap-trigger" type="text" value="${esc(captionSettings.trigger)}" placeholder="Put at the start of every caption"></label>
+    <label class="field" style="margin-top:8px">Model<select id="caption-model">${captionModelOptions()}</select></label>
+    <p class="hint" id="caption-model-hint"></p>
+    <label class="field">Task<select id="caption-task"></select></label>
+    <label class="field" style="margin-top:8px">Max tokens<input id="cap-tokens" type="number" min="16" max="1024" value="${captionSettings.maxTokens}"></label>
+    <p class="hint">How long a caption may be.</p>
+    <label class="check"><input id="cap-overwrite" type="checkbox" ${captionSettings.overwrite ? "checked" : ""}> Overwrite existing captions</label>
+    <p class="hint" style="margin:-4px 0 8px">Leave this off to caption only the pictures without one.</p>
+    <label class="check"><input id="cap-append" type="checkbox" ${captionSettings.append ? "checked" : ""}> Add as another line</label>
+    <div class="modal-actions">
+      <button class="primary" id="cap-run" type="button">Caption all</button>
+      <button class="tool-btn" id="cap-static" type="button">Trigger word only</button>
+      <button class="tool-btn" id="cap-stop" type="button">Stop</button>
+      <button class="tool-btn" id="cap-unload" type="button">Unload model</button>
+    </div>
+    <p class="note" id="cap-status">No model is running.</p>`, "sheet");
+  fillCaptionTasks(captionSettings.task);
+  const modelHint = $("caption-model-hint");
+  if (modelHint) modelHint.textContent = captioner().detail || "";
+  const keepChoice = () => { readCaptionForm(); };
+  $("caption-model").onchange = () => {
+    captionerId = $("caption-model").value;
+    fillCaptionTasks(captionSettings.task);
+    if (modelHint) modelHint.textContent = captioner().detail || "";
+    keepChoice();
+  };
+  $("caption-task").onchange = keepChoice;
+  $("cap-tokens").onchange = keepChoice;
+  $("cap-overwrite").onchange = keepChoice;
+  $("cap-append").onchange = keepChoice;
+  const status = $("cap-status");
+  const watch = setInterval(async () => {
+    if ($("modal").hidden) { clearInterval(watch); return; }
+    try {
+      const job = await api("/api/datasets/jobs/captions");
+      if (job.state === "running") status.textContent = `${job.message} (${job.done} of ${job.total})`;
+      else if (job.state === "error") status.textContent = job.message;
+      else if (job.message) status.textContent = job.message;
+    } catch (error) { /* keep the last status */ }
+  }, 800);
+  $("cap-run").onclick = async () => {
+    readCaptionForm();
+    try {
+      await runCaptions(!captionSettings.overwrite);
+      status.textContent = "Captioning…";
+    } catch (error) { toast(error.message); }
+  };
+  $("cap-static").onclick = async () => {
+    readCaptionForm();
+    if (!captionSettings.trigger) { toast("Enter a trigger word."); return; }
+    try {
+      await api(`/api/datasets/${encodeURIComponent(d.name)}/captions`, {
+        method: "POST",
+        body: { static: true, trigger: captionSettings.trigger, only_missing: !captionSettings.overwrite, model: captionerId, task: "Caption" },
+      });
+      status.textContent = "Writing the trigger word…";
+      pollTool("captions", { state: "running" }, "Trigger word");
+    } catch (error) { toast(error.message); }
+  };
+  $("cap-stop").onclick = async () => {
+    try { await api("/api/datasets/jobs/captions/cancel", { method: "POST", body: {} }); }
+    catch (error) { toast(error.message); }
+  };
+  $("cap-unload").onclick = async () => {
+    try {
+      await api("/api/captioners/unload", { method: "POST", body: {} });
+      status.textContent = "Model unloaded.";
+    } catch (error) { toast(error.message); }
+  };
+}
+function showTextPreview(result) {
+  const host = $("text-preview");
+  if (!result.changed) { host.innerHTML = `<p class="note">No captions would change.</p>`; return; }
+  host.innerHTML = `<p class="note">${result.changed} caption${result.changed === 1 ? "" : "s"} would change.</p>` + result.samples.map((sample) => `<article><b>${esc(sample.file)}</b><div class="before">${esc(sample.before)}</div><div>${esc(sample.after)}</div></article>`).join("");
+}
+async function previewText(write) {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  const body = {
+    find: $("text-find").value,
+    replacement: $("text-repl").value,
+    prefix: $("text-prefix").value,
+    suffix: $("text-suffix").value,
+    trigger: captionSettings.trigger || d.trigger || "",
+    ignore_case: true,
+    write,
+  };
+  if (!body.find && !body.prefix.trim() && !body.suffix.trim()) { toast("Enter text to find, or words to add."); return; }
+  try {
+    const result = await api(`/api/datasets/${encodeURIComponent(d.name)}/text`, { method: "POST", body });
+    showTextPreview(result);
+    if (write) {
+      await reloadEditor();
+      toast(result.changed ? `Updated ${result.changed} captions.` : "No captions changed.");
+    }
+  } catch (error) { toast(error.message); }
+}
+function openText() {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  openModal(`<h2>Edit captions</h2>
+    <p class="note">Across the .txt files in ${esc(d.name)}. Upper and lower case are ignored. Nothing is written until you apply it.</p>
+    <label class="field">Find<input id="text-find" type="text" autocomplete="off"></label>
+    <label class="field" style="margin-top:8px">Replace with<input id="text-repl" type="text" autocomplete="off"></label>
+    <div class="modal-actions"><button class="tool-btn" id="text-preview-replace" type="button">Preview</button><button class="primary" id="text-apply-replace" type="button">Replace in all captions</button></div>
+    <label class="field" style="margin-top:12px">Add to the start<input id="text-prefix" type="text" placeholder="after the trigger word"></label>
+    <label class="field" style="margin-top:8px">Add to the end<input id="text-suffix" type="text" placeholder="soft window light"></label>
+    <p class="hint">Added after the trigger word when a caption starts with it. A caption that already has the words is left as it is.</p>
+    <div class="modal-actions"><button class="tool-btn" id="text-preview-add" type="button">Preview</button><button class="primary" id="text-apply-add" type="button">Add to all captions</button></div>
+    <div class="text-preview" id="text-preview"></div>`, "sheet");
+  const clearOther = (keep) => {
+    if (keep !== "find") { $("text-find").value = ""; $("text-repl").value = ""; }
+    if (keep !== "add") { $("text-prefix").value = ""; $("text-suffix").value = ""; }
+  };
+  $("text-preview-replace").onclick = () => { clearOther("find"); previewText(false); };
+  $("text-apply-replace").onclick = () => { clearOther("find"); previewText(true); };
+  $("text-preview-add").onclick = () => { clearOther("add"); previewText(false); };
+  $("text-apply-add").onclick = () => { clearOther("add"); previewText(true); };
+}
+$("back").onclick = showLibrary;
+$("add-files").onclick = () => $("file-input").click();
+$("file-input").onchange = async () => {
+  const d = datasetByName(editorName);
+  const input = $("file-input");
+  if (!d || !input.files || !input.files.length) return;
+  const body = new FormData();
+  [...input.files].forEach((file) => body.append("files", file, file.name));
+  input.value = "";
+  try {
+    const response = await fetch(`/api/datasets/${encodeURIComponent(d.name)}/files`, { method: "POST", body });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || response.statusText);
+    const rejected = (payload.rejected || []).length;
+    toast(`Added ${(payload.saved || []).length}${rejected ? `, skipped ${rejected}` : ""}.`);
+    await reloadEditor(d.name);
+  } catch (error) {
+    toast(error.message);
+  }
+};
+$("open-captions").onclick = openCaptions;
+$("open-text").onclick = openText;
+async function openDuplicates() {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  const picked = new Set();
+  const drawGroups = (result) => {
+    const host = $("dupe-list");
+    const groups = result.groups || [];
+    $("dupe-note").textContent = groups.length
+      ? `${groups.length} duplicate group${groups.length === 1 ? "" : "s"} in ${result.scanned} pictures. The right column is selected. Move sends those files to ${d.name}/duplicate, which training skips.`
+      : `No duplicates in ${result.scanned} pictures.`;
+    host.innerHTML = groups.map((group) => {
+      const card = (file, selected) => `<button class="dupe-card${selected ? " selected" : ""}" type="button" data-dupe="${esc(file)}"><img src="${mediaUrl(d.name, file)}" alt=""><span>${esc(file)}</span></button>`;
+      return `<div class="dupe-pair"><div class="dupe-col"><div class="hint">Keep</div>${card(group.keep.file, picked.has(group.keep.file))}</div><div class="dupe-col"><div class="hint">Move</div>${group.copies.map((copy) => card(copy.file, picked.has(copy.file))).join("")}</div></div>`;
+    }).join("");
+    $("dupe-move").disabled = picked.size === 0;
+    host.querySelectorAll("[data-dupe]").forEach((button) => {
+      button.onclick = () => {
+        const file = button.dataset.dupe;
+        if (picked.has(file)) picked.delete(file);
+        else picked.add(file);
+        button.classList.toggle("selected", picked.has(file));
+        $("dupe-move").disabled = picked.size === 0;
+      };
+    });
+  };
+  openModal(`<h2>Duplicates</h2><p class="note" id="dupe-note">Checking ${esc(d.name)}…</p><div id="dupe-list"></div><div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="primary" id="dupe-move" type="button" disabled>Move selected</button></div>`, "sheet");
+  $("modal-close").onclick = closeModal;
+  $("dupe-move").onclick = async () => {
+    try {
+      const result = await api(`/api/datasets/${encodeURIComponent(d.name)}/duplicates/move`, { method: "POST", body: { files: [...picked] } });
+      closeModal();
+      await loadShelf();
+      await reloadEditor();
+      toast(`Moved ${result.moved.length} to ${d.name}/duplicate.`);
+    } catch (error) { toast(error.message); }
+  };
+  try {
+    const result = await api(`/api/datasets/${encodeURIComponent(d.name)}/duplicates`, { method: "POST", body: {} });
+    (result.groups || []).forEach((group) => group.copies.forEach((copy) => picked.add(copy.file)));
+    drawGroups(result);
+  } catch (error) {
+    $("dupe-note").textContent = error.message;
+  }
+}
+$("open-dupes").onclick = openDuplicates;
+function openMasks() {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  const kind = d.kind || "person";
+  const floor = Number(d.floor ?? 0.1);
+  const preview = (d.shots || []).filter((shot) => shot.has_mask).length;
+  const options = KINDS.map(([key, label]) => `<option value="${key}" ${key === kind ? "selected" : ""}>${esc(label)}</option>`).join("");
+  openModal(`<h2>Masks</h2>
+    <p class="note">${esc(d.name)}. White is the part training pays attention to. The grey is the background weight, saved in the PNG.</p>
+    <label class="field">What the mask shows<select id="mask-kind">${options}</select></label>
+    <label class="field" style="margin-top:8px">Background weight<input id="mask-floor" type="range" min="0" max="0.4" step="0.01" value="${floor}"></label>
+    <div class="floor-read"><span>How much of the background still counts.</span><strong id="mask-floor-label">${floor.toFixed(2)}</strong></div>
+    <label class="check"><input id="mask-overwrite" type="checkbox" ${d.overwrite ? "checked" : ""}> Replace masks already there</label>
+    <div class="modal-actions">
+      <button class="primary" id="mask-run" type="button">Make masks</button>
+      <button class="tool-btn" id="mask-stop" type="button">Stop</button>
+    </div>
+    <p class="note" id="mask-status">${preview} of ${d.images} can show a mask · ${d.masks} saved in masks/</p>`, "sheet");
+  $("mask-floor").oninput = () => {
+    const value = Number($("mask-floor").value);
+    d.floor = value;
+    $("mask-floor-label").textContent = value.toFixed(2);
+  };
+  $("mask-kind").onchange = () => { d.kind = $("mask-kind").value; };
+  $("mask-overwrite").onchange = () => { d.overwrite = $("mask-overwrite").checked; };
+  const status = $("mask-status");
+  const watch = setInterval(async () => {
+    if ($("modal").hidden) { clearInterval(watch); return; }
+    try {
+      const job = await api("/api/datasets/jobs/masks");
+      if (job.state === "running") status.textContent = job.message || "Working…";
+      else if (job.message && job.message !== "Idle") status.textContent = job.message;
+    } catch (error) { /* keep the last status */ }
+  }, 800);
+  $("mask-run").onclick = async () => {
+    d.kind = $("mask-kind").value;
+    d.floor = Number($("mask-floor").value);
+    d.overwrite = $("mask-overwrite").checked;
+    try { await makeMasks(d); }
+    catch (error) { toast(error.message); }
+  };
+  $("mask-stop").onclick = async () => {
+    try { await api("/api/datasets/jobs/masks/cancel", { method: "POST", body: {} }); }
+    catch (error) { toast(error.message); }
+  };
+}
+$("open-audio").onclick = openAudio;
+$("open-masks").onclick = openMasks;
+$("show-all-masks").onclick = () => {
+  const d = datasetByName(editorName);
+  if (!d || !d.shots) return;
+  const masked = d.shots.filter((shot) => shot.has_mask);
+  if (!masked.length) { toast("No masks in this dataset yet."); return; }
+  const show = masked.some((shot) => !shot.show);
+  masked.forEach((shot) => { shot.show = show; });
+  renderEditor();
+};
+function applyQueueHeight(px) {
+  const room = $("view-library").clientHeight;
+  const height = Math.max(180, Math.min(Math.max(180, room - 140), px));
+  $("queue").style.flexBasis = `${Math.round(height)}px`;
+  return height;
+}
+function bindQueueResize() {
+  const grip = $("queue-grip");
+  const saved = Number(localStorage.getItem("musubi.queueHeight"));
+  if (saved) applyQueueHeight(saved);
+  grip.onpointerdown = (event) => {
+    event.preventDefault();
+    grip.setPointerCapture(event.pointerId);
+    const startY = event.clientY;
+    const startH = $("queue").getBoundingClientRect().height;
+    grip.classList.add("dragging");
+    const move = (ev) => { applyQueueHeight(startH + (startY - ev.clientY)); };
+    const up = () => {
+      grip.classList.remove("dragging");
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", up);
+      try { localStorage.setItem("musubi.queueHeight", String(Math.round($("queue").getBoundingClientRect().height))); }
+      catch (error) { /* the height still applies for this visit */ }
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up);
+  };
+}
+bindQueueResize();
+$("select-all").onclick = () => {
+  if (selected.size === datasets.length) selected.clear();
+  else datasets.forEach((d) => selected.add(d.name));
+  renderCards();
+};
+$("archive").onclick = async () => {
+  if (!selected.size) { toast("Select datasets to archive."); return; }
+  const names = [...selected];
+  if (!confirm(`Move ${names.join(", ")} to Archives/Datasets?`)) return;
+  try {
+    await api("/api/datasets/archive", { method: "POST", body: { names } });
+    selected.clear();
+    await loadShelf();
+    log(`Archived ${names.join(", ")}.`);
+  } catch (error) {
+    toast(error.message);
+  }
+};
+$("restore").onclick = openRestore;
+$("create-dataset").onclick = openCreateDataset;
+$("refresh").onclick = async () => {
+  try { await loadShelf(); toast("Rescanned Datasets/."); }
+  catch (error) { toast(error.message); }
+};
+$("open-job").onclick = openJob;
+$("settings-open").onclick = async () => {
+  settingsTab = "general";
+  if (!modelSettingsLoaded) {
+    try { applyModelSettings(await api("/api/model-settings")); }
+    catch (error) { toast(error.message); }
+  }
+  renderSettings();
+};
+$("queue-refresh").onclick = async () => {
+  try { await loadJobs(); toast("Queue reread from Jobs/."); }
+  catch (error) { toast(error.message); }
+};
+$("archive-jobs").onclick = async () => {
+  try {
+    const result = await api("/api/jobs/archive", { method: "POST", body: {} });
+    await loadJobs();
+    if (result.archived && result.archived.length) log(`Archived ${result.archived.join(", ")}.`);
+  } catch (error) { toast(error.message); }
+};
+$("restore-jobs").onclick = () => openRestoreJobs().catch((error) => toast(error.message));
+$("queue-body").addEventListener("click", async (event) => {
+  const hold = event.target.closest("[data-hold]");
+  const stop = event.target.closest("[data-stop-job]");
+  const remove = event.target.closest("[data-delete-job]");
+  const merge = event.target.closest("[data-merge]");
+  try {
+    if (hold) {
+      await api("/api/jobs/hold", { method: "POST", body: { name: hold.dataset.hold, hold: hold.dataset.held !== "1" } });
+      await loadJobs();
+      return;
+    }
+    if (stop) {
+      await api("/api/jobs/stop-one", { method: "POST", body: { name: stop.dataset.stopJob } });
+      await loadJobs();
+      return;
+    }
+    if (remove) {
+      const name = remove.dataset.deleteJob;
+      if (!confirm(`Delete ${name} from the queue? The job folder is removed.`)) return;
+      await api("/api/jobs/delete", { method: "POST", body: { name } });
+      await loadJobs();
+      return;
+    }
+    if (merge) await openMerge(merge.dataset.merge);
+  } catch (error) { toast(error.message); }
+});
+$("start").onclick = async () => {
+  try {
+    if ($("start").classList.contains("running")) await api("/api/jobs/stop", { method: "POST", body: {} });
+    else { logCursor = 0; await api("/api/jobs/start", { method: "POST", body: {} }); }
+    await loadJobs();
+  } catch (error) { toast(error.message); }
+};
+$("modal").addEventListener("click", (event) => {
+  if (event.target !== $("modal")) return;
+  if (settleConfirm) settleConfirm();
+  else closeModal();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  if (!$("picker").hidden) { closePicker(); return; }
+  if (settleConfirm) { settleConfirm(); return; }
+  if (!$("modal").hidden) closeModal();
+});
+let pickerTarget = null;
+function closePicker() {
+  $("picker").hidden = true;
+  $("picker-card").innerHTML = "";
+  pickerTarget = null;
+}
+async function loadPicker(path) {
+  const weights = pickerTarget && pickerTarget.kind === "file";
+  const only = weights ? "&only=safetensors" : "";
+  const data = await api(`/api/browse?path=${encodeURIComponent(path || "")}${only}`);
+  const up = data.parent ? `<button type="button" data-picker-dir="${esc(data.parent)}">Up</button>` : "";
+  const join = (name) => `${data.path === "/" ? "" : data.path.replace(/\/$/, "")}/${name}`;
+  const folders = data.dirs.map((name) => `<button type="button" data-picker-dir="${esc(join(name))}">${esc(name)}</button>`).join("");
+  const shown = weights ? data.files.filter((name) => name.toLowerCase().endsWith(".safetensors")) : [];
+  const files = shown.map((name) => `<button type="button" data-picker-file="${esc(join(name))}">${esc(name)}</button>`).join("");
+  const empty = files || folders ? "" : `<p class="empty">${weights ? "No .safetensors files in this folder." : "This folder is empty."}</p>`;
+  const useFolder = pickerTarget && pickerTarget.kind === "dir"
+    ? `<button class="primary" id="picker-use" type="button">Use this folder</button>`
+    : "";
+  $("picker-card").innerHTML = `<h2>${weights ? "Choose a model" : "Choose a folder"}</h2>
+    <p class="picker-path">${esc(data.path)}</p>
+    ${weights ? `<p class="hint">Only .safetensors files are listed.</p>` : ""}
+    <div class="picker-list">${up}${folders}${files}${empty}</div>
+    <div class="modal-actions">${useFolder}<button class="tool-btn" id="picker-cancel" type="button">Cancel</button></div>`;
+  $("picker-card").querySelectorAll("[data-picker-dir]").forEach((button) => {
+    button.onclick = () => loadPicker(button.dataset.pickerDir).catch((error) => toast(error.message));
+  });
+  $("picker-card").querySelectorAll("[data-picker-file]").forEach((button) => {
+    button.onclick = () => choosePickerPath(button.dataset.pickerFile);
+  });
+  $("picker-cancel").onclick = closePicker;
+  const use = $("picker-use");
+  if (use) use.onclick = () => choosePickerPath(data.path);
+}
+function choosePickerPath(path) {
+  const input = pickerTarget && pickerTarget.input;
+  closePicker();
+  if (!input) return;
+  input.value = path;
+  input.dispatchEvent(new Event("input"));
+}
+function openPicker(target) {
+  pickerTarget = target;
+  const current = (target.input && target.input.value.trim()) || comfyPath || "";
+  $("picker").hidden = false;
+  loadPicker(current).catch((error) => { closePicker(); toast(error.message); });
+}
+$("picker").addEventListener("click", (event) => { if (event.target === $("picker")) closePicker(); });
+function drawMeters(machine) {
+  const gb = (bytes) => (Number(bytes || 0) / 2 ** 30).toFixed(1);
+  const meter = (label, value, frac, warn) => `<div class="meter${warn ? " warn" : ""}"><div class="meter-head"><span>${esc(label)}</span><span>${esc(value)}</span></div><div class="meter-bar"><span style="width:${Math.max(0, Math.min(100, frac * 100)).toFixed(1)}%"></span></div></div>`;
+  const parts = [];
+  const gpu = machine.gpu;
+  if (gpu) {
+    const util = gpu.util == null ? gpu.name : `${Math.round(gpu.util)}%${gpu.temp == null ? "" : ` · ${Math.round(gpu.temp)}°C`}`;
+    parts.push(meter("GPU", util, (Number(gpu.util) || 0) / 100, Number(gpu.temp) >= 85));
+    const vram = gpu.vram || [0, 0];
+    parts.push(meter("VRAM", `${gb(vram[0])} / ${gb(vram[1])} GB`, vram[1] ? vram[0] / vram[1] : 0, vram[1] && vram[0] / vram[1] > 0.95));
+  }
+  const ram = machine.ram || [0, 0];
+  parts.push(meter("RAM", `${gb(ram[0])} / ${gb(ram[1])} GB`, ram[1] ? ram[0] / ram[1] : 0, ram[1] && ram[0] / ram[1] > 0.92));
+  $("meters").innerHTML = parts.join("");
+}
+function drawLoss(points) {
+  const svg = $("loss-chart");
+  const values = (points || []).map(Number).filter((value) => Number.isFinite(value));
+  if (values.length < 2) { svg.innerHTML = ""; svg.hidden = true; return; }
+  svg.hidden = false;
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const span = high - low || 1;
+  const coords = values.map((value, index) => {
+    const x = (index / (values.length - 1)) * 320;
+    const y = 66 - ((value - low) / span) * 58;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+  svg.innerHTML = `<polyline fill="none" stroke="#7eb6ff" stroke-width="1.6" points="${coords}"/>`;
+}
+function drawRun(run) {
+  const progress = run && run.progress;
+  $("run-name").textContent = (run && run.name) || "No run yet";
+  $("run-note").textContent = progress ? "" : "Step, loss, speed, and time left show here while a job trains.";
+  $("run-bar").style.width = progress ? `${progress.percent}%` : "0";
+  const tile = (label, value) => value ? `<div class="run-tile"><span>${esc(label)}</span><b>${esc(value)}</b></div>` : "";
+  $("run-tiles").innerHTML = progress ? [
+    tile("Epoch", progress.epoch ? `${progress.epoch} / ${progress.total_epochs}` : ""),
+    tile("Step", progress.total_steps ? `${progress.step} / ${progress.total_steps}` : ""),
+    tile("Speed", progress.speed),
+    tile("Loss", progress.loss),
+    tile("Learning rate", progress.lr),
+    tile("Time left", progress.eta),
+  ].join("") : "";
+  drawLoss(run && run.loss);
+}
+let logCursor = 0;
+let runState = "idle";
+async function refreshRun() {
+  try {
+    const [machine, run] = await Promise.all([api("/api/machine"), api(`/api/run?after=${logCursor}`)]);
+    drawMeters(machine);
+    drawRun(run);
+    (run.lines || []).forEach((line) => log(line));
+    if (run.log_seq) logCursor = run.log_seq;
+    const running = run.state === "running";
+    $("start").classList.toggle("running", running);
+    $("start").textContent = running ? "Stop" : "Start";
+    if (run.state !== runState && run.state !== "running" && run.state !== "idle") loadJobs().catch(() => {});
+    runState = run.state || "idle";
+  } catch (error) { /* the page stays usable if a poll misses */ }
+}
+async function boot() {
+  try {
+    const [caps, kinds] = await Promise.all([api("/api/captioners"), api("/api/mask-kinds")]);
+    captioners = caps.captioners;
+    if (kinds.kinds?.length) KINDS = kinds.kinds;
+    const saved = caps.choices || {};
+    const known = captioners.some((item) => item.id === saved.model);
+    captionerId = known ? saved.model : (caps.default_model || (captioners[0] && captioners[0].id) || "");
+    captionSettings.task = saved.task || "";
+    captionSettings.maxTokens = Number(saved.max_tokens) || 256;
+    captionSettings.overwrite = !!saved.overwrite;
+    captionSettings.append = !!saved.append;
+    try { applyModelSettings(await api("/api/model-settings")); }
+    catch (error) { /* the shelf still opens if model paths cannot be read */ }
+    await loadShelf();
+  } catch (error) {
+    toast(error.message);
+    renderCards();
+  }
+  try { await loadJobs(); }
+  catch (error) { renderQueue(); }
+  $("log").textContent = logLines.join("\n");
+  refreshRun();
+  setInterval(refreshRun, 2000);
+}
+boot();
+</script>
+</body>
+</html>

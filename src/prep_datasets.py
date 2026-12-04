@@ -4,6 +4,11 @@ import argparse
 from pathlib import Path
 from typing import Callable
 
+try:
+    from .dataset_masks import is_mask_sidecar
+except ImportError:
+    from dataset_masks import is_mask_sidecar
+
 
 VALID_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg"}
 DEFAULT_TRAINING_DIR = Path(r"D:\Musubi-Tuner\training")
@@ -51,7 +56,7 @@ def create_missing_caption_files(images_dir: Path, default_caption_keyword: str 
     caption_text = default_caption_keyword.strip()
 
     for path in images_dir.iterdir():
-        if not path.is_file() or path.suffix.lower() not in VALID_IMAGE_EXTENSIONS:
+        if not path.is_file() or path.suffix.lower() not in VALID_IMAGE_EXTENSIONS or is_mask_sidecar(path):
             continue
 
         scanned += 1

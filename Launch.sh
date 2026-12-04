@@ -10,4 +10,4 @@ if [[ ! -x "$PY" ]]; then
     exit 1
 fi
 
-exec "$PY" -m src.app "$@"
+exec "$PY" -m src.web --open "$@"

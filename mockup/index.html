@@ -1,0 +1,942 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Musubi Trainer</title>
+<style>
+  :root {
+    --bg: #1b1d21;
+    --bg-deep: #14161a;
+    --panel: #22262c;
+    --panel-2: #2a2f36;
+    --line: #3a4048;
+    --text: #e7e9ee;
+    --muted: #9aa1ab;
+    --faint: #8b939e;
+    --blue: #1f6feb;
+    --blue-2: #388bfd;
+    --green: #2f9e4f;
+    --green-2: #3cba61;
+    --ready: #6fcf6f;
+    --partial: #f0b429;
+    --shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 "Segoe UI", "Noto Sans", sans-serif; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:disabled, input:disabled { cursor: default; opacity: 0.55; }
+  .app { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+  .topbar { display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 14px; background: #20242a; border-bottom: 1px solid var(--line); }
+  .topbar h1 { font-size: 14px; font-weight: 600; margin: 0; }
+  .mock-tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; }
+  .spacer { flex: 1; }
+  .icon-btn, .tool-btn, .text-btn { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; height: 28px; padding: 0 10px; }
+  .icon-btn { width: 28px; padding: 0; }
+  .icon-btn:hover, .tool-btn:hover { background: var(--panel-2); }
+  .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .view[hidden] { display: none !important; }
+  .section-label { display: flex; align-items: baseline; gap: 8px; padding: 10px 14px 0; color: var(--muted); font-size: 12px; }
+  .toolbar { display: flex; gap: 8px; align-items: center; padding: 8px 14px; }
+  .dataset-scroll { flex: 1; min-height: 120px; overflow: auto; padding: 4px 14px 14px; }
+  .cards { display: flex; flex-wrap: wrap; gap: 14px; align-content: flex-start; }
+  .card { width: 168px; background: #1a1d22; border: 2px solid #2c3138; border-radius: 6px; overflow: hidden; text-align: left; padding: 0; position: relative; }
+  .card.selected { border-color: #4c8dff; }
+  .card-hit { display: block; width: 100%; background: transparent; border: 0; padding: 0; text-align: left; color: inherit; }
+  .thumb { height: 148px; background: #111; }
+  .thumb svg { width: 100%; height: 100%; display: block; }
+  .card-meta { padding: 8px 10px 6px; }
+  .card-meta strong { display: block; font-size: 13px; }
+  .card-meta span { color: var(--muted); font-size: 12px; }
+  .edit-btn { width: 100%; height: 26px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: #22262c; }
+  .edit-btn:hover { background: #3a424c; }
+  .create-job { margin: 0 14px 10px; height: 34px; border: 0; border-radius: 3px; background: var(--blue); color: white; font-weight: 600; }
+  .create-job:hover { background: var(--blue-2); }
+  .queue { flex: 0 0 230px; display: flex; flex-direction: column; min-height: 0; background: var(--bg-deep); border-top: 1px solid var(--line); }
+  .queue-tools { display: flex; gap: 8px; align-items: center; padding: 8px 14px; }
+  .queue-tools .start { margin-left: auto; background: var(--green); color: white; border: 0; height: 28px; padding: 0 16px; border-radius: 4px; font-weight: 600; }
+  .queue-tools .start.running { background: #8a4b32; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 14px; border-bottom: 1px solid #262a30; font-weight: 500; }
+  th { color: var(--muted); font-size: 12px; font-weight: 500; }
+  .status.queued { color: #d6ba74; }
+  .status.running { color: #8fceff; }
+  .status.done { color: #8dcea2; }
+  .log { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 6px 14px 10px; color: #b7c0c8; font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; }
+  .editor-bar { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); background: #20242a; position: sticky; top: 0; z-index: 2; }
+  .editor-bar .cluster { display: flex; gap: 8px; align-items: flex-end; padding-right: 10px; border-right: 1px solid var(--line); }
+  .editor-bar .cluster:last-child { border-right: 0; }
+  .mask-strip { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; padding: 8px 14px; background: #1a1e24; border-bottom: 1px solid var(--line); }
+  .mask-strip[hidden] { display: none; }
+  .field { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 11px; }
+  .field input, .field select, .replace-row input, .modal input, .modal select {
+    background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; height: 28px; padding: 0 8px; width: 100%;
+  }
+  .modal input[type="checkbox"], .check input, .multi input { width: auto; height: auto; padding: 0; background: transparent; border: 0; }
+  .field input[type="text"] { width: 160px; }
+  .replace-row { display: flex; gap: 8px; align-items: flex-end; }
+  .replace-row input { width: 120px; }
+  .editor-body { flex: 1; min-height: 0; overflow: auto; background: #16181c; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; padding: 14px; align-items: start; }
+  .pic { background: #1c2026; border: 1px solid #2e343c; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; }
+  .pic .frame { height: 168px; background: #101216; }
+  .pic .frame svg, .thumb svg { width: 100%; height: 100%; display: block; }
+  .pic .meta { padding: 6px 10px 0; color: var(--faint); font-size: 11px; }
+  .pic .meta b { color: var(--text); font-weight: 600; display: block; }
+  .pic textarea { margin: 8px 10px; height: 76px; min-height: 76px; max-height: 76px; resize: none; width: auto; }
+  .pic .actions { display: flex; gap: 6px; padding: 0 10px 10px; }
+  .pic .actions button { flex: 1; height: 26px; }
+  .path { margin: 8px 0 10px; color: var(--faint); font: 11px/1.4 ui-monospace, monospace; word-break: break-all; }
+  textarea { width: 100%; min-height: 72px; resize: vertical; background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; padding: 8px; }
+  .mask-box { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .mask-box h2, .modal h2, .modal h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+  .mask-box p, .note { margin: 0 0 8px; color: var(--muted); }
+  input[type="range"] { width: 100%; accent-color: var(--blue-2); }
+  .floor-read, .sum { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
+  .check { display: flex; gap: 8px; align-items: center; margin: 8px 0; white-space: nowrap; }
+  .primary { background: var(--blue); color: white; border: 0; border-radius: 4px; height: 30px; padding: 0 12px; font-weight: 600; }
+  .primary:hover { background: var(--blue-2); }
+  .row-actions, .modal-actions { display: flex; gap: 8px; }
+  .modal-actions { justify-content: flex-end; margin-top: 12px; }
+  .modal-back { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex; align-items: flex-start; justify-content: center; padding: 28px 16px; z-index: 5; }
+  .modal-back[hidden] { display: none; }
+  .modal { width: min(880px, 100%); max-height: calc(100vh - 56px); overflow: auto; background: #24282f; border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 14px 16px 16px; }
+  .tabs { display: flex; gap: 0; border-bottom: 1px solid var(--line); margin: -4px 0 12px; }
+  .tabs button { background: transparent; border: 0; border-bottom: 2px solid transparent; height: 32px; padding: 0 14px; color: var(--muted); }
+  .tabs button.on { color: var(--text); border-bottom-color: var(--blue-2); }
+  .block { border: 1px solid var(--line); border-radius: 6px; padding: 10px; margin-bottom: 10px; }
+  .block h3 { font-size: 12px; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+  .form-grid { display: grid; grid-template-columns: 140px 1fr auto auto; gap: 8px 8px; align-items: center; }
+  .form-grid.two { grid-template-columns: 1fr 1fr; }
+  .hint { color: var(--faint); font-size: 11px; }
+  .family { border-top: 1px solid #2e333a; }
+  .family > button, .model-row, .disc > button { width: 100%; display: flex; align-items: center; gap: 8px; background: transparent; border: 0; text-align: left; padding: 7px 4px; }
+  .family > button { font-weight: 600; }
+  .model-row { padding-left: 22px; color: var(--text); }
+  .status-ready { color: var(--ready); }
+  .status-partial { color: var(--partial); }
+  .status-missing { color: var(--muted); }
+  .mini { height: 24px; padding: 0 8px; }
+  .multi { display: flex; align-items: center; gap: 8px; background: #16325c; border-radius: 3px; padding: 6px 8px; margin: 8px 0; }
+  .multi.off { background: #2a2e34; }
+  .disc { border: 1px solid var(--line); border-radius: 6px; margin-top: 8px; }
+  .disc > button strong { font-weight: 600; }
+  .disc .body { padding: 0 10px 10px; }
+  .disc .body[hidden] { display: none; }
+  .preset-line { color: var(--text); font-size: 13px; margin: 4px 0 0; }
+  .banner { margin: 8px 0 0; padding: 8px 10px; background: #1c2836; border: 1px solid #2d4a6d; border-radius: 4px; color: #c5d8ee; }
+  .banner.warn { background: #2a261c; border-color: #5c5130; color: #e6d7a8; }
+  .dset-row { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 4px 0; }
+  .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #111418; border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; box-shadow: var(--shadow); z-index: 6; }
+  .toast[hidden] { display: none; }
+  .empty { color: var(--muted); padding: 18px 8px; }
+  @media (max-width: 860px) {
+    .editor-body, .form-grid, .form-grid.two { grid-template-columns: 1fr; }
+    .detail { border-left: 0; border-top: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <h1>Musubi Trainer</h1>
+    <span class="mock-tag">Browser mockup</span>
+    <span class="spacer"></span>
+    <button class="tool-btn" id="settings-open" type="button">Settings</button>
+  </header>
+
+  <section class="view" id="view-library">
+    <div class="section-label">Datasets: <span id="dataset-count"></span></div>
+    <div class="toolbar">
+      <button class="icon-btn" id="refresh" type="button" title="Rescan dataset folders">↻</button>
+      <button class="tool-btn" id="select-all" type="button">Select all</button>
+      <button class="tool-btn" id="archive" type="button">Archive datasets</button>
+      <button class="tool-btn" id="restore" type="button">Restore datasets</button>
+      <span class="spacer"></span>
+      <button class="tool-btn" id="create-dataset" type="button">Create dataset</button>
+      <button class="tool-btn" id="tensorboard" type="button">TensorBoard</button>
+    </div>
+    <div class="dataset-scroll"><div class="cards" id="cards"></div></div>
+    <button class="create-job" id="open-job" type="button">Create Job</button>
+    <section class="queue">
+      <div class="section-label">Queue</div>
+      <div class="queue-tools">
+        <button class="icon-btn" id="queue-refresh" type="button" title="Refresh queue">↻</button>
+        <button class="tool-btn" id="archive-jobs" type="button">Archive jobs</button>
+        <button class="start" id="start" type="button">Start</button>
+      </div>
+      <div style="overflow:auto">
+        <table>
+          <thead><tr><th>LoRA name</th><th>Source dataset</th><th>Model</th><th>Masks</th><th>Status</th></tr></thead>
+          <tbody id="queue-body"></tbody>
+        </table>
+      </div>
+      <pre class="log" id="log"></pre>
+    </section>
+  </section>
+
+  <section class="view" id="view-editor" hidden>
+    <div class="editor-bar">
+      <button class="tool-btn" id="back" type="button">Datasets</button>
+      <strong id="editor-title"></strong>
+      <div class="cluster">
+        <label class="field">Trigger<input id="trigger" type="text" autocomplete="off"></label>
+        <label class="field">Caption model<select id="caption-model"></select></label>
+        <label class="field">Task<select id="caption-task"></select></label>
+      </div>
+      <div class="cluster">
+        <button class="primary" id="caption-missing" type="button">Caption missing</button>
+        <button class="tool-btn" id="caption-all" type="button">Re-caption all</button>
+      </div>
+      <div class="cluster">
+        <label class="field">Replace<input id="find" type="text" autocomplete="off"></label>
+        <label class="field">With<input id="repl" type="text" autocomplete="off"></label>
+        <button class="tool-btn" id="apply-replace" type="button">Apply</button>
+      </div>
+      <button class="tool-btn" id="toggle-masks" type="button">Make masks</button>
+    </div>
+    <div class="mask-strip" id="mask-strip" hidden>
+      <label class="field">What the mask shows<select id="kind"></select></label>
+      <label class="field">Background weight<input id="floor" type="range" min="0" max="0.4" step="0.01" value="0.1"></label>
+      <strong id="floor-label">0.10</strong>
+      <label class="check" style="margin:0"><input id="overwrite" type="checkbox"> Replace masks already there</label>
+      <button class="primary" id="make-masks" type="button">Make masks</button>
+      <span class="hint" id="mask-status"></span>
+    </div>
+    <div class="editor-body"><div class="grid" id="grid"></div></div>
+  </section>
+</div>
+<div class="modal-back" id="modal" hidden><div class="modal" id="modal-card" role="dialog" aria-modal="true"></div></div>
+<div class="toast" id="toast" hidden></div>
+<script>
+const FAMILIES = {
+  SDXL: ["sdxl", "pony", "illustrious"],
+  "FLUX.2": ["flux2-dev", "klein-base-9b", "klein-9b", "klein-base-4b", "klein-4b"],
+  Krea2: ["krea2"],
+  LTX: ["ltx-2.3"],
+  MiniMax: ["minimax-h3"],
+  "MOSS-Image": ["moss-image"],
+  Wan: ["wan2.1-t2v-14b", "wan2.1-i2v-720p-14b", "wan2.1-i2v-480p-14b", "wan2.2-t2v-14b"],
+  "Z-Image": ["zimage-de-turbo"],
+  "Qwen-Image": ["qwen-image", "qwen-image-edit", "qwen-image-edit-2509", "qwen-image-edit-2511", "qwen-image-layered"],
+};
+const NAMES = {
+  sdxl: "SDXL", pony: "Pony", illustrious: "Illustrious",
+  "flux2-dev": "FLUX.2-dev", "klein-base-9b": "Klein base 9B", "klein-9b": "Klein 9B",
+  "klein-base-4b": "Klein base 4B", "klein-4b": "Klein 4B", "ltx-2.3": "LTX2.3",
+  "wan2.1-t2v-14b": "Wan 2.1 T2V 14B", "wan2.1-i2v-720p-14b": "Wan 2.1 I2V 720p 14B",
+  "wan2.1-i2v-480p-14b": "Wan 2.1 I2V 480p 14B", "wan2.2-t2v-14b": "Wan 2.2 T2V 14B",
+  "zimage-de-turbo": "Z-Image De-Turbo", "qwen-image": "Qwen-Image",
+  "qwen-image-edit": "Qwen-Image Edit", "qwen-image-edit-2509": "Qwen-Image Edit 25.09",
+  "qwen-image-edit-2511": "Qwen-Image Edit 25.11", "qwen-image-layered": "Qwen-Image Layered",
+  krea2: "Krea 2", "minimax-h3": "MiniMax H3", "moss-image": "MOSS-Image",
+};
+const SUFFIX = { sdxl: "SDXL", pony: "Pony", illustrious: "ILXL", "flux2-dev": "Flux2", "klein-base-9b": "Klein", "klein-9b": "Klein", "klein-base-4b": "Klein4B", "klein-4b": "Klein4B", "ltx-2.3": "LTX", krea2: "Krea2", "minimax-h3": "MiniMax", "moss-image": "MOSS", "zimage-de-turbo": "ZIT", "qwen-image": "Qwen" };
+const SD_SCRIPTS = new Set(["sdxl", "pony", "illustrious", "moss-image"]);
+const KINDS = [
+  ["person", "The person (hair to clothes)"],
+  ["no_clothes", "The person, not their clothes"],
+  ["head", "Just the face and hair"],
+  ["body_clothes", "The body and clothes, not the face or hair"],
+  ["body", "The body's skin, not the face, hair or clothes"],
+  ["clothes", "Just the clothes"],
+  ["not_faces", "Everything but the faces"],
+  ["background", "Just the background, not the people"],
+];
+const OPTIMIZERS = ["adamw8bit", "prodigy", "adamw", "adafactor", "pagedadamw8bit", "pagedadam8bit", "came8bit"];
+function preset(name, optimizer, lr, steps, dim, alpha, extra = {}) {
+  return {
+    name, optimizer, lr, steps, dim, alpha,
+    save: extra.save ?? 250, batch: 1,
+    scheduler: extra.scheduler || "constant", warmup: extra.warmup ?? 0,
+    repeats: extra.repeats ?? 1, fp8: extra.fp8 ?? false, compile: extra.compile ?? false,
+    gradckpt: extra.gradckpt ?? false, tf32: true, cudnn: true, workers: 8,
+    res: extra.res ?? 1024, blocks: extra.blocks ?? 0, sampling: extra.sampling || "sigma",
+    ltxMode: extra.ltxMode || "Image Training", weighting: extra.weighting || "none", shift: extra.shift ?? "",
+  };
+}
+const PRESETS = {
+  SDXL: [preset("SDXL Small Dataset", "adamw8bit", "2e-4", 1000, 32, 32, { save: 200, scheduler: "constant_with_warmup", warmup: 100, repeats: 4, fp8: true, res: 1024 })],
+  "FLUX.2": [
+    preset("Klein Small Dataset", "adamw8bit", "1e-4", 1500, 32, 32, { res: 512, scheduler: "cosine", warmup: 300, compile: true, repeats: 4 }),
+    preset("Klein Large Dataset", "adamw8bit", "1e-4", 3000, 32, 32, { res: 1024, scheduler: "constant_with_warmup", warmup: 100 }),
+  ],
+  Krea2: [
+    preset("Small Datasets", "adamw8bit", "1e-4", 1000, 32, 32, { res: 512, sampling: "krea2_shift", repeats: 4, shift: 2.5 }),
+    preset("Large Datasets Adamw8bit", "adamw8bit", "1e-4", 3000, 32, 32, { res: 512, sampling: "krea2_shift", repeats: 4, shift: 2.5 }),
+    preset("Large Datasets Prodigy", "prodigy", "1", 3000, 32, 32, { res: 768, scheduler: "cosine", shift: 2.5 }),
+    preset("Large Datasets ConvRot", "adamw8bit", "1e-4", 3000, 16, 16, { res: 512, save: 500, sampling: "krea2_shift", shift: 2.5 }),
+  ],
+  LTX: [
+    preset("LTX Small Dataset", "adamw8bit", "2e-4", 1000, 32, 32, { res: 1280, fp8: true, repeats: 4, ltxMode: "Image Training" }),
+    preset("LTX Larger Dataset", "adamw8bit", "2e-4", 3000, 16, 16, { res: 1920, blocks: 1, ltxMode: "Image Training" }),
+    preset("LTX Audio Training", "adamw8bit", "7e-5", 1000, 16, 16, { res: 64, repeats: 4, ltxMode: "Audio Training" }),
+  ],
+  Wan: [preset("Small Dataset", "adamw8bit", "2e-4", 1000, 32, 32, { res: 1024, fp8: true, repeats: 4 })],
+  "MOSS-Image": [preset("MOSS-Image preset", "adamw8bit", "1e-4", 3000, 16, 16, { res: 1024, compile: true, sampling: "sigma", weighting: "logit_normal", shift: 1 })],
+};
+const COMFY_HITS = {
+  sdxl: "Ready", illustrious: "Partial (1/2)", "klein-9b": "Ready", "klein-4b": "Ready",
+  "ltx-2.3": "Ready", krea2: "Partial (2/3)", "qwen-image": "Ready",
+};
+const SCENES = [
+  { wall: "#c9b4be", floor: "#8d7380", hair: "#3a242c", cloth: "#f2e7ea", skin: "#e6c2ad" },
+  { wall: "#d7c6ea", floor: "#8e7eaa", hair: "#2a2438", cloth: "#f6f1e8", skin: "#efc8b0" },
+  { wall: "#e4d3b4", floor: "#a89068", hair: "#3d3428", cloth: "#f4efe4", skin: "#e8c3a6" },
+  { wall: "#b7c7d6", floor: "#6d8498", hair: "#243038", cloth: "#eceff2", skin: "#e4bea4" },
+  { wall: "#d5c2c2", floor: "#8a6a6a", hair: "#3a2828", cloth: "#f3e6dc", skin: "#e7c0a4" },
+  { wall: "#c5d2c4", floor: "#6f866e", hair: "#243028", cloth: "#eef3ea", skin: "#e6c2aa" },
+  { wall: "#d9c8b8", floor: "#8d735c", hair: "#34281f", cloth: "#f7f1e8", skin: "#ebc6ab" },
+  { wall: "#c9c3d8", floor: "#746c88", hair: "#2c2838", cloth: "#eeeaf4", skin: "#e8c4ae" },
+];
+
+const SIZES = [[800, 1200], [768, 1024], [1024, 1024], [896, 1152], [1200, 800], [832, 1216], [768, 1344], [960, 1280]];
+const CAPTIONERS = [
+  { id: "joy", label: "JoyCaption Beta One", tasks: ["Descriptive", "Straightforward", "Stable Diffusion prompt", "Art critic"] },
+  { id: "qwen8", label: "Qwen3-VL 8B", tasks: ["Detailed", "Short", "Tags then sentences"] },
+  { id: "qwen4", label: "Qwen3-VL 4B", tasks: ["Detailed", "Short"] },
+  { id: "promptgen", label: "Florence-2 PromptGen", tasks: ["Detailed caption", "Caption", "More detailed caption"] },
+  { id: "florence", label: "Florence-2 large", tasks: ["Detailed caption", "Caption", "More detailed caption"] },
+  { id: "wd", label: "WD EVA02 Large v3", tasks: ["Booru tags"] },
+];
+function sceneList(offset) {
+  const lines = [
+    "standing, soft window light, plain wall",
+    "three-quarter view, studio backdrop",
+    "seated, neutral background, even light",
+    "close framing, hair over one shoulder",
+    "walking, outdoor shade",
+    "hands folded, simple room",
+    "profile, rim light",
+    "full length, muted interior",
+  ];
+  return Array.from({ length: 8 }, (_, i) => {
+    const [w, h] = SIZES[(i + offset) % SIZES.length];
+    return {
+      stem: String(i + 1).padStart(4, "0"),
+      ext: i % 3 === 0 ? "jpg" : "png",
+      caption: lines[i],
+      scene: (i + offset) % SCENES.length,
+      w, h, show: false,
+    };
+  });
+}
+
+let datasets = [
+  { name: "Anastasia", images: 38, masks: 38, kind: "person", floor: 0.1, savedFloor: 0.1, trigger: "anastasia", shots: sceneList(0) },
+  { name: "BellaK", images: 81, masks: 81, kind: "person", floor: 0.1, savedFloor: 0.1, trigger: "bellak", shots: sceneList(2) },
+  { name: "Kristina", images: 23, masks: 0, kind: "person", floor: 0.1, savedFloor: null, trigger: "kristina", shots: sceneList(4) },
+];
+let archived = [];
+let selected = new Set();
+let jobs = [];
+let editorName = null;
+let editorIndex = 0;
+let captionerId = "joy";
+let logLines = ["Ready. Click a dataset to select it. Edit opens the folder."];
+let runTimer = null;
+let toastTimer = null;
+let settingsTab = "general";
+let openFamily = "FLUX.2";
+let comfyPath = "/mnt/Neuralnet/ComfyUI/models";
+let scanned = false;
+const modelStatus = {};
+Object.keys(NAMES).forEach((id) => { modelStatus[id] = "Not configured"; });
+const preferred = { SDXL: "SDXL Small Dataset", "FLUX.2": "Klein Small Dataset", Krea2: "Small Datasets", LTX: "LTX Small Dataset", Wan: "Small Dataset", "MOSS-Image": "MOSS-Image preset" };
+
+const $ = (id) => document.getElementById(id);
+function esc(value) {
+  return String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function toast(message) {
+  const el = $("toast");
+  el.hidden = false;
+  el.textContent = message;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
+}
+function log(line) {
+  logLines.push(line);
+  $("log").textContent = logLines.join("\n");
+  $("log").scrollTop = $("log").scrollHeight;
+}
+function familyOf(model) {
+  return Object.keys(FAMILIES).find((name) => FAMILIES[name].includes(model)) || "";
+}
+function kindLabel(id) { return (KINDS.find(([k]) => k === id) || [id, id])[1]; }
+function grey(floor) {
+  const v = Math.round(Math.min(1, Math.max(0, Number(floor) || 0)) * 255);
+  return `rgb(${v} ${v} ${v})`;
+}
+function figureSvg(sceneIndex, { mask = false, floor = 0 } = {}) {
+  const s = SCENES[sceneIndex % SCENES.length];
+  const bg = mask ? grey(floor) : s.wall;
+  const ground = mask ? grey(floor) : s.floor;
+  const cloth = mask ? "#f4f4f4" : s.cloth;
+  const skin = mask ? "#ffffff" : s.skin;
+  const hair = mask ? "#ffffff" : s.hair;
+  return `<svg viewBox="0 0 160 200" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="160" height="200" fill="${bg}"/>${mask ? "" : `<polygon points="0,0 160,0 160,78 0,118" fill="${s.floor}" opacity="0.28"/>`}<rect y="150" width="160" height="50" fill="${ground}" opacity="${mask ? 1 : 0.55}"/><path d="M48 118c8-18 56-18 64 0l14 62H34Z" fill="${cloth}"/><circle cx="80" cy="64" r="26" fill="${skin}"/><path d="M52 62c2-28 54-32 58-4-6-10-18-8-24-2-4-12-22-14-34 6Z" fill="${hair}"/><rect x="70" y="86" width="20" height="16" rx="6" fill="${skin}"/></svg>`;
+}
+function datasetByName(name) { return datasets.find((d) => d.name === name); }
+function statusClass(text) {
+  if (text === "Ready") return "status-ready";
+  if (String(text).startsWith("Partial")) return "status-partial";
+  return "status-missing";
+}
+
+function renderCards() {
+  $("dataset-count").textContent = `(${datasets.length})`;
+  $("select-all").textContent = datasets.length && selected.size === datasets.length ? "Select none" : "Select all";
+  const host = $("cards");
+  if (!datasets.length) {
+    host.innerHTML = `<p class="empty">No datasets in the folder. Create one, or restore an archived folder.</p>`;
+    return;
+  }
+  host.innerHTML = datasets.map((d) => {
+    const shot = d.shots[0];
+    const on = selected.has(d.name) ? " selected" : "";
+    return `<article class="card${on}" data-name="${esc(d.name)}">
+      <button class="card-hit" type="button" data-select="${esc(d.name)}" aria-pressed="${selected.has(d.name)}">
+        <div class="thumb">${shot ? figureSvg(shot.scene) : ""}</div>
+        <span class="sr" style="position:absolute;left:-999px">${esc(d.name)}</span>
+      </button>
+      <div class="card-meta">
+        <div data-select="${esc(d.name)}"><strong>${esc(d.name)}</strong><span>${d.images} IMG</span></div>
+      </div>
+      <button class="edit-btn" type="button" data-edit="${esc(d.name)}">Edit</button>
+    </article>`;
+  }).join("");
+}
+
+function renderQueue() {
+  const body = $("queue-body");
+  if (!jobs.length) {
+    body.innerHTML = `<tr><td colspan="5" class="empty">No jobs queued.</td></tr>`;
+    return;
+  }
+  body.innerHTML = jobs.map((job) => `<tr>
+    <td>${esc(job.name)}</td><td>${esc(job.datasets.join(", "))}</td><td>${esc(NAMES[job.model] || job.model)}</td>
+    <td>${job.masked ? "on" : "off"}</td><td class="status ${esc(job.status)}">${esc(job.status)}</td>
+  </tr>`).join("");
+}
+
+function captioner() { return CAPTIONERS.find((item) => item.id === captionerId) || CAPTIONERS[0]; }
+function fillCaptionTasks() {
+  const model = captioner();
+  $("caption-task").innerHTML = model.tasks.map((task) => `<option>${esc(task)}</option>`).join("");
+}
+function megapixels(shot) { return ((shot.w * shot.h) / 1e6).toFixed(1); }
+function freshCaption(task) {
+  if (task === "Booru tags") return "solo, standing, looking at viewer, simple background, soft lighting";
+  if (task === "Stable Diffusion prompt") return "portrait, soft window light, plain wall, shallow depth of field";
+  if (String(task).startsWith("Short")) return "standing, soft light, plain background";
+  return "standing in a simple room, soft light, looking toward the camera";
+}
+function renderEditor() {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  $("editor-title").textContent = `${d.name} · ${d.images} images · ${d.masks} masks`;
+  $("trigger").value = d.trigger;
+  $("kind").innerHTML = KINDS.map(([k, label]) => `<option value="${k}" ${k === d.kind ? "selected" : ""}>${esc(label)}</option>`).join("");
+  $("floor").value = d.floor;
+  $("floor-label").textContent = Number(d.floor).toFixed(2);
+  $("mask-status").textContent = d.masks ? `${d.masks} of ${d.images} saved at ${Number(d.savedFloor).toFixed(2)}` : "No masks yet";
+  $("grid").innerHTML = d.shots.map((shot, i) => {
+    const masked = d.masks > 0;
+    const show = shot.show && masked;
+    return `<article class="pic" data-shot="${i}">
+      <div class="frame">${figureSvg(shot.scene, { mask: show, floor: d.floor })}</div>
+      <div class="meta"><b>${esc(shot.stem)}.${esc(shot.ext)}</b>${shot.w}×${shot.h} · ${megapixels(shot)} MP · ${masked ? "has a mask" : "no mask"}</div>
+      <textarea data-cap="${i}">${esc(shot.caption)}</textarea>
+      <div class="actions">
+        <button class="tool-btn" type="button" data-save="${i}">Save</button>
+        <button class="tool-btn" type="button" data-recap="${i}">Re-caption</button>
+      </div>
+      <div class="actions">
+        <button class="tool-btn" type="button" data-mask="${i}">${show ? "Show picture" : "Show mask"}</button>
+        <button class="tool-btn" type="button" data-remove="${i}">Remove</button>
+      </div>
+    </article>`;
+  }).join("") || `<p class="empty">No pictures in this dataset.</p>`;
+}
+
+function makeMasks(d) {
+  if (d.masks === d.images && !$("overwrite").checked) {
+    $("mask-status").textContent = "Kept the masks already there.";
+    return;
+  }
+  d.masks = d.images;
+  d.savedFloor = d.floor;
+  renderCards();
+  renderEditor();
+  log(`Masks for ${d.name}: ${d.images} files, background weight ${d.floor.toFixed(2)}.`);
+}
+
+function showLibrary() {
+  $("view-editor").hidden = true;
+  $("view-library").hidden = false;
+  editorName = null;
+  renderCards();
+}
+function openEditor(name) {
+  editorName = name;
+  editorIndex = 0;
+  $("view-library").hidden = true;
+  $("view-editor").hidden = false;
+  renderEditor();
+}
+function openModal(html) {
+  $("modal-card").innerHTML = html;
+  $("modal").hidden = false;
+}
+function closeModal() {
+  $("modal").hidden = true;
+  $("modal-card").innerHTML = "";
+}
+
+function renderSettings() {
+  const families = Object.keys(FAMILIES).map((name) => {
+    const open = openFamily === name;
+    const models = FAMILIES[name].map((id) => {
+      const text = modelStatus[id];
+      return `<div class="model-row"><span style="flex:1">${esc(NAMES[id])}</span><span class="${statusClass(text)}">${esc(text)}</span><button class="tool-btn mini" type="button" data-download="${id}">Auto-download</button></div>`;
+    }).join("");
+    const presets = PRESETS[name] || [];
+    const presetSelect = `<label class="field" style="margin:0 0 8px 22px">Preferred preset<select data-preferred="${esc(name)}">${["--------", ...presets.map((p) => p.name)].map((n) => `<option ${n === (preferred[name] || "--------") ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`;
+    return `<div class="family"><button type="button" data-family="${esc(name)}">${open ? "▼" : "▶"}  ${esc(name)}</button>${open ? presetSelect + models : ""}</div>`;
+  }).join("");
+  openModal(`<h2>Settings</h2>
+    <div class="tabs">
+      <button type="button" data-tab="general" class="${settingsTab === "general" ? "on" : ""}">General</button>
+      <button type="button" data-tab="models" class="${settingsTab === "models" ? "on" : ""}">Models</button>
+    </div>
+    <div ${settingsTab === "general" ? "" : "hidden"}>
+      <div class="block"><h3>Trainers</h3>
+        <div class="form-grid">
+          <span>Trainers root</span><input value="Trainers" readonly><button class="tool-btn" type="button" data-browse="root">Browse root</button><span></span>
+          <span>Musubi</span><input value="Trainers/musubi-main" readonly><button class="tool-btn" type="button">Browse</button><button class="tool-btn" type="button" data-update="musubi-main">Update</button>
+          <span></span><span class="hint">Configured · Used for: FLUX2, KREA2, LTX, MINIMAX, QWEN, WAN, ZIMAGE</span><span></span><span></span>
+          <span>sd-scripts</span><input value="Trainers/sd-scripts" readonly><button class="tool-btn" type="button">Browse</button><button class="tool-btn" type="button" data-update="sd-scripts">Update</button>
+          <span></span><span class="hint">Configured · Used for: ANIMA, FLUX, MOSS-IMAGE, SDXL</span><span></span><span></span>
+        </div>
+        <p class="hint">Model families are shown based on backend availability. Python interpreter is managed by this app.</p>
+      </div>
+      <div class="block"><h3>Captions</h3>
+        <label class="field">Default caption keyword<input id="caption-keyword" value="girl"></label>
+        <p class="hint">Leave blank to create empty .txt captions.</p>
+      </div>
+      <div class="block"><h3>Training defaults</h3>
+        <label class="field">Save every N steps<input value="250"></label>
+      </div>
+      <div class="block"><h3>Logging & metadata</h3>
+        <label class="check"><input type="checkbox" checked> Enable TensorBoard</label>
+        <label class="field">Tracker name<input value=""></label>
+        <label class="check"><input type="checkbox"> Show full training output in app console</label>
+        <label class="check"><input type="checkbox"> Keep TensorBoard running in background</label>
+        <p class="hint">Logs are stored per job under each Training/&lt;job&gt;/logs folder.</p>
+      </div>
+    </div>
+    <div ${settingsTab === "models" ? "" : "hidden"}>
+      <div class="form-grid two">
+        <label class="field">Download location<select><option>Models Folder</option><option>HuggingFace Cache</option></select></label>
+        <label class="field">HuggingFace token<input type="password" placeholder=""></label>
+      </div>
+      <div class="form-grid" style="grid-template-columns:160px 1fr auto auto;margin-top:8px">
+        <span>ComfyUI models path</span>
+        <input id="comfy-path" value="${esc(comfyPath)}">
+        <button class="tool-btn" type="button" id="comfy-browse">Browse…</button>
+        <button class="primary mini" type="button" id="comfy-scan">Scan for models</button>
+      </div>
+      <p class="hint">${scanned ? "Last scan checked Models, the Hugging Face cache, and the ComfyUI folder." : "Not scanned yet. A path here lets Scan fill in files that are already on disk."}</p>
+      <div class="block" style="padding:4px 8px">${families}</div>
+    </div>
+    <div class="modal-actions">
+      <button class="tool-btn" type="button" id="modal-cancel" style="margin-right:auto">Reset settings</button>
+      <button class="tool-btn" type="button" id="modal-close">Cancel</button>
+      <button class="primary" type="button" id="modal-ok">Save</button>
+    </div>`);
+  $("modal-card").querySelectorAll("[data-tab]").forEach((button) => {
+    button.onclick = () => { settingsTab = button.dataset.tab; renderSettings(); };
+  });
+  $("modal-card").querySelectorAll("[data-family]").forEach((button) => {
+    button.onclick = () => { openFamily = openFamily === button.dataset.family ? "" : button.dataset.family; renderSettings(); };
+  });
+  $("modal-card").querySelectorAll("[data-preferred]").forEach((select) => {
+    select.onchange = () => {
+      const value = select.value;
+      if (value === "--------") delete preferred[select.dataset.preferred];
+      else preferred[select.dataset.preferred] = value;
+    };
+  });
+  $("modal-card").querySelectorAll("[data-download]").forEach((button) => {
+    button.onclick = () => toast(`Would download ${NAMES[button.dataset.download]} into Models/.`);
+  });
+  $("modal-card").querySelectorAll("[data-update]").forEach((button) => {
+    button.onclick = () => toast(`Would git pull ${button.dataset.update}.`);
+  });
+  const browse = $("comfy-browse");
+  if (browse) browse.onclick = () => toast("Would open the folder picker.");
+  const scan = $("comfy-scan");
+  if (scan) scan.onclick = () => {
+    comfyPath = $("comfy-path").value.trim();
+    if (!comfyPath) { toast("Set a ComfyUI models path first."); return; }
+    let found = 0;
+    Object.keys(NAMES).forEach((id) => {
+      modelStatus[id] = COMFY_HITS[id] || "Not configured";
+      if (modelStatus[id] !== "Not configured") found += 1;
+    });
+    scanned = true;
+    log(`Scan of ${comfyPath}: ${found} models already on disk.`);
+    renderSettings();
+  };
+  $("modal-close").onclick = closeModal;
+  $("modal-cancel").onclick = () => toast("Reset is not applied in the mockup.");
+  $("modal-ok").onclick = () => { closeModal(); toast("Settings saved."); };
+}
+
+function epochs(images, steps, repeats, batch, accum) {
+  const eff = Math.max(1, batch * (accum || 1));
+  const per = Math.max(1, images * Math.max(1, repeats) / eff);
+  return { per, epochs: steps / per, eff };
+}
+
+function openJob() {
+  const names = [...selected];
+  if (!names.length) { toast("Select one or more datasets first."); return; }
+  const chosen = names.map(datasetByName).filter(Boolean);
+  let model = "sdxl";
+  let multi = chosen.length > 1;
+  let network = "lora";
+  const sections = { training: false, advanced: false, flags: false, datasets: true, specific: false, masks: false };
+  const draw = () => {
+    const family = familyOf(model);
+    const list = PRESETS[family] || [];
+    const wanted = preferred[family];
+    const current = list.find((item) => item.name === (draw.presetName || wanted)) || list[0] || null;
+    draw.presetName = current ? current.name : "";
+    const p = current || preset("Custom", "adamw8bit", "1e-4", 3000, 32, 32);
+    const supported = SD_SCRIPTS.has(model);
+    const moss = model === "moss-image";
+    const scripts = supported;
+    const swap = ["LTX", "Krea2", "MiniMax", "MOSS-Image"].includes(family);
+    const sampling = ["LTX", "Krea2", "MOSS-Image"].includes(family);
+    const missing = chosen.filter((d) => !d.images || d.masks < d.images);
+    const covered = chosen.reduce((sum, d) => sum + d.masks, 0);
+    const items = chosen.reduce((sum, d) => sum + d.images, 0);
+    const repeated = items * p.repeats;
+    const est = epochs(items, p.steps, p.repeats, p.batch, 1);
+    const summary = `${p.optimizer} · ${p.steps} steps · lr ${p.lr} · dim ${p.dim}/${p.alpha} · ${p.res}px`;
+    const resChoices = family === "LTX" && p.ltxMode === "Audio Training" ? [64] : family === "LTX" ? [1280, 1920] : [256, 512, 768, 1024, 1280];
+    const specific = family === "LTX"
+      ? disclosure("specific", "LTX", p.ltxMode, `<div class="form-grid two">
+          <label class="field">LTX mode<select><option ${p.ltxMode === "Image Training" ? "selected" : ""}>Image Training</option><option ${p.ltxMode === "Audio Training" ? "selected" : ""}>Audio Training</option></select></label>
+          <label class="field">LoRA target preset<select><option>${p.ltxMode === "Audio Training" ? "audio" : "full"}</option><option>t2v</option><option>v2v</option></select></label>
+          <label class="field">First-frame conditioning p<input value="0.5"></label>
+          <label class="check"><input type="checkbox" checked> Gemma load in 4-bit</label>
+        </div>`)
+      : family === "Krea2"
+      ? disclosure("specific", "Krea 2", `shift ${p.shift || 2.5}`, `<div class="form-grid two">
+          <label class="field">Weighting scheme<select><option>none</option><option>logit_normal</option></select></label>
+          <label class="field">Discrete flow shift<input value="${p.shift || 2.5}"></label>
+          <label class="field">Sample prompts<input placeholder="prompts.txt"></label>
+          <label class="field">Turbo sampling<select><option>raw</option><option>turbo_dit</option><option>turbo_lora</option></select></label>
+        </div>`)
+      : moss
+      ? disclosure("specific", "MOSS-Image", `${p.weighting}, shift ${p.shift}`, `<div class="form-grid two">
+          <label class="field">Weighting scheme<select><option selected>${esc(p.weighting)}</option></select></label>
+          <label class="field">Discrete flow shift<input value="${p.shift}"></label>
+          <label class="field">U-Net LR override<input placeholder="optional"></label>
+        </div>`)
+      : scripts
+      ? disclosure("specific", "sd-scripts", "U-Net and text encoder LR", `<div class="form-grid two">
+          <label class="field">U-Net LR override<input placeholder="optional"></label>
+          <label class="field">Text Encoder LR override<input placeholder="optional"></label>
+        </div>`)
+      : "";
+    const flags = moss
+      ? `<label class="check"><input type="checkbox" ${p.compile ? "checked" : ""}> Enable Torch Compile</label>
+         <label class="check"><input type="checkbox" checked> Enable Gradient Checkpointing (Low VRAM, Slower)</label>
+         <label class="check"><input type="checkbox"> Enable CPU offload for checkpointing</label>
+         <label class="check"><input type="checkbox" checked> Enable Allow TF32</label>
+         <label class="check"><input type="checkbox" checked> Enable cuDNN benchmark</label>`
+      : scripts
+      ? `<label class="check"><input type="checkbox" ${p.compile ? "checked" : ""}> Enable Torch Compile</label>
+         <label class="check"><input type="checkbox" ${p.fp8 ? "checked" : ""}> Enable FP8 (Low VRAM)</label>
+         <label class="check"><input type="checkbox" ${p.gradckpt ? "checked" : ""}> Enable Gradient Checkpointing (Low VRAM, Slower)</label>
+         <label class="check"><input type="checkbox"> Enable CPU offload for checkpointing</label>`
+      : `<label class="check"><input type="checkbox" ${p.compile ? "checked" : ""}> Enable Torch Compile</label>
+         <label class="check"><input type="checkbox" ${p.fp8 ? "checked" : ""}> Enable FP8 (Low VRAM)</label>
+         <label class="check"><input type="checkbox" checked> Enable Allow TF32</label>
+         <label class="check"><input type="checkbox"> Enable CPU offload for checkpointing</label>
+         <label class="check"><input type="checkbox" checked> Enable cuDNN benchmark</label>`;
+    openModal(`<h2>Create job</h2>
+      <div class="form-grid two">
+        <label class="field">LoRA name<input id="job-name" value="${esc(multi ? "" : names[0] + "_" + (SUFFIX[model] || family))}" ${multi ? "disabled" : ""} placeholder="${multi ? "Named from each dataset" : ""}"></label>
+        <label class="field">Model<select id="job-model">${Object.keys(FAMILIES).map((name) => `<optgroup label="${esc(name)}">${FAMILIES[name].map((id) => `<option value="${id}" ${id === model ? "selected" : ""}>${esc(NAMES[id])}</option>`).join("")}</optgroup>`).join("")}</select></label>
+        <label class="field">Network<select id="job-network"><option ${network === "lora" ? "selected" : ""}>lora</option><option ${network === "lokr" ? "selected" : ""}>lokr</option></select></label>
+      </div>
+      <label class="multi ${multi ? "" : "off"}"><input id="job-multi" type="checkbox" ${multi ? "checked" : ""}> Create 1 job per dataset</label>
+      <p class="note" style="margin-top:0">${multi ? `${chosen.length} jobs, one per dataset: ${esc(names.join(", "))}.` : `One job using ${esc(names.join(", "))}.`}</p>
+      <label class="field">Preset<select id="job-preset">${list.length ? list.map((item) => `<option ${item.name === p.name ? "selected" : ""}>${esc(item.name)}</option>`).join("") : `<option>No preset for this family yet</option>`}</select></label>
+      <p class="preset-line">${esc(summary)}</p>
+      ${disclosure("training", "Training settings", summary, `<div class="form-grid two">
+        <label class="field">Optimizer<select>${OPTIMIZERS.map((name) => `<option ${name === p.optimizer ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+        <label class="field">Training steps<input value="${p.steps}"></label>
+        <label class="field">Learning rate<input value="${esc(p.lr)}"></label>
+        <label class="field">Network dim<input value="${p.dim}"></label>
+        <label class="field">Save every N steps<input value="${p.save}"></label>
+        <label class="field">Network alpha<input value="${p.alpha}"></label>
+      </div>`)}
+      ${disclosure("advanced", "Advanced", `${p.scheduler}, warmup ${p.warmup}, batch ${p.batch}${swap ? `, swap ${p.blocks}` : ""}`, `<div class="form-grid two">
+        <label class="field">LR scheduler<select><option>${esc(p.scheduler)}</option><option>cosine</option><option>constant</option><option>constant_with_warmup</option><option>linear</option><option>polynomial</option></select></label>
+        <label class="field">LR warmup steps<input value="${p.warmup}"></label>
+        <label class="field">Grad accumulation<input value="1"></label>
+        <label class="field">Batch size<input value="${p.batch}"></label>
+        <label class="field">Data loader workers<input value="${p.workers}"></label>
+        <label class="field">Resolution<select>${resChoices.map((n) => `<option ${Number(n) === Number(p.res) ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+        ${network === "lokr" ? `<label class="field">LoKr factor<input value="-1"></label>` : ""}
+        ${swap ? `<label class="field">Blocks to swap<input value="${p.blocks}"></label>` : ""}
+        ${sampling ? `<label class="field">Timestep sampling<select><option>${esc(p.sampling)}</option><option>uniform</option><option>sigmoid</option><option>shift</option></select></label>` : ""}
+      </div>`)}
+      ${specific}
+      ${disclosure("flags", "Advanced flags", `${p.compile ? "compile" : "no compile"} · ${moss ? "no FP8" : p.fp8 ? "FP8" : "no FP8"}`, `<div>${flags}</div>`)}
+      ${disclosure("datasets", "Datasets", `${items} images · repeats ${p.repeats}`, `<div>
+        <label class="field">Repeats all<input id="repeats" value="${p.repeats}"></label>
+        ${chosen.map((d) => `<div class="dset-row"><span>${esc(d.name)}</span><span class="hint">${d.images} images</span><span>repeats ${p.repeats}</span></div>`).join("")}
+      </div>`)}
+      ${disclosure("masks", "Masked training", supported ? `${covered} of ${items} pictures have a mask` : "not used by this model", supported
+        ? `<label class="check"><input id="job-masked" type="checkbox" ${covered ? "checked" : ""}> Train on the parts your masks show</label><p class="note">${missing.length ? esc(missing.map((d) => d.name).join(", ")) + " still need a mask. sd-scripts will not start a masked run until every photo has one." : "Every selected photo has a mask. The background weight is already in the PNG."}</p>`
+        : `<p class="note">This trainer reads the whole picture. Masks stay in the dataset folder for a later sd-scripts job.</p>`)}
+      <p class="hint" style="margin-top:8px">${multi
+        ? chosen.map((d) => `${d.name} ≈ ${epochs(d.images, p.steps, p.repeats, p.batch, 1).epochs.toFixed(1)} epochs`).join(" · ")
+        : `Est. epochs: ${est.epochs.toFixed(2)} (items: ${items}, repeated: ${repeated}, eff batch: ${p.batch}, steps/epoch: ${Math.round(est.per)})`}</p>
+      <div class="modal-actions">
+        <button class="tool-btn" type="button" id="modal-close">Cancel</button>
+        <button class="primary" type="button" id="modal-ok">${multi ? `Create ${chosen.length} jobs` : "Create job"}</button>
+      </div>`);
+    $("job-model").onchange = () => { model = $("job-model").value; draw.presetName = preferred[familyOf(model)] || ""; draw(); };
+    $("job-network").onchange = () => { network = $("job-network").value; draw(); };
+    $("job-multi").onchange = () => { multi = $("job-multi").checked; draw(); };
+    $("job-preset").onchange = () => { draw.presetName = $("job-preset").value; draw(); };
+    $("modal-card").querySelectorAll("[data-section]").forEach((button) => {
+      button.onclick = () => { sections[button.dataset.section] = !sections[button.dataset.section]; draw(); };
+    });
+    $("modal-close").onclick = closeModal;
+    $("modal-ok").onclick = () => {
+      const masked = supported && $("job-masked") && $("job-masked").checked;
+      if (masked && missing.length) { toast("Make a mask for every photo before a masked job."); return; }
+      const built = multi
+        ? chosen.map((d) => ({ name: `${d.name}_${SUFFIX[model] || family}`, datasets: [d.name], model, masked, status: "queued" }))
+        : [{ name: $("job-name").value.trim() || `${names[0]}_${SUFFIX[model] || family}`, datasets: names, model, masked, status: "queued" }];
+      jobs.push(...built);
+      closeModal();
+      renderQueue();
+      log(multi ? `Queued ${built.length} jobs, one per dataset.` : `Queued ${built[0].name} on ${names.join(", ")}.`);
+    };
+  };
+  function disclosure(id, title, hint, body) {
+    const open = sections[id];
+    return `<div class="disc"><button type="button" data-section="${id}"><span>${open ? "▼" : "▶"}</span><strong>${title}</strong><span class="spacer"></span><span class="hint">${esc(hint)}</span></button><div class="body" ${open ? "" : "hidden"}>${body}</div></div>`;
+  }
+  draw();
+}
+
+function openCreateDataset() {
+  openModal(`<h2>Create dataset</h2>
+    <label class="field">Folder name<input id="new-name" type="text" placeholder="CharacterName"></label>
+    <p class="note">Creates Datasets/&lt;name&gt;/ for pictures. Masks go in Datasets/&lt;name&gt;/masks/ when you generate them.</p>
+    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="primary" id="modal-ok" type="button">Create</button></div>`);
+  $("new-name").focus();
+  $("modal-close").onclick = closeModal;
+  $("modal-ok").onclick = () => {
+    const name = $("new-name").value.trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,80}$/.test(name)) { toast("Use a folder name without slashes."); return; }
+    if (datasets.some((d) => d.name.toLowerCase() === name.toLowerCase())) { toast("That dataset is already on the shelf."); return; }
+    datasets.push({ name, images: 0, masks: 0, kind: "person", floor: 0.1, savedFloor: null, trigger: name.toLowerCase(), shots: [] });
+    selected.add(name);
+    closeModal();
+    renderCards();
+    log(`Created Datasets/${name}/`);
+  };
+}
+
+function openRestore() {
+  if (!archived.length) { toast("No archived datasets."); return; }
+  openModal(`<h2>Restore datasets</h2>
+    ${archived.map((d) => `<label class="check"><input type="checkbox" class="restore-pick" value="${esc(d.name)}" checked> ${esc(d.name)} · ${d.images} IMG</label>`).join("")}
+    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="primary" id="modal-ok" type="button">Restore</button></div>`);
+  $("modal-close").onclick = closeModal;
+  $("modal-ok").onclick = () => {
+    [...document.querySelectorAll(".restore-pick:checked")].forEach((el) => {
+      const index = archived.findIndex((d) => d.name === el.value);
+      if (index >= 0) datasets.push(archived.splice(index, 1)[0]);
+    });
+    closeModal();
+    renderCards();
+  };
+}
+
+let lastCardClick = { name: "", at: 0 };
+$("cards").addEventListener("click", (event) => {
+  const edit = event.target.closest("[data-edit]");
+  if (edit) { openEditor(edit.dataset.edit); return; }
+  const hit = event.target.closest("[data-select]");
+  if (!hit) return;
+  const name = hit.dataset.select;
+  const now = Date.now();
+  if (lastCardClick.name === name && now - lastCardClick.at <= 400) {
+    lastCardClick = { name: "", at: 0 };
+    openEditor(name);
+    return;
+  }
+  lastCardClick = { name, at: now };
+  if (selected.has(name)) selected.delete(name);
+  else selected.add(name);
+  renderCards();
+});
+$("grid").addEventListener("input", (event) => {
+  const box = event.target.closest("[data-cap]");
+  const d = datasetByName(editorName);
+  if (!box || !d) return;
+  d.shots[Number(box.dataset.cap)].caption = box.value;
+});
+$("grid").addEventListener("click", (event) => {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  const save = event.target.closest("[data-save]");
+  const recap = event.target.closest("[data-recap]");
+  const mask = event.target.closest("[data-mask]");
+  const remove = event.target.closest("[data-remove]");
+  if (save) { toast(`Saved ${d.shots[Number(save.dataset.save)].stem}.txt`); return; }
+  if (recap) {
+    const shot = d.shots[Number(recap.dataset.recap)];
+    shot.caption = freshCaption($("caption-task").value);
+    renderEditor();
+    toast(`${captioner().label} rewrote ${shot.stem}.${shot.ext}`);
+    return;
+  }
+  if (mask) {
+    const shot = d.shots[Number(mask.dataset.mask)];
+    if (!d.masks) { toast("No mask for this picture yet."); return; }
+    shot.show = !shot.show;
+    renderEditor();
+    return;
+  }
+  if (remove) {
+    const index = Number(remove.dataset.remove);
+    d.shots.splice(index, 1);
+    d.images = Math.max(0, d.images - 1);
+    if (d.masks > d.images) d.masks = d.images;
+    renderCards();
+    renderEditor();
+  }
+});
+$("back").onclick = showLibrary;
+$("trigger").onchange = (event) => { const d = datasetByName(editorName); if (d) d.trigger = event.target.value; };
+$("caption-model").innerHTML = CAPTIONERS.map((item) => `<option value="${item.id}">${esc(item.label)}</option>`).join("");
+fillCaptionTasks();
+$("caption-model").onchange = (event) => { captionerId = event.target.value; fillCaptionTasks(); };
+$("apply-replace").onclick = () => {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  const find = $("find").value;
+  if (!find) return;
+  let n = 0;
+  d.shots.forEach((shot) => { if (shot.caption.includes(find)) { shot.caption = shot.caption.split(find).join($("repl").value); n += 1; } });
+  renderEditor();
+  toast(n ? `Updated ${n} captions.` : "No captions contained that text.");
+};
+$("caption-missing").onclick = () => {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  const task = $("caption-task").value;
+  let n = 0;
+  d.shots.forEach((shot) => { if (!shot.caption.trim()) { shot.caption = freshCaption(task); n += 1; } });
+  renderEditor();
+  toast(n ? `${captioner().label} filled ${n} empty captions.` : "Every picture already has a caption.");
+};
+$("caption-all").onclick = () => {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  const task = $("caption-task").value;
+  d.shots.forEach((shot) => { shot.caption = freshCaption(task); });
+  renderEditor();
+  toast(`${captioner().label} rewrote ${d.shots.length} captions.`);
+};
+$("toggle-masks").onclick = () => { $("mask-strip").hidden = !$("mask-strip").hidden; };
+$("kind").onchange = () => { const d = datasetByName(editorName); if (d) d.kind = $("kind").value; };
+$("floor").oninput = () => {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  d.floor = Number($("floor").value);
+  $("floor-label").textContent = d.floor.toFixed(2);
+  if (d.shots.some((shot) => shot.show)) renderEditor();
+};
+$("make-masks").onclick = () => { const d = datasetByName(editorName); if (d) makeMasks(d); };
+$("select-all").onclick = () => {
+  if (selected.size === datasets.length) selected.clear();
+  else datasets.forEach((d) => selected.add(d.name));
+  renderCards();
+};
+$("archive").onclick = () => {
+  if (!selected.size) { toast("Select datasets to archive."); return; }
+  const names = [...selected];
+  names.forEach((name) => {
+    const index = datasets.findIndex((d) => d.name === name);
+    if (index >= 0) archived.push(datasets.splice(index, 1)[0]);
+  });
+  selected.clear();
+  renderCards();
+  log(`Archived ${names.join(", ")}.`);
+};
+$("restore").onclick = openRestore;
+$("create-dataset").onclick = openCreateDataset;
+$("refresh").onclick = () => { renderCards(); toast("Rescanned Datasets/."); };
+$("tensorboard").onclick = () => toast("Would open TensorBoard for the job logs.");
+$("open-job").onclick = openJob;
+$("settings-open").onclick = () => { settingsTab = "general"; renderSettings(); };
+$("queue-refresh").onclick = () => { renderQueue(); toast("Queue reread from Jobs/."); };
+$("archive-jobs").onclick = () => {
+  const before = jobs.length;
+  jobs = jobs.filter((job) => job.status === "running");
+  renderQueue();
+  if (before !== jobs.length) log("Archived jobs that were not running.");
+};
+$("start").onclick = () => {
+  if ($("start").classList.contains("running")) {
+    clearInterval(runTimer);
+    runTimer = null;
+    const running = jobs.find((job) => job.status === "running");
+    if (running) running.status = "queued";
+    $("start").textContent = "Start";
+    $("start").classList.remove("running");
+    renderQueue();
+    return;
+  }
+  const next = jobs.find((job) => job.status === "queued");
+  if (!next) { toast("Nothing queued."); return; }
+  next.status = "running";
+  $("start").textContent = "Stop";
+  $("start").classList.add("running");
+  renderQueue();
+  log(next.masked ? `${next.name}: --masked_loss, conditioning_data_dir = Datasets/${next.datasets[0]}/masks` : `${next.name}: full picture`);
+  runTimer = setTimeout(() => {
+    next.status = "done";
+    runTimer = null;
+    $("start").textContent = "Start";
+    $("start").classList.remove("running");
+    renderQueue();
+    log(`${next.name} finished (mock run).`);
+  }, 900);
+};
+$("modal").addEventListener("click", (event) => { if (event.target === $("modal")) closeModal(); });
+document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !$("modal").hidden) closeModal(); });
+renderCards();
+renderQueue();
+$("log").textContent = logLines.join("\n");
+</script>
+</body>
+</html>
