@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -91,6 +93,108 @@ class TrainQueueTests(unittest.TestCase):
         self.assertEqual(snap["progress"]["step"], 1)
         self.assertEqual(snap["loss"], [0.42])
         self.assertEqual(self.queue.list_jobs()[0]["status"], "done")
+
+    def test_queue_runs_enabled_jobs_and_skips_paused(self) -> None:
+        self.queue.create_jobs([
+            {"name": "Ada_SDXL", "model": "sdxl", "datasets": ["Ada"], "masked": False},
+            {"name": "Bea_SDXL", "model": "sdxl", "datasets": ["Bea"], "masked": False},
+            {"name": "Cara_SDXL", "model": "sdxl", "datasets": ["Ada"], "masked": False},
+        ])
+        self.queue.hold("Bea_SDXL", True)
+        self.queue.start()
+        self.assertTrue(self.queue._thread is not None)
+        self.queue._thread.join(timeout=5)
+        jobs = {job["name"]: job for job in self.queue.list_jobs()}
+        self.assertEqual(self.ran, ["Ada_SDXL", "Cara_SDXL"])
+        self.assertEqual(jobs["Ada_SDXL"]["status"], "done")
+        self.assertEqual(jobs["Bea_SDXL"]["status"], "paused")
+        self.assertEqual(jobs["Cara_SDXL"]["status"], "done")
+        self.assertEqual(self.queue.run_snapshot(0)["state"], "done")
+
+    def test_stop_running_job_pauses_it_and_advances(self) -> None:
+        started = threading.Event()
+        second = threading.Event()
+        release_second = threading.Event()
+
+        def runner(job, logger, cancel) -> int:
+            name = job["training_name"]
+            self.ran.append(name)
+            if name == "Ada_SDXL":
+                started.set()
+                while not cancel():
+                    time.sleep(0.01)
+                return 0
+            logger("steps:  10%| | 1/10 [00:01<00:09, 1.00it/s, avr_loss=0.420]")
+            second.set()
+            self.assertTrue(release_second.wait(3))
+            return 0
+
+        queue = TrainQueue(self.jobs, self.datasets, runner=runner)
+        queue.create_jobs([
+            {"name": "Ada_SDXL", "model": "sdxl", "datasets": ["Ada"]},
+            {"name": "Bea_SDXL", "model": "sdxl", "datasets": ["Bea"]},
+            {"name": "Cara_SDXL", "model": "sdxl", "datasets": ["Ada"]},
+        ])
+        queue.hold("Bea_SDXL", True)
+        queue.start()
+        self.assertTrue(started.wait(3))
+        self.assertEqual(queue.list_jobs()[0]["status"], "running")
+        queue.stop_one("Ada_SDXL")
+        self.assertTrue(second.wait(3))
+        jobs = {job["name"]: job for job in queue.list_jobs()}
+        self.assertEqual(jobs["Ada_SDXL"]["status"], "paused")
+        self.assertTrue(jobs["Ada_SDXL"]["hold"])
+        self.assertEqual(jobs["Bea_SDXL"]["status"], "paused")
+        self.assertEqual(jobs["Cara_SDXL"]["status"], "running")
+        self.assertEqual(self.ran, ["Ada_SDXL", "Cara_SDXL"])
+        release_second.set()
+        queue._thread.join(timeout=5)
+        jobs = {job["name"]: job for job in queue.list_jobs()}
+        self.assertEqual(jobs["Cara_SDXL"]["status"], "done")
+        self.assertEqual(jobs["Ada_SDXL"]["status"], "paused")
+
+    def test_toolbar_stop_does_not_start_the_next_job(self) -> None:
+        started = threading.Event()
+
+        def runner(job, logger, cancel) -> int:
+            self.ran.append(job["training_name"])
+            started.set()
+            while not cancel():
+                time.sleep(0.01)
+            return 0
+
+        queue = TrainQueue(self.jobs, self.datasets, runner=runner)
+        queue.create_jobs([
+            {"name": "Ada_SDXL", "model": "sdxl", "datasets": ["Ada"]},
+            {"name": "Cara_SDXL", "model": "sdxl", "datasets": ["Ada"]},
+        ])
+        queue.start()
+        self.assertTrue(started.wait(3))
+        queue.stop()
+        queue._thread.join(timeout=5)
+        jobs = {job["name"]: job for job in queue.list_jobs()}
+        self.assertEqual(self.ran, ["Ada_SDXL"])
+        self.assertEqual(jobs["Ada_SDXL"]["status"], "cancelled")
+        self.assertFalse(jobs["Ada_SDXL"]["hold"])
+        self.assertEqual(jobs["Cara_SDXL"]["status"], "queued")
+
+    def test_failed_job_is_paused_and_queue_continues(self) -> None:
+        def runner(job, logger, cancel) -> int:
+            self.ran.append(job["training_name"])
+            return 0 if job["training_name"] == "Cara_SDXL" else 1
+
+        queue = TrainQueue(self.jobs, self.datasets, runner=runner)
+        queue.create_jobs([
+            {"name": "Ada_SDXL", "model": "sdxl", "datasets": ["Ada"]},
+            {"name": "Cara_SDXL", "model": "sdxl", "datasets": ["Ada"]},
+        ])
+        queue.start()
+        queue._thread.join(timeout=5)
+        jobs = {job["name"]: job for job in queue.list_jobs()}
+        self.assertEqual(self.ran, ["Ada_SDXL", "Cara_SDXL"])
+        self.assertEqual(jobs["Ada_SDXL"]["status"], "paused")
+        self.assertTrue(jobs["Ada_SDXL"]["hold"])
+        self.assertEqual(jobs["Cara_SDXL"]["status"], "done")
 
     def test_masked_choice_can_turn_loss_off(self) -> None:
         dataset = self.datasets / "Ada"
