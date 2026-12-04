@@ -74,7 +74,8 @@ def video_files(dataset: Path) -> list[Path]:
 
 def language_code(name: str) -> str | None:
     cleaned = (name or "").strip()
-    if not cleaned or cleaned.lower() == "auto":
+    lowered = cleaned.lower()
+    if not cleaned or lowered in {"auto", "auto-detect"}:
         return None
     if cleaned in LANGUAGES:
         return LANGUAGES[cleaned]
@@ -809,6 +810,7 @@ def apply_tool(
     tool: str,
     language: str = "English",
     stems: set[str] | None = None,
+    overwrite: bool = True,
     progress: Progress | None = None,
 ) -> dict[str, object]:
     if tool == "extract":
@@ -823,6 +825,7 @@ def apply_tool(
     if not targets:
         raise RuntimeError("Nothing to process.")
     changed = 0
+    skipped = 0
     errors = 0
     last_error = ""
     stopped = False
@@ -835,10 +838,15 @@ def apply_tool(
         produced: Path | None = None
         try:
             if tool == "transcribe":
-                if progress:
-                    progress(index - 1, total, f"Transcribing {clip.name}…")
-                transcribe_clip(clip, language)
-                line = f"{clip.name}: caption written."
+                if not overwrite and not _caption_empty(clip):
+                    skipped += 1
+                    line = f"{clip.name}: left as it is (caption already there)."
+                else:
+                    if progress:
+                        progress(index - 1, total, f"Transcribing {clip.name}…")
+                    transcribe_clip(clip, language)
+                    changed += 1
+                    line = f"{clip.name}: caption written."
             elif tool == "extract":
                 dest = dataset / f"{clip.stem}_audio.wav"
                 extract_wav(clip, dest)
@@ -847,6 +855,7 @@ def apply_tool(
                 if caption.is_file() and not written.is_file():
                     written.write_text(caption.read_text(encoding="utf-8"), encoding="utf-8")
                 line = f"{clip.name}: {dest.name}"
+                changed += 1
             else:
                 folder, _manifest = ensure_backup(dataset, clip)
                 produced = folder / f"step-{tool}.wav"
@@ -859,7 +868,7 @@ def apply_tool(
                     separate_vocals(clip, produced)
                 publish(dataset, clip, produced)
                 line = f"{clip.name}: {tool}."
-            changed += 1
+                changed += 1
         except Exception as exc:
             errors += 1
             last_error = str(exc)
@@ -872,7 +881,13 @@ def apply_tool(
             progress(index, total, line)
         if stopped:
             break
-    return {"changed": changed, "errors": errors, "error": last_error, "stopped": stopped}
+    return {
+        "changed": changed,
+        "skipped": skipped,
+        "errors": errors,
+        "error": last_error,
+        "stopped": stopped,
+    }
 
 
 def trim_clip(dataset: Path, clip: Path, start: float, end: float) -> str:

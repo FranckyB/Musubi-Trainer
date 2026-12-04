@@ -339,14 +339,18 @@ class ToolJobs:
                     counts = {"stopped": False}
                     message = f"Trimmed {written}."
                 elif task in {"transcribe", "extract", "normalize", "denoise", "separate"}:
+                    overwrite = True
+                    if "overwrite" in body:
+                        overwrite = str(body.get("overwrite")).lower() in {"1", "true", "yes", "on"}
                     counts = apply_tool(
                         dataset, log, lambda: self._cancelled("audio"),
                         tool=task,
                         language=str(body.get("language") or "English"),
                         stems=stems,
+                        overwrite=overwrite,
                         progress=progress,
                     )
-                    message = f"{counts['changed']} done, {counts['errors']} errors."
+                    message = f"{counts['changed']} done, {counts.get('skipped', 0)} skipped, {counts['errors']} errors."
                     if counts["error"]:
                         message += " " + str(counts["error"])
                 else:

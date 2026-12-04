@@ -361,6 +361,7 @@
       <button class="tool-btn" id="open-audio" type="button" hidden>Auto-split</button>
       <button class="tool-btn" id="open-masks" type="button">Masks</button>
       <button class="tool-btn" id="open-captions" type="button">Captions</button>
+      <button class="tool-btn" id="open-transcribe" type="button" hidden>Transcribe</button>
       <button class="tool-btn" id="open-text" type="button">Edit text</button>
       <button class="tool-btn" id="open-dupes" type="button">Duplicates</button>
     </div>
@@ -587,9 +588,11 @@ function countLabel(d) {
 }
 function syncEditorTools(d) {
   const image = isImageDataset(d);
+  const audio = d && d.media === "audio";
   ["show-all-masks", "open-masks", "open-captions", "open-dupes"].forEach((id) => { $(id).hidden = !image; });
   $("open-audio").hidden = image;
   $("open-audio").textContent = d && d.media === "video" ? "Extract audio" : "Auto-split";
+  $("open-transcribe").hidden = !audio;
 }
 function statusClass(text) {
   if (text === "Ready") return "status-ready";
@@ -1612,7 +1615,8 @@ async function openJob() {
   draw();
 }
 
-const AUDIO_LANGUAGES = ["English", "Chinese", "Japanese", "Korean", "German", "French", "Russian", "Portuguese", "Spanish", "Italian"];
+const AUDIO_LANGUAGES = ["Auto-detect", "English", "Chinese", "Japanese", "Korean", "German", "French", "Russian", "Portuguese", "Spanish", "Italian"];
+let transcribeSettings = { language: "Auto-detect", overwrite: false };
 const VIDEO_EXTS = ["mp4", "webm", "mov", "m4v", "mkv", "avi"];
 const waveCache = new Map();
 function isVideoShot(shot) { return VIDEO_EXTS.includes(shot.ext); }
@@ -1698,6 +1702,9 @@ function audioBody(task, stems) {
     language: $("audio-language") ? $("audio-language").value : "Auto-detect",
     stems: stems || [],
   };
+  if (task === "transcribe" && $("audio-overwrite")) {
+    body.overwrite = $("audio-overwrite").checked;
+  }
   if (task === "split") {
     body.split_min = Number($("split-min") && $("split-min").value) || 15;
     body.split_max = Number($("split-max") && $("split-max").value) || 25;
@@ -1731,6 +1738,28 @@ async function runAudio(task, stems) {
   const status = $("audio-status");
   if (status) status.textContent = started;
   pollTool("audio", job, d.name);
+}
+function openTranscribe() {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  const languages = AUDIO_LANGUAGES.map((name) => `<option ${name === transcribeSettings.language ? "selected" : ""}>${esc(name)}</option>`).join("");
+  openModal(`<h2>Transcribe</h2>
+    <p class="note">Write captions for the audio clips in ${esc(d.name)}. Leave Replace Existing off to skip clips that already have text.</p>
+    <label class="field">Language<select id="audio-language">${languages}</select></label>
+    <label class="check"><input id="audio-overwrite" type="checkbox" ${transcribeSettings.overwrite ? "checked" : ""}> Replace Existing</label>
+    <p class="note" id="audio-status"></p>
+    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="tool-btn" id="audio-stop" type="button">Stop</button><button class="primary" id="audio-run" type="button">Transcribe</button></div>`, "sheet");
+  $("modal-close").onclick = closeModal;
+  $("audio-stop").onclick = async () => {
+    try { await api("/api/datasets/jobs/audio/cancel", { method: "POST", body: {} }); }
+    catch (error) { toast(error.message); }
+  };
+  $("audio-run").onclick = async () => {
+    transcribeSettings.language = $("audio-language").value;
+    transcribeSettings.overwrite = $("audio-overwrite").checked;
+    try { await runAudio("transcribe", []); }
+    catch (error) { toast(error.message); }
+  };
 }
 function openAutoSplit(stem) {
   const d = datasetByName(editorName);
@@ -2434,6 +2463,7 @@ $("file-input").onchange = async () => {
   }
 };
 $("open-captions").onclick = openCaptions;
+$("open-transcribe").onclick = openTranscribe;
 $("open-text").onclick = openText;
 async function openDuplicates() {
   const d = datasetByName(editorName);
