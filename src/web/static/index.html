@@ -135,12 +135,6 @@
     display: block; max-width: min(92vw, 1400px); max-height: 90vh;
     width: auto; height: auto; object-fit: contain; cursor: zoom-out; background: #101216;
   }
-  .pic-lightbox-size {
-    position: absolute; top: 8px; left: 8px; z-index: 1;
-    background: rgba(16, 18, 22, 0.72); color: #f2f4f7;
-    font-size: 12px; line-height: 1.2; padding: 3px 8px; border-radius: 3px;
-    pointer-events: none;
-  }
   .pic .meta { padding: 8px 12px 0; color: var(--faint); font-size: 12px; line-height: 1.35; min-width: 0; }
   .pic .meta b {
     color: var(--text);
@@ -399,7 +393,6 @@
 <div class="pic-lightbox" id="pic-lightbox" hidden>
   <button class="pic-lightbox-hit" id="pic-lightbox-hit" type="button" aria-label="Close preview"></button>
   <figure class="pic-lightbox-card">
-    <span class="pic-lightbox-size" id="pic-lightbox-size"></span>
     <img id="pic-lightbox-img" alt="">
   </figure>
 </div>
@@ -961,7 +954,6 @@ function toggleImageLightbox(index) {
   lightboxStem = shot.stem;
   $("pic-lightbox-img").src = show ? maskUrl(d.name, shot.stem) : mediaUrl(d.name, shot.file);
   $("pic-lightbox-img").alt = shot.file || "";
-  $("pic-lightbox-size").textContent = `${shot.w}×${shot.h}`;
   $("pic-lightbox").hidden = false;
 }
 async function openEditor(name) {
