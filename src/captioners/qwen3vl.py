@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .common import empty_cuda_cache, model_ref, with_trigger
-from .qwen_files import find_text_encoder, load_state_dict
+from .qwen_files import find_text_encoder
 
 MODELS = {
     "qwen3-vl-4b": ("Qwen/Qwen3-VL-4B-Instruct", "Qwen3-VL-4B-Instruct"),
@@ -123,6 +123,8 @@ def _load_local(model_id: str, path: Path) -> Any:
     import torch
     from accelerate import init_empty_weights
     from transformers import Qwen3VLConfig, Qwen3VLForConditionalGeneration
+
+    from .qwen_files import load_state_dict
 
     config = Qwen3VLConfig.from_dict(CONFIGS[model_id])
     with init_empty_weights():

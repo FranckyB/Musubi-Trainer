@@ -1,0 +1,75 @@
+"""Opening Captions must not download or init a caption model."""
+from __future__ import annotations
+
+import importlib
+import json
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parents[1]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from src.captioners import caption_image, list_captioners
+from src.web import caption_prefs
+
+
+class CaptionLazyLoadTests(unittest.TestCase):
+    def test_default_model_does_not_imply_qwen(self) -> None:
+        self.assertEqual(caption_prefs.default_model(), "")
+
+    def test_read_choices_leaves_model_empty(self) -> None:
+        choices = caption_prefs.read_choices({})
+        self.assertEqual(choices["model"], "")
+        self.assertEqual(choices["task"], "")
+
+    def test_store_choices_keeps_explicit_empty_model(self) -> None:
+        settings: dict[str, str] = {}
+        stored = caption_prefs.store_choices(settings, {"model": "", "task": "", "max_tokens": 128})
+        self.assertEqual(stored["model"], "")
+        self.assertEqual(json.loads(settings[caption_prefs.CHOICES_KEY])["model"], "")
+
+    def test_list_captioners_never_downloads_or_loads_qwen(self) -> None:
+        calls: list[str] = []
+
+        def boom(name: str):
+            def _(*_a, **_k):
+                calls.append(name)
+                raise AssertionError(name)
+            return _
+
+        hub = mock.Mock()
+        hub.snapshot_download = boom("snapshot_download")
+        transformers = mock.Mock()
+        transformers.AutoProcessor.from_pretrained = boom("AutoProcessor")
+        transformers.Qwen3VLForConditionalGeneration.from_pretrained = boom("Qwen3VL")
+        with mock.patch.dict(
+            "sys.modules",
+            {"huggingface_hub": hub, "transformers": transformers, "torch": mock.Mock()},
+        ):
+            with mock.patch("src.captioners.common.model_ref", side_effect=boom("model_ref")):
+                rows = list_captioners()
+        self.assertFalse(calls)
+        self.assertTrue(any(row["id"] == "qwen3-vl-8b" for row in rows))
+        qwen_rows = [row for row in rows if str(row["id"]).startswith("qwen3-vl")]
+        self.assertTrue(qwen_rows)
+        for row in qwen_rows:
+            detail = str(row.get("detail", "")).lower()
+            self.assertTrue("text encoder" in detail or "downloads the first time you caption" in detail)
+
+    def test_qwen_files_import_does_not_load_torch_at_module_level(self) -> None:
+        sys.modules.pop("src.captioners.qwen_files", None)
+        module = importlib.import_module("src.captioners.qwen_files")
+        preamble = Path(module.__file__).read_text(encoding="utf-8").split("def load_state_dict", 1)[0]
+        self.assertNotRegex(preamble, r"(?m)^import torch$")
+        self.assertIsNone(module.find_text_encoder("qwen3-vl-8b"))
+
+    def test_caption_image_rejects_empty_model(self) -> None:
+        with self.assertRaises(ValueError):
+            caption_image("", "Caption", Path("0001.png"))
+
+
+if __name__ == "__main__":
+    unittest.main()
