@@ -42,16 +42,16 @@
   .section-label { display: flex; align-items: baseline; gap: 8px; padding: 10px 14px 0; color: var(--muted); font-size: 12px; }
   .toolbar { display: flex; gap: 8px; align-items: center; padding: 8px 14px; }
   .dataset-scroll { flex: 1; min-height: 120px; overflow: auto; padding: 4px 14px 14px; }
-  .cards { display: flex; flex-wrap: wrap; gap: 14px; align-content: flex-start; }
-  .card { width: 168px; background: #1a1d22; border: 2px solid #2c3138; border-radius: 6px; overflow: hidden; text-align: left; padding: 0; position: relative; }
+  .cards { display: flex; flex-wrap: wrap; gap: 16px; align-content: flex-start; }
+  .card { width: 188px; background: #1a1d22; border: 2px solid #2c3138; border-radius: 6px; overflow: hidden; text-align: left; padding: 0; position: relative; }
   .card.selected { border-color: #4c8dff; }
   .card-hit { display: block; width: 100%; background: transparent; border: 0; padding: 0; text-align: left; color: inherit; }
-  .thumb { height: 148px; background: #111; }
+  .thumb { height: 160px; background: #111; }
   .thumb svg, .thumb img { width: 100%; height: 100%; display: block; object-fit: contain; background: #101216; }
-  .card-meta { padding: 8px 10px 6px; }
-  .card-meta strong { display: block; font-size: 13px; }
-  .card-meta span { color: var(--muted); font-size: 12px; }
-  .edit-btn { width: 100%; height: 26px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: #22262c; }
+  .card-meta { padding: 12px 12px 10px; }
+  .card-meta strong { display: block; font-size: 15px; font-weight: 650; line-height: 1.3; }
+  .card-meta span { color: var(--muted); font-size: 13px; line-height: 1.35; }
+  .edit-btn { width: 100%; height: 30px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: #22262c; font-size: 13px; }
   .edit-btn:hover { background: #3a424c; }
   .create-job { margin: 0 14px 10px; height: 34px; border: 0; border-radius: 3px; background: var(--blue); color: white; font-weight: 600; }
   .create-job:hover { background: var(--blue-2); }
@@ -88,15 +88,48 @@
   .replace-row { display: flex; gap: 8px; align-items: flex-end; }
   .replace-row input { width: 120px; }
   .editor-body { flex: 1; min-height: 0; overflow: auto; background: #16181c; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; padding: 14px; align-items: start; }
-  .pic { background: #1c2026; border: 1px solid #2e343c; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
-  .pic .frame { height: 168px; background: #101216; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; padding: 16px; align-items: start; }
+  .pic { background: #1c2026; border: 1px solid #2e343c; border-radius: 6px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+  .pic .frame { height: 200px; background: #101216; }
   .pic .frame svg, .pic .frame img, .pic .frame canvas, .pic .frame video, .thumb svg, .thumb img, .thumb canvas { width: 100%; height: 100%; display: block; object-fit: contain; background: #101216; }
-  .pic .meta { padding: 6px 10px 0; color: var(--faint); font-size: 11px; min-width: 0; }
-  .pic .meta b { color: var(--text); font-weight: 600; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pic textarea { margin: 8px 10px; height: 76px; min-height: 76px; max-height: 76px; resize: none; width: auto; }
-  .pic .actions { display: flex; gap: 6px; padding: 0 10px 10px; }
-  .pic .actions button { flex: 1; height: 26px; }
+  .pic .meta {
+    padding: 8px 12px;
+    min-width: 0;
+    text-align: center;
+    background: #252930;
+    border-bottom: 1px solid #2e343c;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .pic .meta b {
+    color: #c5cad3;
+    font-weight: 500;
+    font-size: 12px;
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pic .meta span { display: block; margin-top: 2px; color: var(--faint); font-size: 11px; }
+  .pic textarea {
+    margin: 0;
+    width: 100%;
+    height: 168px;
+    min-height: 168px;
+    max-height: 168px;
+    resize: none;
+    border: 0;
+    border-radius: 0;
+    border-bottom: 1px solid #2e343c;
+    padding: 14px 16px;
+    background: #141a24;
+    color: #e8edf3;
+    font: 14px/1.5 ui-monospace, "Cascadia Mono", "Consolas", "Noto Sans Mono", monospace;
+  }
+  .pic .actions { display: flex; gap: 8px; padding: 8px 12px 0; }
+  .pic .actions:last-child { padding-bottom: 12px; }
+  .pic .actions button { flex: 1; height: 28px; font-size: 13px; }
   .clip-face { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
   .clip-face:hover, .clip-face:focus-visible, .clip-face.playing { box-shadow: inset 0 0 0 2px var(--blue-2); }
   .clip-face canvas, .clip-face video { pointer-events: none; }
@@ -666,7 +699,7 @@ function renderEditor() {
       return `<article class="pic clip" data-shot="${i}">
         <div class="frame"><div class="clip-face${clipPlayStem === shot.stem ? " playing" : ""}" data-open="${i}" title="Click to play. Double-click to edit.">${face}</div></div>
         <div class="meta"><b title="${esc(shot.file)}">${esc(shot.file)}</b><span data-clip-meta="${i}" data-saved="${shot.has_backup ? "1" : "0"}">${esc(note)}</span></div>
-        <textarea data-cap="${i}">${esc(shot.caption || "")}</textarea>
+        <textarea data-cap="${i}" spellcheck="false">${esc(shot.caption || "")}</textarea>
         ${transcribe}
         <div class="actions">
           <button class="tool-btn" type="button" data-edit-clip="${i}">Edit</button>
@@ -678,8 +711,8 @@ function renderEditor() {
     const src = show ? maskUrl(d.name, shot.stem) : mediaUrl(d.name, shot.file);
     return `<article class="pic" data-shot="${i}">
       <div class="frame"><img src="${esc(src)}" alt=""></div>
-      <div class="meta"><b title="${esc(shot.file)}">${esc(shot.file)}</b>${shot.w}×${shot.h} · ${megapixels(shot)} MP · ${shot.has_mask ? "has a mask" : "no mask"}</div>
-      <textarea data-cap="${i}">${esc(shot.caption)}</textarea>
+      <div class="meta"><b title="${esc(shot.file)}">${esc(shot.file)}</b><span>${shot.w}×${shot.h} · ${megapixels(shot)} MP · ${shot.has_mask ? "has a mask" : "no mask"}</span></div>
+      <textarea data-cap="${i}" spellcheck="false">${esc(shot.caption)}</textarea>
       <div class="actions">
         <button class="tool-btn" type="button" data-recap="${i}">Re-caption</button>
       </div>
