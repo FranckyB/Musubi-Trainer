@@ -397,6 +397,7 @@
   </figure>
 </div>
 <div class="clip-menu" id="clip-menu" hidden></div>
+<div class="clip-menu" id="dataset-menu" hidden></div>
 <div class="job-menu" id="job-menu" hidden></div>
 <audio id="clip-preview" preload="none"></audio>
 <div class="toast" id="toast" hidden></div>
@@ -691,8 +692,29 @@ function hideJobMenu() {
   menu.hidden = true;
   menu.innerHTML = "";
 }
+function hideDatasetMenu() {
+  const menu = $("dataset-menu");
+  menu.hidden = true;
+  menu.innerHTML = "";
+}
+function showDatasetMenu(event, name) {
+  event.preventDefault();
+  hideJobMenu();
+  hideClipMenu();
+  selected.clear();
+  selected.add(name);
+  renderCards();
+  const menu = $("dataset-menu");
+  menu.innerHTML = `<button type="button" data-dataset-action="open" data-name="${esc(name)}">Open Dataset</button>`;
+  menu.hidden = false;
+  const box = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(event.clientX, window.innerWidth - box.width - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(event.clientY, window.innerHeight - box.height - 8))}px`;
+}
 function showJobMenu(event, name) {
   event.preventDefault();
+  hideDatasetMenu();
+  hideClipMenu();
   queueSelected.clear();
   queueSelected.add(name);
   renderQueue();
@@ -700,6 +722,8 @@ function showJobMenu(event, name) {
   if (!job) return;
   const menu = $("job-menu");
   menu.innerHTML = `
+    <button type="button" data-job-action="open-output" data-name="${esc(name)}">Open output folder</button>
+    <hr>
     <button type="button" data-job-action="ema" data-name="${esc(name)}">LoRA Post-Hoc EMA Merge</button>
     <button type="button" data-job-action="hold" data-name="${esc(name)}" data-held="${job.hold ? "1" : "0"}" ${job.status === "done" ? "disabled" : ""}>${job.hold ? "Enable Job" : "Disable Job"}</button>
     <button type="button" data-job-action="stop" data-name="${esc(name)}">Stop Job</button>
@@ -708,7 +732,7 @@ function showJobMenu(event, name) {
     <button type="button" data-job-action="delete" data-name="${esc(name)}">Delete Job</button>`;
   menu.hidden = false;
   const left = Math.min(event.clientX, window.innerWidth - 240);
-  const top = Math.min(event.clientY, window.innerHeight - 220);
+  const top = Math.min(event.clientY, window.innerHeight - 260);
   menu.style.left = `${Math.max(8, left)}px`;
   menu.style.top = `${Math.max(8, top)}px`;
 }
@@ -2252,6 +2276,28 @@ $("cards").addEventListener("click", (event) => {
   else selected.add(name);
   renderCards();
 });
+$("cards").addEventListener("contextmenu", (event) => {
+  const card = event.target.closest(".card[data-name]");
+  if (!card) return;
+  showDatasetMenu(event, card.dataset.name);
+});
+$("dataset-menu").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-dataset-action]");
+  if (!button) return;
+  const name = button.dataset.name;
+  const action = button.dataset.datasetAction;
+  hideDatasetMenu();
+  try {
+    if (action === "open") {
+      const result = await api(`/api/datasets/${encodeURIComponent(name)}/open`, { method: "POST", body: {} });
+      toast(`Opened ${result.path || name}`);
+    }
+  } catch (error) { toast(error.message); }
+});
+document.addEventListener("click", (event) => {
+  if (!$("dataset-menu").hidden && !event.target.closest("#dataset-menu")) hideDatasetMenu();
+});
+window.addEventListener("keydown", (event) => { if (event.key === "Escape") hideDatasetMenu(); });
 function clearCaptionTimers(name) {
   for (const key of [...captionTimers.keys()]) {
     if (name && !key.startsWith(`${name}/`)) continue;
@@ -2957,6 +3003,11 @@ $("job-menu").addEventListener("click", async (event) => {
   const action = button.dataset.jobAction;
   hideJobMenu();
   try {
+    if (action === "open-output") {
+      const result = await api("/api/jobs/open-output", { method: "POST", body: { name } });
+      toast(`Opened ${result.path || name}`);
+      return;
+    }
     if (action === "ema") { await openMerge(name); return; }
     if (action === "hold") {
       await api("/api/jobs/hold", { method: "POST", body: { name, hold: button.dataset.held !== "1" } });
