@@ -23,6 +23,7 @@ from ..captioners import caption_image, captioner_by_id, list_captioners, unload
 from .caption_prefs import default_model, read_choices, store_choices
 from ..dataset_masks import KINDS, generate_masks, training_images
 from .model_settings import browse_directory, read_model_settings, scan_model_paths, write_model_settings
+from .native_pick import NativePickUnavailable, pick_path
 from .train_queue import TrainQueue
 from .train_view import machine_status
 from .duplicates import find_duplicates, move_duplicates
@@ -532,6 +533,20 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 self._json(404, {"error": str(exc)})
             except PermissionError as exc:
                 self._json(403, {"error": str(exc)})
+            return
+        if method == "POST" and parts == ["api", "pick-path"]:
+            body = self._body()
+            try:
+                self._json(200, pick_path(
+                    kind=str(body.get("kind", "")),
+                    initial=str(body.get("initial", "")),
+                    only=str(body.get("only", "")),
+                    title=str(body.get("title", "")),
+                ))
+            except NativePickUnavailable as exc:
+                self._json(503, {"error": str(exc), "native": False})
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
             return
         if method == "POST" and parts == ["api", "model-settings", "scan"]:
             body = self._body()

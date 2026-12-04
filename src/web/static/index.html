@@ -1115,7 +1115,13 @@ function renderSettings() {
     };
   });
   $("modal-card").querySelectorAll("[data-browse-dir]").forEach((button) => {
-    button.onclick = () => openPicker({ kind: "dir", input: $(button.dataset.browseDir) });
+    const titles = {
+      "trainers-root": "Select Trainers root folder",
+      "musubi-dir": "Select Musubi folder",
+      "sd-scripts-dir": "Select sd-scripts folder",
+    };
+    const id = button.dataset.browseDir;
+    button.onclick = () => openPicker({ kind: "dir", input: $(id), title: titles[id] || "Select folder" });
   });
   const openBoard = $("tb-open");
   if (openBoard) openBoard.onclick = async () => {
@@ -1137,7 +1143,13 @@ function renderSettings() {
   $("modal-card").querySelectorAll("[data-browse-model]").forEach((button) => {
     button.onclick = () => {
       const row = button.closest(".comp-row");
-      openPicker({ kind: "file", input: row.querySelector("[data-model-path]") });
+      const label = (row && row.querySelector("span") && row.querySelector("span").textContent) || "model file";
+      openPicker({
+        kind: "file",
+        input: row.querySelector("[data-model-path]"),
+        title: `Select ${label}`,
+        only: "safetensors",
+      });
     };
   });
   const location = $("download-location");
@@ -1145,7 +1157,7 @@ function renderSettings() {
   const comfy = $("comfy-path");
   if (comfy) comfy.oninput = () => { comfyPath = comfy.value.trim(); };
   const browse = $("comfy-browse");
-  if (browse) browse.onclick = () => openPicker({ kind: "dir", input: comfy });
+  if (browse) browse.onclick = () => openPicker({ kind: "dir", input: comfy, title: "Select ComfyUI models folder" });
   const scan = $("comfy-scan");
   if (scan) scan.onclick = async () => {
     comfyPath = $("comfy-path").value.trim();
@@ -2863,9 +2875,14 @@ function closePicker() {
   $("picker-card").innerHTML = "";
   pickerTarget = null;
 }
+function applyPickedPath(input, path) {
+  if (!input || !path) return;
+  input.value = path;
+  input.dispatchEvent(new Event("input"));
+}
 async function loadPicker(path) {
   const weights = pickerTarget && pickerTarget.kind === "file";
-  const only = weights ? "&only=safetensors" : "";
+  const only = weights || (pickerTarget && pickerTarget.only === "safetensors") ? "&only=safetensors" : "";
   const data = await api(`/api/browse?path=${encodeURIComponent(path || "")}${only}`);
   const up = data.parent ? `<button type="button" data-picker-dir="${esc(data.parent)}">Up</button>` : "";
   const join = (name) => `${data.path === "/" ? "" : data.path.replace(/\/$/, "")}/${name}`;
@@ -2878,6 +2895,7 @@ async function loadPicker(path) {
     : "";
   $("picker-card").innerHTML = `<h2>${weights ? "Choose a model" : "Choose a folder"}</h2>
     <p class="picker-path">${esc(data.path)}</p>
+    <p class="hint">Limited browser — native OS picker was unavailable.</p>
     ${weights ? `<p class="hint">Only .safetensors files are listed.</p>` : ""}
     <div class="picker-list">${up}${folders}${files}${empty}</div>
     <div class="modal-actions">${useFolder}<button class="tool-btn" id="picker-cancel" type="button">Cancel</button></div>`;
@@ -2894,15 +2912,39 @@ async function loadPicker(path) {
 function choosePickerPath(path) {
   const input = pickerTarget && pickerTarget.input;
   closePicker();
-  if (!input) return;
-  input.value = path;
-  input.dispatchEvent(new Event("input"));
+  applyPickedPath(input, path);
 }
-function openPicker(target) {
+function openLimitedPicker(target) {
   pickerTarget = target;
   const current = (target.input && target.input.value.trim()) || comfyPath || "";
   $("picker").hidden = false;
   loadPicker(current).catch((error) => { closePicker(); toast(error.message); });
+}
+async function openPicker(target) {
+  const current = (target.input && target.input.value.trim()) || comfyPath || "";
+  const only = target.kind === "file" || target.only === "safetensors" ? "safetensors" : "";
+  try {
+    const response = await fetch("/api/pick-path", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kind: target.kind,
+        initial: current,
+        only,
+        title: target.title || "",
+      }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (response.status === 503 || result.native === false) {
+      openLimitedPicker(target);
+      return;
+    }
+    if (!response.ok) throw new Error(result.error || response.statusText);
+    if (result.cancelled) return;
+    applyPickedPath(target.input, result.path);
+  } catch (error) {
+    toast(error.message || String(error));
+  }
 }
 $("picker").addEventListener("click", (event) => { if (event.target === $("picker")) closePicker(); });
 function drawMeters(machine) {
