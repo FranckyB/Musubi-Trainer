@@ -234,13 +234,10 @@
   .preset-row {
     display: flex; gap: 8px; align-items: flex-end; margin-top: 4px;
   }
-  .preset-row .preset-select-field { flex: 1.2; min-width: 0; margin: 0; }
+  .preset-row .preset-select-field { flex: 1; min-width: 0; margin: 0; }
   .preset-row .preset-select-field select { width: 100%; height: 30px; }
-  .preset-row #preset-name {
-    flex: 1; min-width: 110px; height: 30px; background: var(--bg-deep);
-    border: 1px solid var(--line); border-radius: 4px; padding: 0 8px;
-  }
-  .preset-row .tool-btn { flex: 0 0 auto; height: 30px; white-space: nowrap; }
+  .preset-row .tool-btn { flex: 0 0 auto; height: 30px; min-width: 30px; white-space: nowrap; }
+  #nest { z-index: 8; }
   .modal.sheet .field input[type="range"] { height: auto; padding: 8px 0; }
   .text-preview { margin-top: 10px; max-height: 200px; overflow: auto; }
   .text-preview article { padding: 8px 0; border-top: 1px solid var(--line); }
@@ -301,7 +298,7 @@
   .preset-actions input { flex: 1; background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; height: 28px; padding: 0 8px; }
   @media (max-width: 640px) {
     .preset-row { flex-wrap: wrap; }
-    .preset-row .preset-select-field, .preset-row #preset-name { flex: 1 1 100%; }
+    .preset-row .preset-select-field { flex: 1 1 100%; }
   }
   .dset-row .field input { width: 100%; }
   .job-menu { position: fixed; z-index: 9; min-width: 220px; background: #e8eaed; border: 1px solid #b8bec7; box-shadow: var(--shadow); padding: 4px 0; color: #111; }
@@ -406,6 +403,7 @@
   </section>
 </div>
 <div class="modal-back" id="modal" hidden><div class="modal" id="modal-card" role="dialog" aria-modal="true"></div></div>
+<div class="modal-back" id="nest" hidden><div class="modal compact" id="nest-card" role="dialog" aria-modal="true"></div></div>
 <div class="modal-back" id="picker" hidden><div class="modal sheet" id="picker-card" role="dialog" aria-modal="true"></div></div>
 <div class="pic-lightbox" id="pic-lightbox" hidden>
   <button class="pic-lightbox-hit" id="pic-lightbox-hit" type="button" aria-label="Close preview"></button>
@@ -1101,6 +1099,7 @@ async function runCaptions(onlyMissing, stems) {
   }
 }
 let settleConfirm = null;
+let settleNest = null;
 function confirmAction(title, message, okLabel) {
   return new Promise((resolve) => {
     let settled = false;
@@ -1119,9 +1118,60 @@ function confirmAction(title, message, okLabel) {
     $("modal-ok").onclick = () => finish(true);
   });
 }
+function openNest(html) {
+  $("nest-card").innerHTML = html;
+  $("nest").hidden = false;
+}
+function closeNest() {
+  settleNest = null;
+  $("nest").hidden = true;
+  $("nest-card").innerHTML = "";
+}
+function nestConfirm(title, message, okLabel = "Delete") {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (accepted) => {
+      if (settled) return;
+      settled = true;
+      closeNest();
+      resolve(accepted);
+    };
+    settleNest = () => finish(false);
+    openNest(`<h2>${esc(title)}</h2>
+      <p class="note">${esc(message)}</p>
+      <div class="modal-actions"><button class="tool-btn" id="nest-cancel" type="button">Cancel</button><button class="primary danger" id="nest-ok" type="button">${esc(okLabel)}</button></div>`);
+    $("nest-cancel").onclick = () => finish(false);
+    $("nest-ok").onclick = () => finish(true);
+  });
+}
+function nestPrompt(title, message, initial = "", okLabel = "Save") {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      closeNest();
+      resolve(value);
+    };
+    settleNest = () => finish(null);
+    openNest(`<h2>${esc(title)}</h2>
+      <p class="note">${esc(message)}</p>
+      <label class="field">Name<input id="nest-input" type="text" value="${esc(initial)}"></label>
+      <div class="modal-actions"><button class="tool-btn" id="nest-cancel" type="button">Cancel</button><button class="primary" id="nest-ok" type="button">${esc(okLabel)}</button></div>`);
+    const input = $("nest-input");
+    input.focus();
+    input.select();
+    input.onkeydown = (event) => {
+      if (event.key === "Enter") { event.preventDefault(); $("nest-ok").click(); }
+    };
+    $("nest-cancel").onclick = () => finish(null);
+    $("nest-ok").onclick = () => finish(input.value.trim());
+  });
+}
 function openModal(html, kind) {
   const playing = $("bench-audio");
   if (playing) playing.pause();
+  closeNest();
   $("modal-card").classList.remove("compact", "sheet", "bench");
   if (kind === true) kind = "compact";
   if (kind) $("modal-card").classList.add(kind);
@@ -1131,6 +1181,7 @@ function openModal(html, kind) {
 function closeModal() {
   const playing = $("bench-audio");
   if (playing) playing.pause();
+  closeNest();
   $("modal").hidden = true;
   $("modal-card").classList.remove("compact", "sheet", "bench");
   $("modal-card").innerHTML = "";
@@ -1684,9 +1735,9 @@ async function openJob() {
       <p class="note" style="margin-top:0">${multi ? `${chosen.length} jobs, one per dataset: ${esc(jobNames.join(", "))}.` : `One job using ${esc(jobNames.join(", "))}.`}</p>
       <div class="preset-row">
         <label class="field preset-select-field">Preset<select id="job-preset">${optionNames.map((name) => `<option ${name === draw.presetName ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>
-        <input id="preset-name" placeholder="Preset name" value="${esc(saved ? draw.presetName : "")}">
+        <button class="tool-btn" id="preset-reload" type="button" title="Reload preset">↻</button>
         <button class="tool-btn" id="preset-save" type="button">Save preset</button>
-        <button class="tool-btn" id="preset-delete" type="button" ${saved ? "" : "disabled"}>Delete</button>
+        <button class="tool-btn" id="preset-delete" type="button" ${saved ? "" : "disabled"} title="Delete preset">Delete</button>
       </div>
       <p class="preset-line">${esc(summary)}</p>
       ${disclosure("training", "Training settings", summary, `<div class="stack">
@@ -1763,20 +1814,19 @@ async function openJob() {
       draw.presetName = $("job-preset").value;
       draw({ resetForm: true });
     };
-    const field = (label) => {
-      const value = readField(label);
-      return value == null ? "" : String(value).trim();
+    $("preset-reload").onclick = () => {
+      captureForm();
+      draw({ resetForm: true });
     };
-    const box = (label) => !!readBox(label);
     $("preset-save").onclick = async () => {
       captureForm();
-      const presetName = $("preset-name").value.trim();
+      const suggested = draw.presetName || "";
+      const presetName = await nestPrompt("Save preset", "Name for this preset.", suggested, "Save");
+      if (presetName == null) return;
       if (!presetName) { toast("Name the preset first."); return; }
-      const exists = savedPreset(family, presetName);
-      if (exists && $("preset-save").dataset.confirm !== presetName) {
-        $("preset-save").dataset.confirm = presetName;
-        $("preset-save").textContent = "Overwrite";
-        return;
+      if (savedPreset(family, presetName)) {
+        const overwrite = await nestConfirm("Overwrite preset?", `Replace saved preset “${presetName}”?`, "Overwrite");
+        if (!overwrite) return;
       }
       const values = {
         network_type: network,
@@ -1830,6 +1880,8 @@ async function openJob() {
     };
     $("preset-delete").onclick = async () => {
       if (!saved) { toast("Select a saved preset."); return; }
+      const ok = await nestConfirm("Delete preset?", `Delete saved preset “${saved.name}”?`, "Delete");
+      if (!ok) return;
       try {
         await api(`/api/job-presets?family=${encodeURIComponent(family)}&name=${encodeURIComponent(saved.name)}`, { method: "DELETE" });
         savedPresets = savedPresets.filter((item) => !(item.family === family && item.name === saved.name));
@@ -3250,8 +3302,14 @@ $("start").onclick = async () => {
 };
 $("modal").addEventListener("click", (event) => {
   if (event.target !== $("modal")) return;
+  if (!$("nest").hidden) return;
   if (settleConfirm) settleConfirm();
   else closeModal();
+});
+$("nest").addEventListener("click", (event) => {
+  if (event.target !== $("nest")) return;
+  if (settleNest) settleNest();
+  else closeNest();
 });
 document.addEventListener("keydown", (event) => {
   if (event.key === " " && !$("modal").hidden && $("bench-play") && event.target.tagName !== "INPUT" && event.target.tagName !== "TEXTAREA") {
@@ -3262,6 +3320,11 @@ document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   if (!$("pic-lightbox").hidden) { closeImageLightbox(); return; }
   if (!$("picker").hidden) { closePicker(); return; }
+  if (!$("nest").hidden) {
+    if (settleNest) settleNest();
+    else closeNest();
+    return;
+  }
   if (settleConfirm) { settleConfirm(); return; }
   if (!$("modal").hidden) closeModal();
 });
