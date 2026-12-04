@@ -49,6 +49,7 @@ class SdScriptsMaskTests(unittest.TestCase):
                     "",
                     "[[datasets]]",
                     f'image_directory = "{dataset}"',
+                    'cache_directory = "/tmp/latents-cache"',
                     "num_repeats = 2",
                     "",
                 ]
@@ -71,6 +72,7 @@ class SdScriptsMaskTests(unittest.TestCase):
         self.assertFalse((dataset / "0001-masklabel.png").exists())
         text = out.read_text(encoding="utf-8")
         self.assertIn(f'image_dir = "{dataset}"', text)
+        self.assertNotIn("cache_directory", text)
         self.assertIn(f'conditioning_data_dir = "{dataset / "masks"}"', text)
         self.assertIn("num_repeats = 2", text)
         self._assert_sd_scripts_uses_the_mask(out, copied)
@@ -92,6 +94,20 @@ class SdScriptsMaskTests(unittest.TestCase):
         self.assertTrue(any("masked loss off" in line for line in self.logs))
         self.assertIn(f'image_dir = "{dataset}"', text)
         self.assertNotIn("sd_train_images", text)
+
+    def test_sd_scripts_config_omits_cache_directory(self) -> None:
+        dataset = self.root / "Ada"
+        _rgb(dataset / "0001.png")
+
+        out, masked = _sd_scripts_dataset_config(self._write_launcher_toml(dataset), self._log)
+
+        self.assertFalse(masked)
+        text = out.read_text(encoding="utf-8")
+        self.assertEqual(out.name, "dataset.sdxl.toml")
+        self.assertNotIn("cache_directory", text)
+        self.assertIn(f'image_dir = "{dataset}"', text)
+        self.assertIn("num_repeats = 2", text)
+        self.assertIn('caption_extension = ".txt"', text)
 
     def test_mask_folder_without_sidecar_still_enables_loss(self) -> None:
         dataset = self.root / "Ada"
