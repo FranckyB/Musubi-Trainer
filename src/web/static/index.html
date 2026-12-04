@@ -234,15 +234,6 @@
   .modal.sheet .field input[type="text"], .modal.sheet .field input[type="number"], .modal.sheet .field input[type="range"] { width: 100%; }
   .stack { display: flex; flex-direction: column; gap: 8px; }
   .stack .field input, .stack .field select { width: 100%; }
-  .job-top .field.job-name-field { color: var(--text); font-size: 13px; font-weight: 650; gap: 5px; }
-  .job-top .field.job-name-field input {
-    height: 36px; font-size: 15px; font-weight: 650; color: var(--text);
-  }
-  .job-top .field.job-network-field { color: var(--text); font-size: 12px; font-weight: 600; gap: 5px; }
-  .job-top .field.job-network-field select {
-    height: 34px; font-size: 14px; font-weight: 600; color: var(--text);
-  }
-  .job-top .field.job-model-field select { height: 34px; font-size: 14px; color: var(--text); }
   .preset-row {
     display: flex; gap: 8px; align-items: flex-end; margin-top: 4px;
   }
@@ -294,6 +285,111 @@
   .disc .body { padding: 0 10px 10px; }
   .disc .body[hidden] { display: none; }
   .disc .body .dset-row strong { color: var(--text); }
+  .modal.job {
+    width: min(860px, 100%);
+    background: var(--panel);
+    color: #ffffff;
+  }
+  .modal.job h2,
+  .modal.job .field,
+  .modal.job .check,
+  .modal.job .note,
+  .modal.job .preset-line,
+  .modal.job .job-help,
+  .modal.job .job-card-head { color: #ffffff; }
+  .modal.job input[type="checkbox"] { accent-color: var(--blue); }
+  .modal.job .field input,
+  .modal.job .field select {
+    width: 100%;
+    height: 28px;
+    color: #ffffff;
+    background: var(--bg-deep);
+    border: 1px solid var(--line);
+  }
+  .modal.job .field input::placeholder { color: var(--muted); }
+  .modal.job .field select:focus,
+  .modal.job .field input:focus { border-color: #4c8dff; outline: none; }
+  .job-card {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 8px 10px 10px;
+    margin-top: 8px;
+  }
+  .job-setup {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 8px 12px;
+    align-items: end;
+  }
+  .job-net-row { display: flex; gap: 8px; align-items: end; min-width: 0; }
+  .job-net-row .field.short { width: 84px; flex: 0 0 84px; }
+  .seg {
+    display: inline-flex; height: 28px; padding: 2px; gap: 2px;
+    background: var(--bg-deep); border: 1px solid var(--line); border-radius: 6px;
+  }
+  .seg button {
+    border: 0; background: transparent; color: #ffffff; border-radius: 4px;
+    padding: 0 12px; height: 100%; font-weight: 650;
+  }
+  .seg button.on { background: var(--blue); color: #ffffff; }
+  .seg button:hover:not(.on) { background: #24344a; }
+  .job-name-row {
+    display: flex; gap: 10px; align-items: flex-end; margin-top: 8px;
+  }
+  .modal.job .job-name-field { flex: 1 1 220px; max-width: 360px; font-weight: 650; }
+  .modal.job .job-name-field input { font-size: 14px; font-weight: 650; }
+  .modal.job .job-name-row .multi {
+    margin: 0; height: 28px; align-items: center; white-space: nowrap; color: #ffffff;
+  }
+  .modal.job .job-help { margin: 6px 0 0; color: #e7e9ee; font-size: 12px; line-height: 1.35; }
+  .job-cols {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 12px;
+    align-items: end;
+  }
+  .job-cols .span-2 { grid-column: 1 / -1; }
+  .modal.job .job-cols .check {
+    margin: 0; min-height: 28px; white-space: normal; align-items: center; color: #ffffff;
+  }
+  .modal.job .disc {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .modal.job .disc > button {
+    background: #16325c;
+    color: #ffffff;
+    padding: 6px 10px;
+    min-height: 32px;
+  }
+  .modal.job .disc > button strong,
+  .modal.job .disc > button .hint { color: #ffffff; }
+  .modal.job .disc .body { padding: 8px 10px 10px; }
+  .modal.settings .tabs button.on { color: #ffffff; border-bottom-color: var(--blue); }
+  .modal.settings input[type="checkbox"] { accent-color: var(--blue); }
+  .modal.settings .block {
+    background: var(--bg);
+    padding: 0 10px 10px;
+    overflow: hidden;
+  }
+  .modal.settings .block h3 {
+    margin: 0 -10px 8px;
+    padding: 6px 10px;
+    background: #16325c;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 650;
+    border-radius: 5px 5px 0 0;
+  }
+  .modal.settings .family > button.on { background: #16325c; color: #ffffff; }
+  .modal.settings .field input:focus,
+  .modal.settings .field select:focus,
+  .modal.settings .path-row input:focus,
+  .modal.settings .form-grid input:focus,
+  .modal.settings .comp-row input:focus { border-color: #4c8dff; outline: none; }
   .preset-line { color: var(--text); font-size: 13px; margin: 4px 0 0; }
   .banner { margin: 8px 0 0; padding: 8px 10px; background: #1c2836; border: 1px solid #2d4a6d; border-radius: 4px; color: #c5d8ee; }
   .banner.warn { background: #2a261c; border-color: #5c5130; color: #e6d7a8; }
@@ -313,6 +409,9 @@
   @media (max-width: 640px) {
     .preset-row { flex-wrap: wrap; }
     .preset-row .preset-select-field { flex: 1 1 100%; }
+    .job-setup, .job-cols { grid-template-columns: 1fr; }
+    .job-net-row, .job-name-row { flex-wrap: wrap; }
+    .modal.job .job-name-row .multi { white-space: normal; }
   }
   .dset-row .field input { width: 100%; }
   .job-menu { position: fixed; z-index: 9; min-width: 220px; background: #e8eaed; border: 1px solid #b8bec7; box-shadow: var(--shadow); padding: 4px 0; color: #111; }
@@ -1244,7 +1343,7 @@ function openModal(html, kind) {
   const playing = $("bench-audio");
   if (playing) playing.pause();
   closeNest();
-  $("modal-card").classList.remove("compact", "sheet", "bench");
+  $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings");
   if (kind === true) kind = "compact";
   if (kind) $("modal-card").classList.add(kind);
   $("modal-card").innerHTML = html;
@@ -1255,7 +1354,7 @@ function closeModal() {
   if (playing) playing.pause();
   closeNest();
   $("modal").hidden = true;
-  $("modal-card").classList.remove("compact", "sheet", "bench");
+  $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings");
   $("modal-card").innerHTML = "";
 }
 
@@ -1268,7 +1367,7 @@ function renderSettings() {
     }).join("");
     const presets = PRESETS[name] || [];
     const presetSelect = `<label class="field" style="margin:0 0 8px 22px">Preferred preset<select data-preferred="${esc(name)}">${["--------", ...presets.map((p) => p.name)].map((n) => `<option ${n === (preferred[name] || "--------") ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`;
-    return `<div class="family"><button type="button" data-family="${esc(name)}">${open ? "▼" : "▶"}  ${esc(name)}</button>${open ? presetSelect + models : ""}</div>`;
+    return `<div class="family"><button type="button" class="${open ? "on" : ""}" data-family="${esc(name)}">${open ? "▼" : "▶"}  ${esc(name)}</button>${open ? presetSelect + models : ""}</div>`;
   }).join("");
   openModal(`<h2>Settings</h2>
     <div class="tabs">
@@ -1317,7 +1416,7 @@ function renderSettings() {
       <button class="tool-btn" type="button" id="modal-cancel" style="margin-right:auto">Reset settings</button>
       <button class="tool-btn" type="button" id="modal-close">Cancel</button>
       <button class="primary" type="button" id="modal-ok">Save</button>
-    </div>`);
+    </div>`, "settings");
   $("modal-card").querySelectorAll("[data-tab]").forEach((button) => {
     button.onclick = () => { settingsTab = button.dataset.tab; renderSettings(); };
   });
@@ -1748,14 +1847,14 @@ async function openJob() {
     const resChoices = family === "LTX" && f.ltxMode === "Audio Training" ? [64] : family === "LTX" ? [1280, 1920] : [256, 512, 768, 1024, 1280];
     const maskedOn = maskedChoice == null ? !!(items && !missing.length) : !!maskedChoice;
     const specific = family === "LTX"
-      ? disclosure("specific", "LTX", f.ltxMode, `<div class="stack">
+      ? disclosure("specific", "LTX", f.ltxMode, `<div class="job-cols">
           <label class="field">LTX mode<select><option ${f.ltxMode === "Image Training" ? "selected" : ""}>Image Training</option><option ${f.ltxMode === "Audio Training" ? "selected" : ""}>Audio Training</option></select></label>
           <label class="field">LoRA target preset<select>${(f.ltxMode === "Audio Training" ? ["audio"] : ["t2v", "v2v", "video_sa", "video_sa_ff", "video_sa_ca_ff", "full", "lycoris"]).map((name) => `<option ${name === (f.ltxTarget || (f.ltxMode === "Audio Training" ? "audio" : "t2v")) ? "selected" : ""}>${name}</option>`).join("")}</select></label>
           <label class="field">First-frame conditioning p<input value="${esc(f.firstFrame || "0.5")}"></label>
           <label class="check"><input type="checkbox" ${f.gemma === false ? "" : "checked"}> Gemma load in 4-bit</label>
         </div>`)
       : family === "Krea2"
-      ? disclosure("specific", "Krea 2", `shift ${f.shift || 2.5}`, `<div class="stack">
+      ? disclosure("specific", "Krea 2", `shift ${f.shift || 2.5}`, `<div class="job-cols">
           <label class="field">Weighting scheme<select>${["none", "sigma_sqrt", "logit_normal", "mode", "cosmap"].map((name) => `<option ${name === (f.weighting || "none") ? "selected" : ""}>${name}</option>`).join("")}</select></label>
           <label class="field">Discrete flow shift<input value="${esc(f.shift || 2.5)}"></label>
           <label class="field">Sample prompts<input value="${esc(f.prompts || "")}" placeholder="prompts.txt"></label>
@@ -1768,13 +1867,13 @@ async function openJob() {
           <label class="field">Turbo LoRA multiplier<input value="${esc(f.turboMult || "1.0")}"></label>
         </div>`)
       : moss
-      ? disclosure("specific", "MOSS-Image", `${f.weighting}, shift ${f.shift}`, `<div class="stack">
+      ? disclosure("specific", "MOSS-Image", `${f.weighting}, shift ${f.shift}`, `<div class="job-cols">
           <label class="field">Weighting scheme<select>${["logit_normal", "none", "sigma_sqrt", "mode", "cosmap"].map((name) => `<option ${name === f.weighting ? "selected" : ""}>${name}</option>`).join("")}</select></label>
           <label class="field">Discrete flow shift<input value="${esc(f.shift)}"></label>
           <label class="field">U-Net LR override<input value="${esc(f.unet || "")}" placeholder="optional"></label>
         </div>`)
       : scripts
-      ? disclosure("specific", "sd-scripts", "U-Net and text encoder LR", `<div class="stack">
+      ? disclosure("specific", "sd-scripts", "U-Net and text encoder LR", `<div class="job-cols">
           <label class="field">U-Net LR override<input value="${esc(f.unet || "")}" placeholder="optional"></label>
           <label class="field">Text Encoder LR override<input value="${esc(f.textLr || "")}" placeholder="optional"></label>
         </div>`)
@@ -1798,44 +1897,60 @@ async function openJob() {
     const schedulers = ["constant", "cosine", "cosine_with_restarts", "constant_with_warmup", "linear", "polynomial"];
     if (!schedulers.includes(f.scheduler)) schedulers.unshift(f.scheduler);
     openModal(`<h2>Create job</h2>
-      <div class="stack job-top">
-        <label class="field job-name-field">LoRA name<input id="job-name" value="${esc(multi ? "" : (jobName || `${jobNames[0] || "job"}_${SUFFIX[model] || family}`))}" ${multi ? "disabled" : ""} placeholder="${multi ? "Named from each dataset" : ""}"></label>
-        <label class="field job-model-field">Model${modelPicker(model)}</label>
-        <label class="field job-network-field">Network<select id="job-network"><option ${network === "lora" ? "selected" : ""}>lora</option><option ${network === "lokr" ? "selected" : ""}>lokr</option></select></label>
-      </div>
-      <label class="multi ${multi ? "" : "off"}"><input id="job-multi" type="checkbox" ${multi ? "checked" : ""}> Create 1 job per dataset</label>
-      <p class="note" style="margin-top:0">${multi ? `${chosen.length} jobs, one per dataset: ${esc(jobNames.join(", "))}.` : `One job using ${esc(jobNames.join(", "))}.`}</p>
-      <div class="preset-row">
-        <label class="field preset-select-field">Preset<select id="job-preset">${optionNames.map((name) => `<option ${name === draw.presetName ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>
-        <button class="tool-btn" id="preset-reload" type="button" title="Reload preset">↻</button>
-        <button class="tool-btn" id="preset-save" type="button">Save preset</button>
-        <button class="tool-btn" id="preset-delete" type="button" ${saved ? "" : "disabled"} title="Delete preset">Delete</button>
-      </div>
-      <p class="preset-line">${esc(summary)}</p>
-      ${disclosure("training", "Training settings", summary, `<div class="stack">
+      <section class="job-card">
+        <div class="job-setup">
+          <label class="field job-model-field">Model${modelPicker(model)}</label>
+          <div class="job-net-row">
+            <div class="field">
+              <span>Network</span>
+              <div class="seg" role="group" aria-label="Network">
+                <button type="button" data-network="lora" class="${network === "lora" ? "on" : ""}">LoRA</button>
+                <button type="button" data-network="lokr" class="${network === "lokr" ? "on" : ""}">LoKr</button>
+              </div>
+              <input type="hidden" id="job-network" value="${network === "lokr" ? "lokr" : "lora"}">
+            </div>
+            <label class="field short">Network dim<input value="${esc(f.dim)}"></label>
+            <label class="field short">Network alpha<input value="${esc(f.alpha)}"></label>
+          </div>
+        </div>
+        <p class="job-help">Dim is the rank. Alpha scales it.</p>
+        <div class="job-name-row">
+          <label class="field job-name-field">LoRA name<input id="job-name" value="${esc(multi ? "" : (jobName || `${jobNames[0] || "job"}_${SUFFIX[model] || family}`))}" ${multi ? "disabled" : ""} placeholder="${multi ? "Named from each dataset" : ""}"></label>
+          <label class="multi ${multi ? "" : "off"}"><input id="job-multi" type="checkbox" ${multi ? "checked" : ""}> Create 1 job per dataset</label>
+        </div>
+        <p class="job-help">${multi ? `${chosen.length} jobs, one per dataset: ${esc(jobNames.join(", "))}.` : `One job using ${esc(jobNames.join(", "))}.`}</p>
+      </section>
+      <section class="job-card">
+        <div class="preset-row">
+          <label class="field preset-select-field">Preset<select id="job-preset">${optionNames.map((name) => `<option ${name === draw.presetName ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>
+          <button class="tool-btn" id="preset-reload" type="button" title="Reload preset">↻</button>
+          <button class="tool-btn" id="preset-save" type="button">Save preset</button>
+          <button class="tool-btn" id="preset-delete" type="button" ${saved ? "" : "disabled"} title="Delete preset">Delete</button>
+        </div>
+        <p class="preset-line job-help">${esc(summary)}</p>
+      </section>
+      ${disclosure("training", "Training settings", summary, `<div class="job-cols">
         <label class="field">Optimizer<select>${OPTIMIZERS.map((name) => `<option ${name === f.optimizer ? "selected" : ""}>${name}</option>`).join("")}</select></label>
         <label class="field">Training steps<input value="${esc(f.steps)}"></label>
         <label class="field">Learning rate<input value="${esc(f.lr)}"></label>
-        <label class="field">Network dim<input value="${esc(f.dim)}"></label>
         <label class="field">Save every N steps<input value="${esc(f.save)}"></label>
-        <label class="field">Network alpha<input value="${esc(f.alpha)}"></label>
-        <label class="field">Optimizer args<input value="${esc(f.optimizerArgs || "")}" placeholder="key=value pairs"></label>
+        <label class="field span-2">Optimizer args<input value="${esc(f.optimizerArgs || "")}" placeholder="key=value pairs"></label>
       </div>`)}
-      ${disclosure("advanced", "Advanced", advancedSummary(f, swap), `<div class="stack">
+      ${disclosure("advanced", "Advanced", advancedSummary(f, swap), `<div class="job-cols">
         <label class="field">LR scheduler<select>${schedulers.map((name) => `<option ${name === f.scheduler ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>
         <label class="field">LR warmup steps<input value="${esc(f.warmup)}"></label>
         <label class="field">Grad accumulation<input value="${esc(f.accum || 1)}"></label>
         <label class="field">Batch size<input value="${esc(f.batch)}"></label>
         <label class="field">Data loader workers<input value="${esc(f.workers)}"></label>
         <label class="field">Resolution<select>${resChoices.map((n) => `<option ${Number(n) === Number(f.res) ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-        ${network === "lokr" ? `<label class="field">LoKr factor<input value="${esc(f.lokr || "-1")}"></label>` : ""}
-        ${swap ? `<label class="field">Blocks to swap<input value="${esc(f.blocks)}"></label>` : ""}
         ${sampling ? `<label class="field">Timestep sampling<select>${["sigma", "uniform", "sigmoid", "shift", "flux_shift", "flux2_shift", "krea2_shift", "qwen_shift", "logsnr", "shifted_logit_normal"].map((name) => `<option ${name === f.sampling ? "selected" : ""}>${name}</option>`).join("")}</select></label>` : ""}
+        ${swap ? `<label class="field">Blocks to swap<input value="${esc(f.blocks)}"></label>` : ""}
+        ${network === "lokr" ? `<label class="field">LoKr factor<input value="${esc(f.lokr || "-1")}"></label>` : ""}
       </div>`)}
       ${specific}
-      ${disclosure("flags", "Advanced flags", flagsSummary(f, moss), `<div>${flags}</div>`)}
-      ${disclosure("datasets", "Datasets", `${items} images · repeats ${f.repeats}`, `<div class="stack">
-        <label class="field">Repeats for every dataset<input id="repeats" value="${esc(f.repeats)}"></label>
+      ${disclosure("flags", "Advanced flags", flagsSummary(f, moss), `<div class="job-cols">${flags}</div>`)}
+      ${disclosure("datasets", "Datasets", `${items} images · repeats ${f.repeats}`, `<div>
+        <div class="job-cols"><label class="field">Repeats for every dataset<input id="repeats" value="${esc(f.repeats)}"></label></div>
         ${chosen.map((d) => `<div class="dset-row">${datasetThumbHtml(d)}<span><strong>${esc(d.name)}</strong> <span class="hint">${esc(mediaCountLabel(d))}</span></span><span></span><label class="field">Repeats<input class="ds-repeats" data-dataset="${esc(d.name)}" value="${esc(dsRepeats[d.name] ?? f.repeats)}"></label><button class="tool-btn" type="button" data-drop="${esc(d.name)}">✕</button></div>`).join("")}
         <div class="preset-actions">
           <div class="dset-add" id="job-add-wrap">${addDatasetPicker(jobNames)}</div>
@@ -1851,7 +1966,7 @@ async function openJob() {
       <div class="modal-actions">
         <button class="tool-btn" type="button" id="modal-close">Cancel</button>
         <button class="primary" type="button" id="modal-ok">${multi ? `Create ${chosen.length} jobs` : "Create job"}</button>
-      </div>`);
+      </div>`, "job");
 
     const syncLive = () => {
       captureForm();
@@ -1875,6 +1990,13 @@ async function openJob() {
       draw({ resetForm: true, resetName: true });
     };
     $("job-network").onchange = () => { network = $("job-network").value; draw(); };
+    $("modal-card").querySelectorAll("[data-network]").forEach((button) => {
+      button.onclick = () => {
+        $("job-network").value = button.dataset.network;
+        network = button.dataset.network;
+        draw();
+      };
+    });
     $("job-multi").onchange = () => {
       captureForm();
       multi = $("job-multi").checked;
