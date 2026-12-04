@@ -492,6 +492,11 @@ class TrainerHandler(BaseHTTPRequestHandler):
         if method == "GET" and not parts:
             self._file(STATIC_DIR / "index.html", "text/html; charset=utf-8")
             return
+        if method == "GET" and len(parts) == 1 and Path(parts[0]).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"}:
+            candidate = (STATIC_DIR / parts[0]).resolve()
+            if candidate.parent == STATIC_DIR.resolve() and candidate.is_file():
+                self._file(candidate)
+                return
         if method == "GET" and parts == ["api", "datasets"]:
             self._json(200, {"datasets": list_datasets(app.datasets_root)})
             return

@@ -197,6 +197,7 @@ def summarize(dataset: Path) -> dict[str, object]:
     thumb = ""
     if media == "image" and images:
         thumb = f"/media/{quote(dataset.name)}/{quote(images[0].name)}"
+    wave = clips[0].stem if media == "audio" and clips else ""
     return {
         "name": dataset.name,
         "media": media,
@@ -206,6 +207,7 @@ def summarize(dataset: Path) -> dict[str, object]:
         "masks": ready,
         "preview_masks": preview,
         "thumb": thumb,
+        "preview": wave,
     }
 
 
