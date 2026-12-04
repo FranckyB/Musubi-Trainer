@@ -78,13 +78,18 @@
   .queue-grip { flex: 0 0 7px; height: 7px; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: ns-resize; }
   .queue-grip:hover, .queue-grip.dragging { background: #2a4a72; }
   .queue-list { flex: 1 1 auto; min-height: 72px; overflow: auto; }
-  .queue-head { display: grid; grid-template-columns: 28px 28px 44px minmax(120px, 1.2fr) minmax(120px, 1fr) 88px 120px; gap: 8px; align-items: center; padding: 4px 14px; color: var(--muted); font-size: 12px; border-bottom: 1px solid #262a30; }
-  .queue-row { display: grid; grid-template-columns: 28px 28px 44px minmax(120px, 1.2fr) minmax(120px, 1fr) 88px 120px; gap: 8px; align-items: center; padding: 6px 14px; border-bottom: 1px solid #262a30; background: transparent; cursor: default; user-select: none; }
+  .queue-head { display: grid; grid-template-columns: 28px 28px 44px minmax(120px, 1.2fr) minmax(120px, 1fr) 88px 120px; gap: 8px; align-items: center; padding: 4px 14px; color: var(--muted); font-size: 12px; border-bottom: 1px solid #2e4466; }
+  .queue-row { display: grid; grid-template-columns: 28px 28px 44px minmax(120px, 1.2fr) minmax(120px, 1fr) 88px 120px; gap: 8px; align-items: center; padding: 6px 14px; border-bottom: 1px solid #2e4466; background: #1c2534; cursor: default; user-select: none; }
+  .queue-row.alt { background: #17202e; }
   .queue-row.selected { background: #1a2a40; }
-  .queue-row.held { color: #5a6474; }
+  .queue-row.held { color: #5a6474; background: #191e28; }
+  .queue-row.held.alt { background: #141923; }
   .queue-row.held .status { color: #5a6474; }
   .queue-row.held.selected { background: #243552; color: #8b93a0; }
   .queue-row.held.selected .status { color: #8b93a0; }
+  .queue-row.running { background: #163326; color: #a7f3cc; }
+  .queue-row.running .status { color: #a7f3cc; }
+  .queue-row.running.selected { background: #1c4332; }
   .queue-row.drag-over { background: #24344a; }
   .queue-row.dragging { opacity: 0.55; }
   .queue-drag { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: 0; color: var(--muted); cursor: grab; font-size: 16px; line-height: 1; padding: 0; }
@@ -98,6 +103,8 @@
   .queue-row .row-actions { justify-content: flex-end; flex-wrap: wrap; }
   .queue-row .del { color: #d98a8a; background: transparent; border: 0; height: 28px; width: 28px; padding: 0; }
   .queue-row .del:hover { color: #ffb0b0; background: #3a2a2a; }
+  .queue-row .stop-job { color: #f0a341; background: transparent; border: 1px solid #f0a341; height: 26px; padding: 0 10px; border-radius: 4px; font-weight: 650; }
+  .queue-row .stop-job:hover { color: #1c1408; background: #f0a341; }
   .log { flex: 0 0 64px; min-height: 0; overflow: auto; margin: 0; padding: 6px 14px 10px; color: #b7c0c8; font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; }
   .editor-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); background: #20242a; position: sticky; top: 0; z-index: 2; }
   .tool-status { color: var(--muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -764,6 +771,11 @@ function renderCards() {
   paintCardWaves();
 }
 
+async function settleQueue() {
+  await loadJobs();
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  await loadJobs();
+}
 async function loadJobs() {
   const data = await api("/api/jobs");
   jobs = data.jobs || [];
@@ -806,7 +818,7 @@ function renderQueue() {
     updateQueueToolbar();
     return;
   }
-  body.innerHTML = jobs.map((job) => {
+  body.innerHTML = jobs.map((job, index) => {
     const held = Boolean(job.hold);
     const selected = queueSelected.has(job.name);
     const enabled = !held;
@@ -816,8 +828,13 @@ function renderQueue() {
       ? `<img src="${esc(job.thumb)}" alt="">`
       : `<span class="blank"></span>`;
     const classes = ["queue-row"];
+    if (index % 2) classes.push("alt");
     if (selected) classes.push("selected");
     if (held) classes.push("held");
+    if (running) classes.push("running");
+    const action = running
+      ? `<button class="stop-job" type="button" data-stop-job="${esc(job.name)}" title="Stop this job and continue with the next queued job">Stop</button>`
+      : `<button class="del" type="button" data-delete-job="${esc(job.name)}" title="Delete job">✕</button>`;
     return `<div class="${classes.join(" ")}" data-job="${esc(job.name)}" draggable="false">
       <button class="queue-drag" type="button" data-drag="${esc(job.name)}" title="Drag to reorder" aria-label="Reorder">≡</button>
       <label class="queue-enable" title="${done ? "Finished job" : (enabled ? "Enabled — uncheck to pause" : "Paused — check to enable")}"><input type="checkbox" data-hold-job="${esc(job.name)}" ${enabled ? "checked" : ""} ${done || running ? "disabled" : ""}></label>
@@ -825,9 +842,7 @@ function renderQueue() {
       <strong>${esc(job.name)}</strong>
       <span>${esc((job.datasets || []).join(", "))}</span>
       <span class="status ${esc(job.status)}">${esc(String(job.status || "").toUpperCase())}</span>
-      <div class="row-actions">
-        <button class="del" type="button" data-delete-job="${esc(job.name)}" title="Delete job">✕</button>
-      </div>
+      <div class="row-actions">${action}</div>
     </div>`;
   }).join("");
   updateQueueToolbar();
@@ -3372,10 +3387,18 @@ $("restore-jobs").onclick = () => openRestoreJobs().catch((error) => toast(error
 $("queue-body").addEventListener("click", async (event) => {
   const enable = event.target.closest(".queue-enable");
   const remove = event.target.closest("[data-delete-job]");
+  const stopJob = event.target.closest("[data-stop-job]");
   const drag = event.target.closest("[data-drag]");
   const row = event.target.closest(".queue-row[data-job]");
   if (drag || enable) return;
   try {
+    if (stopJob) {
+      const name = stopJob.dataset.stopJob;
+      if (!confirm("Stop the currently running job and continue to the next available queued job?")) return;
+      await api("/api/jobs/stop-one", { method: "POST", body: { name } });
+      await settleQueue();
+      return;
+    }
     if (remove) {
       const name = remove.dataset.deleteJob;
       if (!confirm(`Delete ${name} from the queue? The job folder is removed.`)) return;
@@ -3485,8 +3508,10 @@ $("job-menu").addEventListener("click", async (event) => {
       return;
     }
     if (action === "stop") {
+      const job = jobs.find((item) => item.name === name);
+      if (job && job.status === "running" && !confirm("Stop the currently running job and continue to the next available queued job?")) return;
       await api("/api/jobs/stop-one", { method: "POST", body: { name } });
-      await loadJobs();
+      await settleQueue();
       return;
     }
     if (action === "archive") {
@@ -3667,6 +3692,7 @@ function drawRun(run) {
 }
 let logCursor = 0;
 let runState = "idle";
+let shownRunName = "";
 async function refreshRun() {
   try {
     const [machine, run] = await Promise.all([api("/api/machine"), api(`/api/run?after=${logCursor}`)]);
@@ -3677,7 +3703,10 @@ async function refreshRun() {
     const running = run.state === "running";
     $("start").classList.toggle("running", running);
     $("start").textContent = running ? "Stop" : "Start";
-    if (run.state !== runState && run.state !== "running" && run.state !== "idle") loadJobs().catch(() => {});
+    const runName = run.name || "";
+    const finished = run.state !== runState && run.state !== "running" && run.state !== "idle";
+    if (runName !== shownRunName || finished) loadJobs().catch(() => {});
+    shownRunName = runName;
     runState = run.state || "idle";
   } catch (error) { /* the page stays usable if a poll misses */ }
 }

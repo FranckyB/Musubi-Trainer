@@ -51,6 +51,7 @@ class TrainQueue:
         self._seq = 0
         self._state = "idle"
         self._name = ""
+        self._play = False
         self._progress: dict[str, object] | None = None
         self._loss: list[float] = []
         self._error = ""
@@ -115,26 +116,15 @@ class TrainQueue:
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 raise DatasetError("A job is already running.", 409)
-            nxt = next(
-                (job for job in self.list_jobs() if job["status"] in {"queued", "failed", "resume"} and not job.get("hold")),
-                None,
-            )
-            if nxt is None:
+            name = self._next_runnable()
+            if name is None:
                 raise DatasetError("Nothing queued.")
-            name = str(nxt["name"])
-            stored = self._read(name)
-            stored["status"] = "running"
-            self._write(stored)
-            self._cancel.clear()
+            self._play = True
             self._lines = []
             self._base = 0
             self._seq = 0
-            self._state = "running"
-            self._name = name
-            self._progress = None
-            self._loss = []
-            self._error = ""
-            self._thread = threading.Thread(target=self._worker, args=(stored,), daemon=True)
+            self._claim(name)
+            self._thread = threading.Thread(target=self._play_loop, args=(name,), daemon=True)
             self._thread.start()
         return self.run_snapshot(0)
 
@@ -142,6 +132,8 @@ class TrainQueue:
         with self._lock:
             if self._state != "running":
                 raise DatasetError("Nothing is running.")
+            # Toolbar stop ends the queue. The row Stop button leaves play on so the next job starts.
+            self._play = False
             self._cancel.set()
             self._note("Stopping…")
         return self.run_snapshot(0)
@@ -212,6 +204,10 @@ class TrainQueue:
     def stop_one(self, name: str) -> dict[str, object]:
         with self._lock:
             if self._state == "running" and self._name == name:
+                # Same as the desktop row stop: pause this job and keep the queue moving.
+                stored = self._read(name)
+                stored["hold"] = "1"
+                self._write(stored)
                 self._cancel.set()
                 self._note("Stopping…")
                 return self.run_snapshot(0)
@@ -302,19 +298,70 @@ class TrainQueue:
                 "error": self._error,
             }
 
-    def _worker(self, job: dict[str, str]) -> None:
-        name = job["training_name"]
+    def _next_runnable(self) -> str | None:
+        for job in self.list_jobs():
+            if job.get("hold"):
+                continue
+            if job["status"] in {"queued", "failed", "resume"}:
+                return str(job["name"])
+        return None
+
+    def _claim(self, name: str) -> None:
+        stored = self._read(name)
+        stored["status"] = "running"
+        self._write(stored)
+        self._cancel.clear()
+        self._state = "running"
+        self._name = name
+        self._progress = None
+        self._loss = []
+        self._error = ""
+
+    def _play_loop(self, name: str) -> None:
+        outcome = "done"
+        try:
+            while name:
+                outcome = self._run_current(name)
+                with self._lock:
+                    if self._name == name:
+                        self._name = ""
+                    if not self._play:
+                        break
+                    nxt = self._next_runnable()
+                    if nxt is None:
+                        self._play = False
+                        break
+                    name = nxt
+                    self._claim(name)
+        finally:
+            with self._lock:
+                self._play = False
+                if self._state == "running":
+                    self._state = outcome
+                    self._name = ""
+
+    def _run_current(self, name: str) -> str:
+        job = self._read(name)
         choice = job.get("masked_loss") == "1"
         explicit = "masked_loss" in job
         token = set_masked_choice(choice if explicit else None)
         try:
             output_dir = prepare_job_folder(self.jobs_root, self.datasets_root, job)
+            # Re-read so a stop that landed during prep is not overwritten.
+            job = self._read(name)
             job["output_dir"] = str(output_dir)
             job["training_dir"] = str(self.jobs_root / name)
             self._write(job)
             code = self._runner(job, self._note, self._cancel.is_set)
-            status = "cancelled" if self._cancel.is_set() else "done" if code == 0 else "failed"
-            message = "Stopped." if status == "cancelled" else "Finished." if status == "done" else self._error or "The trainer stopped."
+            if self._cancel.is_set():
+                status = "cancelled"
+                message = "Stopped."
+            elif code == 0:
+                status = "done"
+                message = "Finished."
+            else:
+                status = "failed"
+                message = self._error or "The trainer stopped."
         except Exception as exc:
             status = "failed"
             message = str(exc)
@@ -323,12 +370,21 @@ class TrainQueue:
             reset_masked_choice(token)
         stored = self._read(name)
         stored["status"] = status
+        if status == "failed":
+            # Desktop auto-holds failures so the queue moves on instead of retrying them.
+            stored["hold"] = "1"
         self._write(stored)
         with self._lock:
-            self._state = "cancelled" if status == "cancelled" else "done" if status == "done" else "error"
             self._error = "" if status == "done" else message
             if message:
                 self._note(message)
+            if status == "failed":
+                self._note(f"Paused failed job {name}.")
+        if status == "cancelled":
+            return "cancelled"
+        if status == "done":
+            return "done"
+        return "error"
 
     def _note(self, message: str) -> None:
         text = str(message or "").strip()
@@ -497,9 +553,16 @@ class TrainQueue:
             names = [str(raw.get("dataset_name"))]
         name = str(raw.get("training_name") or raw.get("job_name") or "")
         status = str(raw.get("status") or "queued")
+        hold = str(raw.get("hold") or "0") == "1" or status == "paused"
         with self._lock:
-            if name and name == self._name and self._state == "running":
+            active = bool(name and name == self._name and self._state == "running")
+            if active:
                 status = "running"
+            elif hold and status != "done":
+                # Desktop shows PAUSED for a held job, including one just stopped.
+                status = "paused"
+            elif status == "running":
+                status = "queued"
         thumb = ""
         if names:
             from .datasets import summarize
@@ -513,7 +576,7 @@ class TrainQueue:
             "model": str(raw.get("model") or ""),
             "masked": str(raw.get("masked_loss") or "0") == "1",
             "status": status,
-            "hold": str(raw.get("hold") or "0") == "1" or status == "paused",
+            "hold": hold,
             "thumb": thumb,
         }
 
