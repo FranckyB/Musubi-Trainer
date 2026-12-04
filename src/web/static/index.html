@@ -222,12 +222,25 @@
   .modal.sheet .field input[type="text"], .modal.sheet .field input[type="number"], .modal.sheet .field input[type="range"] { width: 100%; }
   .stack { display: flex; flex-direction: column; gap: 8px; }
   .stack .field input, .stack .field select { width: 100%; }
-  .model-pick { position: relative; }
-  .model-pick-btn { width: 100%; height: 34px; text-align: left; font-size: 14px; font-weight: 650; background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; padding: 0 10px; }
-  .model-menu { margin-top: 4px; border: 1px solid var(--line); border-radius: 6px; background: #171a1f; max-height: 340px; overflow: auto; padding: 4px 0 8px; }
-  .model-menu h3 { margin: 12px 12px 2px; font-size: 17px; font-weight: 750; letter-spacing: 0.01em; color: #f4f6f8; }
-  .model-menu .model-opt { display: block; width: 100%; text-align: left; background: transparent; border: 0; padding: 6px 14px 6px 22px; font-size: 14px; font-weight: 650; color: #e7e9ee; }
-  .model-menu .model-opt.on, .model-menu .model-opt:hover { background: #24344a; color: #d7e8ff; }
+  .job-top .field.job-name-field { color: #e8ecf2; font-size: 13px; font-weight: 650; gap: 5px; }
+  .job-top .field.job-name-field input {
+    height: 36px; font-size: 15px; font-weight: 650; color: var(--text);
+  }
+  .job-top .field.job-network-field { color: #c8ced8; font-size: 12px; font-weight: 600; gap: 5px; }
+  .job-top .field.job-network-field select {
+    height: 34px; font-size: 14px; font-weight: 600; color: var(--text);
+  }
+  .job-top .field.job-model-field select { height: 34px; font-size: 14px; color: var(--text); }
+  .preset-row {
+    display: flex; gap: 8px; align-items: flex-end; margin-top: 4px;
+  }
+  .preset-row .preset-select-field { flex: 1.2; min-width: 0; margin: 0; }
+  .preset-row .preset-select-field select { width: 100%; height: 30px; }
+  .preset-row #preset-name {
+    flex: 1; min-width: 110px; height: 30px; background: var(--bg-deep);
+    border: 1px solid var(--line); border-radius: 4px; padding: 0 8px;
+  }
+  .preset-row .tool-btn { flex: 0 0 auto; height: 30px; white-space: nowrap; }
   .modal.sheet .field input[type="range"] { height: auto; padding: 8px 0; }
   .text-preview { margin-top: 10px; max-height: 200px; overflow: auto; }
   .text-preview article { padding: 8px 0; border-top: 1px solid var(--line); }
@@ -286,6 +299,10 @@
   .dset-add-menu button:hover, .dset-add-menu button.on { background: #24344a; }
   .preset-actions { display: flex; gap: 8px; align-items: center; }
   .preset-actions input { flex: 1; background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; height: 28px; padding: 0 8px; }
+  @media (max-width: 640px) {
+    .preset-row { flex-wrap: wrap; }
+    .preset-row .preset-select-field, .preset-row #preset-name { flex: 1 1 100%; }
+  }
   .dset-row .field input { width: 100%; }
   .job-menu { position: fixed; z-index: 9; min-width: 220px; background: #e8eaed; border: 1px solid #b8bec7; box-shadow: var(--shadow); padding: 4px 0; color: #111; }
   .job-menu[hidden] { display: none; }
@@ -474,7 +491,6 @@ const PRESETS = {
   "Z-Image": [preset("Z-Image", "adamw8bit", "1e-4", 1500, 32, 16, { res: 1024, sampling: "shift", gradckpt: true })],
   "Qwen-Image": [preset("Qwen-Image", "adamw8bit", "1e-4", 2000, 32, 16, { res: 1024, sampling: "qwen_shift", shift: 1, fp8: true, gradckpt: true })],
 };
-const OPTIMIZE = "Optimize for this GPU";
 let modelCatalog = {};
 let modelPaths = {};
 let pathFound = {};
@@ -529,7 +545,6 @@ let general = {
 const modelStatus = {};
 Object.keys(NAMES).forEach((id) => { modelStatus[id] = "Not configured"; });
 const preferred = { SDXL: "SDXL", "FLUX.2": "Klein Small Dataset", Krea2: "Small Datasets", LTX: "LTX Small Dataset", Wan: "Wan", "MOSS-Image": "MOSS-Image", MiniMax: "MiniMax H3", "Z-Image": "Z-Image", "Qwen-Image": "Qwen-Image" };
-let gpuGb = 0;
 
 const $ = (id) => document.getElementById(id);
 function esc(value) {
@@ -553,44 +568,26 @@ function familyOf(model) {
 function profilesFor(model) {
   return (PRESETS[familyOf(model)] || []).filter((item) => !item.models || item.models.includes(model));
 }
-function optimizePreset(model, images, memoryGb) {
-  const base = profilesFor(model)[0] || preset("Custom", "adamw8bit", "1e-4", 2000, 32, 16, { res: 1024, gradckpt: true });
-  const fit = { ...base, name: OPTIMIZE, optimized: true, saved: false };
-  const small = images > 0 && images < 40;
-  const large = images >= 120;
-  fit.steps = small ? Math.min(base.steps, 1200) : large ? Math.max(base.steps, 3000) : base.steps;
-  fit.repeats = small ? Math.max(base.repeats || 1, 4) : large ? 1 : (base.repeats || 1);
-  fit.batch = 1;
-  fit.gradckpt = true;
-  fit.tf32 = true;
-  fit.cudnn = true;
-  const heavy = ["Wan", "Qwen-Image", "MiniMax", "FLUX.2", "LTX"].includes(familyOf(model));
-  if (!memoryGb || memoryGb <= 16) {
-    fit.fp8 = true;
-    fit.blocks = heavy ? Math.max(base.blocks || 0, memoryGb && memoryGb <= 12 ? 8 : 4) : 0;
-    if (fit.res > 1024 && familyOf(model) !== "LTX") fit.res = 768;
-  } else if (memoryGb < 24) {
-    fit.fp8 = heavy;
-    fit.blocks = heavy ? Math.max(base.blocks || 0, 2) : 0;
-  } else {
-    fit.fp8 = heavy && memoryGb < 40;
-    fit.blocks = 0;
-  }
-  return fit;
-}
 function enabledModelIds() {
-  const all = Object.keys(NAMES);
-  const configured = all.filter((id) => {
+  return Object.keys(NAMES).filter((id) => {
     const paths = modelPaths[id] || {};
     return Boolean(paths.dit || paths.clip || paths.vae || Object.keys(paths).length);
   });
-  return configured.length ? configured : all;
+}
+function defaultPresetName(family, list, savedNames) {
+  const want = preferred[family];
+  if (want && want !== "--------" && (list.some((item) => item.name === want) || savedNames.includes(want))) return want;
+  if (list.length) return list[0].name;
+  if (savedNames.length) return savedNames[0];
+  return "";
 }
 function modelPicker(current) {
   const ids = enabledModelIds();
   const active = ids.includes(current) ? current : (ids[0] || current);
-  const options = ids.map((id) => `<button type="button" class="model-opt ${id === active ? "on" : ""}" data-model="${id}">${esc(NAMES[id] || id)}</button>`).join("");
-  return `<div class="model-pick"><button type="button" class="model-pick-btn" id="job-model-btn">${esc(NAMES[active] || active)}</button><div class="model-menu" id="job-model-menu" hidden>${options || `<p class="empty" style="padding:8px 14px">No enabled models.</p>`}</div></div>`;
+  if (!ids.length) {
+    return `<select id="job-model" disabled><option value="">No enabled models</option></select>`;
+  }
+  return `<select id="job-model">${ids.map((id) => `<option value="${esc(id)}" ${id === active ? "selected" : ""}>${esc(NAMES[id] || id)}</option>`).join("")}</select>`;
 }
 function datasetThumbHtml(dataset, sizeClass = "dset-thumb") {
   if (!dataset) return `<span class="${sizeClass}"><span class="blank"></span></span>`;
@@ -1389,19 +1386,188 @@ async function openJob() {
   } catch (error) {
     savedPresets = [];
   }
-  try {
-    const machine = await api("/api/machine");
-    const total = machine.gpu && machine.gpu.vram ? machine.gpu.vram[1] : 0;
-    gpuGb = total ? total / (1024 ** 3) : 0;
-  } catch (error) {
-    gpuGb = 0;
-  }
   const enabled = enabledModelIds();
   let model = enabled.includes("sdxl") ? "sdxl" : (enabled[0] || "sdxl");
   let multi = jobNames.length > 1;
   let network = "lora";
   let addPick = "";
+  let jobName = "";
+  let form = null;
+  let formKey = "";
+  let maskedChoice = null;
+  const dsRepeats = {};
   const sections = { training: false, advanced: false, flags: false, datasets: true, specific: false, masks: false };
+
+  function readField(label) {
+    const card = $("modal-card");
+    if (!card) return null;
+    const node = [...card.querySelectorAll("label.field")].find((el) => (el.childNodes[0] && el.childNodes[0].textContent || "").trim() === label);
+    const input = node && node.querySelector("input, select");
+    return input ? input.value : null;
+  }
+  function readBox(label) {
+    const card = $("modal-card");
+    if (!card) return null;
+    const node = [...card.querySelectorAll("label.check")].find((el) => el.textContent.includes(label));
+    const input = node && node.querySelector("input");
+    return input ? !!input.checked : null;
+  }
+  function hasField(label) { return readField(label) !== null; }
+  function hasBox(label) { return readBox(label) !== null; }
+
+  function draftFromPreset(p, saved) {
+    const locked = !!saved;
+    return {
+      optimizer: p.optimizer,
+      steps: p.steps,
+      lr: p.lr,
+      dim: p.dim,
+      alpha: p.alpha,
+      save: p.save,
+      optimizerArgs: p.optimizerArgs || "",
+      scheduler: p.scheduler,
+      warmup: p.warmup,
+      accum: p.accum || 1,
+      batch: p.batch,
+      workers: p.workers,
+      res: p.res,
+      lokr: p.lokr || "-1",
+      blocks: p.blocks || 0,
+      sampling: p.sampling || "sigma",
+      weighting: p.weighting || "none",
+      shift: p.shift ?? "",
+      repeats: p.repeats,
+      compile: !!p.compile,
+      fp8: !!p.fp8,
+      gradckpt: locked ? !!p.gradckpt : true,
+      tf32: locked ? p.tf32 !== false : true,
+      cudnn: locked ? p.cudnn !== false : true,
+      cpu: locked ? !!p.cpu : false,
+      ltxMode: p.ltxMode || "Image Training",
+      ltxTarget: p.ltxTarget || ((p.ltxMode || "") === "Audio Training" ? "audio" : "t2v"),
+      firstFrame: p.firstFrame || "0.5",
+      gemma: p.gemma !== false,
+      prompts: p.prompts || "",
+      everyEpochs: p.everyEpochs || "",
+      sampleFirst: !!p.sampleFirst,
+      guidance: p.guidance || "1.0",
+      turbo: p.turbo || "raw",
+      turboCache: !!p.turboCache,
+      turboPath: p.turboPath || "",
+      turboMult: p.turboMult || "1.0",
+      unet: p.unet || "",
+      textLr: p.textLr || "",
+    };
+  }
+
+  function captureForm() {
+    if (!form || !$("modal-card")) return;
+    const take = (key, label, map = (v) => v) => {
+      if (!hasField(label)) return;
+      const raw = readField(label);
+      form[key] = map(raw);
+    };
+    const takeNum = (key, label) => take(key, label, (v) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : form[key];
+    });
+    const takeBox = (key, label) => {
+      if (!hasBox(label)) return;
+      form[key] = readBox(label);
+    };
+    if ($("job-name") && !$("job-name").disabled) jobName = $("job-name").value;
+    if ($("job-network")) network = $("job-network").value;
+    take("optimizer", "Optimizer");
+    takeNum("steps", "Training steps");
+    take("lr", "Learning rate");
+    takeNum("dim", "Network dim");
+    takeNum("save", "Save every N steps");
+    takeNum("alpha", "Network alpha");
+    take("optimizerArgs", "Optimizer args");
+    take("scheduler", "LR scheduler");
+    takeNum("warmup", "LR warmup steps");
+    takeNum("accum", "Grad accumulation");
+    takeNum("batch", "Batch size");
+    takeNum("workers", "Data loader workers");
+    takeNum("res", "Resolution");
+    take("lokr", "LoKr factor");
+    takeNum("blocks", "Blocks to swap");
+    take("sampling", "Timestep sampling");
+    take("weighting", "Weighting scheme");
+    take("shift", "Discrete flow shift");
+    takeNum("repeats", "Repeats for every dataset");
+    take("ltxMode", "LTX mode");
+    take("ltxTarget", "LoRA target preset");
+    take("firstFrame", "First-frame conditioning p");
+    take("prompts", "Sample prompts");
+    take("everyEpochs", "Every N epochs");
+    take("guidance", "Guidance scale");
+    take("turbo", "Turbo sampling");
+    take("turboPath", "Turbo LoRA path");
+    take("turboMult", "Turbo LoRA multiplier");
+    take("unet", "U-Net LR override");
+    take("textLr", "Text Encoder LR override");
+    takeBox("compile", "Torch Compile");
+    takeBox("fp8", "FP8");
+    takeBox("gradckpt", "Gradient Checkpointing");
+    takeBox("cpu", "CPU offload");
+    takeBox("tf32", "Allow TF32");
+    takeBox("cudnn", "cuDNN");
+    takeBox("gemma", "Gemma load in 4-bit");
+    takeBox("sampleFirst", "Sample at first");
+    takeBox("turboCache", "Cache Turbo DiT");
+    if (hasBox("Train on the parts")) maskedChoice = readBox("Train on the parts");
+    $("modal-card").querySelectorAll(".ds-repeats").forEach((input) => {
+      dsRepeats[input.dataset.dataset] = Number(input.value) || form.repeats;
+    });
+  }
+
+  function trainingSummary(f) {
+    return `${f.optimizer} · ${f.steps} steps · lr ${f.lr} · dim ${f.dim}/${f.alpha} · ${f.res}px`;
+  }
+  function advancedSummary(f, swap) {
+    return `${f.scheduler}, warmup ${f.warmup}, batch ${f.batch}${swap ? `, swap ${f.blocks}` : ""}`;
+  }
+  function flagsSummary(f, moss) {
+    return `${f.compile ? "compile" : "no compile"} · ${moss ? "no FP8" : f.fp8 ? "FP8" : "no FP8"}`;
+  }
+  function specificSummary(family, f, moss, scripts) {
+    if (family === "LTX") return f.ltxMode;
+    if (family === "Krea2") return `shift ${f.shift || 2.5}`;
+    if (moss) return `${f.weighting}, shift ${f.shift}`;
+    if (scripts) return "U-Net and text encoder LR";
+    return "";
+  }
+  function refreshSummaries(family, f, moss, scripts, swap, items, covered, supported) {
+    const card = $("modal-card");
+    if (!card || !f) return;
+    const map = {
+      training: trainingSummary(f),
+      advanced: advancedSummary(f, swap),
+      flags: flagsSummary(f, moss),
+      datasets: `${items} images · repeats ${f.repeats}`,
+      specific: specificSummary(family, f, moss, scripts),
+      masks: supported ? `${covered} of ${items} pictures have a mask` : "not used by this model",
+    };
+    card.querySelectorAll("[data-section]").forEach((button) => {
+      const hint = button.querySelector(".hint");
+      if (hint && map[button.dataset.section] != null) hint.textContent = map[button.dataset.section];
+    });
+    const line = card.querySelector(".preset-line");
+    if (line) line.textContent = trainingSummary(f);
+    const est = card.querySelector(".job-est");
+    if (est) {
+      if (multi) {
+        const chosen = jobNames.map(datasetByName).filter(Boolean);
+        est.textContent = chosen.map((d) => `${d.name} ≈ ${epochs(d.images, f.steps, f.repeats, f.batch, f.accum || 1).epochs.toFixed(1)} epochs`).join(" · ");
+      } else {
+        const stats = epochs(items, f.steps, f.repeats, f.batch, f.accum || 1);
+        const repeated = items * f.repeats;
+        est.textContent = `Est. epochs: ${stats.epochs.toFixed(2)} (items: ${items}, repeated: ${repeated}, eff batch: ${f.batch}, steps/epoch: ${Math.round(stats.per)})`;
+      }
+    }
+  }
+
   function addDatasetPicker(usedNames) {
     const available = datasets.filter((item) => !usedNames.includes(item.name));
     if (!available.length) {
@@ -1412,25 +1578,39 @@ async function openJob() {
     return `<button class="dset-add-btn" id="job-add-btn-face" type="button">${tinyThumb(current)}<span>${esc(current.name)}</span></button>
       <div class="dset-add-menu" id="job-add-menu" hidden>${available.map((item) => `<button type="button" class="${item.name === addPick ? "on" : ""}" data-add-pick="${esc(item.name)}">${tinyThumb(item)}<span>${esc(item.name)}</span><span class="hint">${esc(mediaCountLabel(item))}</span></button>`).join("")}</div>`;
   }
-  const draw = () => {
+
+  function disclosure(id, title, hint, body) {
+    const open = sections[id];
+    return `<div class="disc"><button type="button" data-section="${id}"><span>${open ? "▼" : "▶"}</span><strong>${title}</strong><span class="spacer"></span><span class="hint">${esc(hint)}</span></button><div class="body" ${open ? "" : "hidden"}>${body}</div></div>`;
+  }
+
+  const draw = (opts = {}) => {
+    const resetForm = !!opts.resetForm;
+    if (!resetForm) captureForm();
     const availableIds = enabledModelIds();
     if (!availableIds.includes(model) && availableIds.length) model = availableIds[0];
     const family = familyOf(model);
     const chosen = jobNames.map(datasetByName).filter(Boolean);
     const list = profilesFor(model);
     const savedNames = savedPresets.filter((item) => item.family === family).map((item) => item.name);
-    const optionNames = [OPTIMIZE, ...list.map((item) => item.name)];
+    const optionNames = [...list.map((item) => item.name)];
     savedNames.forEach((name) => { if (!optionNames.includes(name)) optionNames.push(name); });
-    if (!draw.presetName || !optionNames.includes(draw.presetName)) draw.presetName = OPTIMIZE;
+    if (!draw.presetName || !optionNames.includes(draw.presetName)) draw.presetName = defaultPresetName(family, list, savedNames);
     const saved = savedPreset(family, draw.presetName);
     const current = list.find((item) => item.name === draw.presetName) || null;
-    const p = draw.presetName === OPTIMIZE ? optimizePreset(model, chosen.reduce((sum, d) => sum + d.images, 0), gpuGb) : saved ? presetFromSaved(saved) : (current || preset("Custom", "adamw8bit", "1e-4", 3000, 32, 32));
-    if (saved) network = p.network;
-    const locked = p.saved || p.optimized;
-    const gradOn = locked ? !!p.gradckpt : true;
-    const tfOn = locked ? p.tf32 !== false : true;
-    const cudnnOn = locked ? p.cudnn !== false : true;
-    const cpuOn = locked ? !!p.cpu : false;
+    const base = saved ? presetFromSaved(saved) : (current || preset("Custom", "adamw8bit", "1e-4", 3000, 32, 32));
+    const nextKey = `${model}::${draw.presetName || ""}`;
+    if (resetForm || !form || formKey !== nextKey) {
+      form = draftFromPreset(base, saved);
+      formKey = nextKey;
+      if (saved) network = base.network || network;
+      maskedChoice = null;
+      Object.keys(dsRepeats).forEach((key) => { delete dsRepeats[key]; });
+    }
+    if (opts.resetName || !jobName) {
+      jobName = multi ? "" : `${jobNames[0] || "job"}_${SUFFIX[model] || family}`;
+    }
+    const f = form;
     const supported = SD_SCRIPTS.has(model);
     const moss = model === "moss-image";
     const scripts = supported;
@@ -1439,136 +1619,157 @@ async function openJob() {
     const missing = chosen.filter((d) => !d.images || d.masks < d.images);
     const covered = chosen.reduce((sum, d) => sum + d.masks, 0);
     const items = chosen.reduce((sum, d) => sum + d.images, 0);
-    const repeated = items * p.repeats;
-    const est = epochs(items, p.steps, p.repeats, p.batch, 1);
-    const summary = `${p.optimizer} · ${p.steps} steps · lr ${p.lr} · dim ${p.dim}/${p.alpha} · ${p.res}px`;
-    const resChoices = family === "LTX" && p.ltxMode === "Audio Training" ? [64] : family === "LTX" ? [1280, 1920] : [256, 512, 768, 1024, 1280];
+    const repeated = items * f.repeats;
+    const est = epochs(items, f.steps, f.repeats, f.batch, f.accum || 1);
+    const summary = trainingSummary(f);
+    const resChoices = family === "LTX" && f.ltxMode === "Audio Training" ? [64] : family === "LTX" ? [1280, 1920] : [256, 512, 768, 1024, 1280];
+    const maskedOn = maskedChoice == null ? !!(items && !missing.length) : !!maskedChoice;
     const specific = family === "LTX"
-      ? disclosure("specific", "LTX", p.ltxMode, `<div class="stack">
-          <label class="field">LTX mode<select><option ${p.ltxMode === "Image Training" ? "selected" : ""}>Image Training</option><option ${p.ltxMode === "Audio Training" ? "selected" : ""}>Audio Training</option></select></label>
-          <label class="field">LoRA target preset<select>${(p.ltxMode === "Audio Training" ? ["audio"] : ["t2v", "v2v", "video_sa", "video_sa_ff", "video_sa_ca_ff", "full", "lycoris"]).map((name) => `<option ${name === (p.ltxTarget || (p.ltxMode === "Audio Training" ? "audio" : "t2v")) ? "selected" : ""}>${name}</option>`).join("")}</select></label>
-          <label class="field">First-frame conditioning p<input value="${esc(p.firstFrame || "0.5")}"></label>
-          <label class="check"><input type="checkbox" ${p.gemma === false ? "" : "checked"}> Gemma load in 4-bit</label>
+      ? disclosure("specific", "LTX", f.ltxMode, `<div class="stack">
+          <label class="field">LTX mode<select><option ${f.ltxMode === "Image Training" ? "selected" : ""}>Image Training</option><option ${f.ltxMode === "Audio Training" ? "selected" : ""}>Audio Training</option></select></label>
+          <label class="field">LoRA target preset<select>${(f.ltxMode === "Audio Training" ? ["audio"] : ["t2v", "v2v", "video_sa", "video_sa_ff", "video_sa_ca_ff", "full", "lycoris"]).map((name) => `<option ${name === (f.ltxTarget || (f.ltxMode === "Audio Training" ? "audio" : "t2v")) ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+          <label class="field">First-frame conditioning p<input value="${esc(f.firstFrame || "0.5")}"></label>
+          <label class="check"><input type="checkbox" ${f.gemma === false ? "" : "checked"}> Gemma load in 4-bit</label>
         </div>`)
       : family === "Krea2"
-      ? disclosure("specific", "Krea 2", `shift ${p.shift || 2.5}`, `<div class="stack">
-          <label class="field">Weighting scheme<select><option>none</option><option>sigma_sqrt</option><option>logit_normal</option><option>mode</option><option>cosmap</option></select></label>
-          <label class="field">Discrete flow shift<input value="${p.shift || 2.5}"></label>
-          <label class="field">Sample prompts<input value="${esc(p.prompts || "")}" placeholder="prompts.txt"></label>
-          <label class="field">Every N epochs<input value="${esc(p.everyEpochs || "")}" placeholder="blank skips sampling"></label>
-          <label class="check"><input type="checkbox" ${p.sampleFirst ? "checked" : ""}> Sample at first</label>
-          <label class="field">Guidance scale<input value="${esc(p.guidance || "1.0")}"></label>
-          <label class="field">Turbo sampling<select>${["raw", "turbo_dit", "turbo_lora"].map((name) => `<option ${name === (p.turbo || "raw") ? "selected" : ""}>${name}</option>`).join("")}</select></label>
-          <label class="check"><input type="checkbox" ${p.turboCache ? "checked" : ""}> Cache Turbo DiT in CPU RAM</label>
-          <label class="field">Turbo LoRA path<input value="${esc(p.turboPath || "")}" placeholder="turbo lora .safetensors"></label>
-          <label class="field">Turbo LoRA multiplier<input value="${esc(p.turboMult || "1.0")}"></label>
+      ? disclosure("specific", "Krea 2", `shift ${f.shift || 2.5}`, `<div class="stack">
+          <label class="field">Weighting scheme<select>${["none", "sigma_sqrt", "logit_normal", "mode", "cosmap"].map((name) => `<option ${name === (f.weighting || "none") ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+          <label class="field">Discrete flow shift<input value="${esc(f.shift || 2.5)}"></label>
+          <label class="field">Sample prompts<input value="${esc(f.prompts || "")}" placeholder="prompts.txt"></label>
+          <label class="field">Every N epochs<input value="${esc(f.everyEpochs || "")}" placeholder="blank skips sampling"></label>
+          <label class="check"><input type="checkbox" ${f.sampleFirst ? "checked" : ""}> Sample at first</label>
+          <label class="field">Guidance scale<input value="${esc(f.guidance || "1.0")}"></label>
+          <label class="field">Turbo sampling<select>${["raw", "turbo_dit", "turbo_lora"].map((name) => `<option ${name === (f.turbo || "raw") ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+          <label class="check"><input type="checkbox" ${f.turboCache ? "checked" : ""}> Cache Turbo DiT in CPU RAM</label>
+          <label class="field">Turbo LoRA path<input value="${esc(f.turboPath || "")}" placeholder="turbo lora .safetensors"></label>
+          <label class="field">Turbo LoRA multiplier<input value="${esc(f.turboMult || "1.0")}"></label>
         </div>`)
       : moss
-      ? disclosure("specific", "MOSS-Image", `${p.weighting}, shift ${p.shift}`, `<div class="stack">
-          <label class="field">Weighting scheme<select>${["logit_normal", "none", "sigma_sqrt", "mode", "cosmap"].map((name) => `<option ${name === p.weighting ? "selected" : ""}>${name}</option>`).join("")}</select></label>
-          <label class="field">Discrete flow shift<input value="${p.shift}"></label>
-          <label class="field">U-Net LR override<input value="${esc(p.unet || "")}" placeholder="optional"></label>
+      ? disclosure("specific", "MOSS-Image", `${f.weighting}, shift ${f.shift}`, `<div class="stack">
+          <label class="field">Weighting scheme<select>${["logit_normal", "none", "sigma_sqrt", "mode", "cosmap"].map((name) => `<option ${name === f.weighting ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+          <label class="field">Discrete flow shift<input value="${esc(f.shift)}"></label>
+          <label class="field">U-Net LR override<input value="${esc(f.unet || "")}" placeholder="optional"></label>
         </div>`)
       : scripts
       ? disclosure("specific", "sd-scripts", "U-Net and text encoder LR", `<div class="stack">
-          <label class="field">U-Net LR override<input value="${esc(p.unet || "")}" placeholder="optional"></label>
-          <label class="field">Text Encoder LR override<input value="${esc(p.textLr || "")}" placeholder="optional"></label>
+          <label class="field">U-Net LR override<input value="${esc(f.unet || "")}" placeholder="optional"></label>
+          <label class="field">Text Encoder LR override<input value="${esc(f.textLr || "")}" placeholder="optional"></label>
         </div>`)
       : "";
     const flags = moss
-      ? `<label class="check"><input type="checkbox" ${p.compile ? "checked" : ""}> Enable Torch Compile</label>
-         <label class="check"><input type="checkbox" ${gradOn ? "checked" : ""}> Enable Gradient Checkpointing (Low VRAM, Slower)</label>
-         <label class="check"><input type="checkbox" ${cpuOn ? "checked" : ""}> Enable CPU offload for checkpointing</label>
-         <label class="check"><input type="checkbox" ${tfOn ? "checked" : ""}> Enable Allow TF32</label>
-         <label class="check"><input type="checkbox" ${cudnnOn ? "checked" : ""}> Enable cuDNN benchmark</label>`
+      ? `<label class="check"><input type="checkbox" ${f.compile ? "checked" : ""}> Enable Torch Compile</label>
+         <label class="check"><input type="checkbox" ${f.gradckpt ? "checked" : ""}> Enable Gradient Checkpointing (Low VRAM, Slower)</label>
+         <label class="check"><input type="checkbox" ${f.cpu ? "checked" : ""}> Enable CPU offload for checkpointing</label>
+         <label class="check"><input type="checkbox" ${f.tf32 ? "checked" : ""}> Enable Allow TF32</label>
+         <label class="check"><input type="checkbox" ${f.cudnn ? "checked" : ""}> Enable cuDNN benchmark</label>`
       : scripts
-      ? `<label class="check"><input type="checkbox" ${p.compile ? "checked" : ""}> Enable Torch Compile</label>
-         <label class="check"><input type="checkbox" ${p.fp8 ? "checked" : ""}> Enable FP8 (Low VRAM)</label>
-         <label class="check"><input type="checkbox" ${gradOn ? "checked" : ""}> Enable Gradient Checkpointing (Low VRAM, Slower)</label>
-         <label class="check"><input type="checkbox" ${cpuOn ? "checked" : ""}> Enable CPU offload for checkpointing</label>`
-      : `<label class="check"><input type="checkbox" ${p.compile ? "checked" : ""}> Enable Torch Compile</label>
-         <label class="check"><input type="checkbox" ${p.fp8 ? "checked" : ""}> Enable FP8 (Low VRAM)</label>
-         <label class="check"><input type="checkbox" ${tfOn ? "checked" : ""}> Enable Allow TF32</label>
-         <label class="check"><input type="checkbox" ${cpuOn ? "checked" : ""}> Enable CPU offload for checkpointing</label>
-         <label class="check"><input type="checkbox" ${cudnnOn ? "checked" : ""}> Enable cuDNN benchmark</label>`;
+      ? `<label class="check"><input type="checkbox" ${f.compile ? "checked" : ""}> Enable Torch Compile</label>
+         <label class="check"><input type="checkbox" ${f.fp8 ? "checked" : ""}> Enable FP8 (Low VRAM)</label>
+         <label class="check"><input type="checkbox" ${f.gradckpt ? "checked" : ""}> Enable Gradient Checkpointing (Low VRAM, Slower)</label>
+         <label class="check"><input type="checkbox" ${f.cpu ? "checked" : ""}> Enable CPU offload for checkpointing</label>`
+      : `<label class="check"><input type="checkbox" ${f.compile ? "checked" : ""}> Enable Torch Compile</label>
+         <label class="check"><input type="checkbox" ${f.fp8 ? "checked" : ""}> Enable FP8 (Low VRAM)</label>
+         <label class="check"><input type="checkbox" ${f.tf32 ? "checked" : ""}> Enable Allow TF32</label>
+         <label class="check"><input type="checkbox" ${f.cpu ? "checked" : ""}> Enable CPU offload for checkpointing</label>
+         <label class="check"><input type="checkbox" ${f.cudnn ? "checked" : ""}> Enable cuDNN benchmark</label>`;
+    const schedulers = ["constant", "cosine", "cosine_with_restarts", "constant_with_warmup", "linear", "polynomial"];
+    if (!schedulers.includes(f.scheduler)) schedulers.unshift(f.scheduler);
     openModal(`<h2>Create job</h2>
-      <div class="stack">
-        <label class="field">LoRA name<input id="job-name" value="${esc(multi ? "" : (jobNames[0] || "job") + "_" + (SUFFIX[model] || family))}" ${multi ? "disabled" : ""} placeholder="${multi ? "Named from each dataset" : ""}"></label>
-        <label class="field">Model${modelPicker(model)}</label>
-        <label class="field">Network<select id="job-network"><option ${network === "lora" ? "selected" : ""}>lora</option><option ${network === "lokr" ? "selected" : ""}>lokr</option></select></label>
+      <div class="stack job-top">
+        <label class="field job-name-field">LoRA name<input id="job-name" value="${esc(multi ? "" : (jobName || `${jobNames[0] || "job"}_${SUFFIX[model] || family}`))}" ${multi ? "disabled" : ""} placeholder="${multi ? "Named from each dataset" : ""}"></label>
+        <label class="field job-model-field">Model${modelPicker(model)}</label>
+        <label class="field job-network-field">Network<select id="job-network"><option ${network === "lora" ? "selected" : ""}>lora</option><option ${network === "lokr" ? "selected" : ""}>lokr</option></select></label>
       </div>
       <label class="multi ${multi ? "" : "off"}"><input id="job-multi" type="checkbox" ${multi ? "checked" : ""}> Create 1 job per dataset</label>
       <p class="note" style="margin-top:0">${multi ? `${chosen.length} jobs, one per dataset: ${esc(jobNames.join(", "))}.` : `One job using ${esc(jobNames.join(", "))}.`}</p>
-      <label class="field">Preset<select id="job-preset">${optionNames.map((name) => `<option ${name === p.name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>
-      ${p.optimized ? `<p class="hint">${gpuGb ? `${gpuGb.toFixed(0)} GB GPU` : "GPU size unknown"} · ${items} image${items === 1 ? "" : "s"}. Steps, repeats, FP8, and block swap follow that.</p>` : ""}
-      <div class="preset-actions">
-        <input id="preset-name" placeholder="Preset name" value="${esc(saved ? p.name : "")}">
+      <div class="preset-row">
+        <label class="field preset-select-field">Preset<select id="job-preset">${optionNames.map((name) => `<option ${name === draw.presetName ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>
+        <input id="preset-name" placeholder="Preset name" value="${esc(saved ? draw.presetName : "")}">
         <button class="tool-btn" id="preset-save" type="button">Save preset</button>
         <button class="tool-btn" id="preset-delete" type="button" ${saved ? "" : "disabled"}>Delete</button>
       </div>
       <p class="preset-line">${esc(summary)}</p>
       ${disclosure("training", "Training settings", summary, `<div class="stack">
-        <label class="field">Optimizer<select>${OPTIMIZERS.map((name) => `<option ${name === p.optimizer ? "selected" : ""}>${name}</option>`).join("")}</select></label>
-        <label class="field">Training steps<input value="${p.steps}"></label>
-        <label class="field">Learning rate<input value="${esc(p.lr)}"></label>
-        <label class="field">Network dim<input value="${p.dim}"></label>
-        <label class="field">Save every N steps<input value="${p.save}"></label>
-        <label class="field">Network alpha<input value="${p.alpha}"></label>
-        <label class="field">Optimizer args<input value="${esc(p.optimizerArgs || "")}" placeholder="key=value pairs"></label>
+        <label class="field">Optimizer<select>${OPTIMIZERS.map((name) => `<option ${name === f.optimizer ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+        <label class="field">Training steps<input value="${esc(f.steps)}"></label>
+        <label class="field">Learning rate<input value="${esc(f.lr)}"></label>
+        <label class="field">Network dim<input value="${esc(f.dim)}"></label>
+        <label class="field">Save every N steps<input value="${esc(f.save)}"></label>
+        <label class="field">Network alpha<input value="${esc(f.alpha)}"></label>
+        <label class="field">Optimizer args<input value="${esc(f.optimizerArgs || "")}" placeholder="key=value pairs"></label>
       </div>`)}
-      ${disclosure("advanced", "Advanced", `${p.scheduler}, warmup ${p.warmup}, batch ${p.batch}${swap ? `, swap ${p.blocks}` : ""}`, `<div class="stack">
-        <label class="field">LR scheduler<select><option>${esc(p.scheduler)}</option><option>cosine</option><option>cosine_with_restarts</option><option>constant</option><option>constant_with_warmup</option><option>linear</option><option>polynomial</option></select></label>
-        <label class="field">LR warmup steps<input value="${p.warmup}"></label>
-        <label class="field">Grad accumulation<input value="${p.accum || 1}"></label>
-        <label class="field">Batch size<input value="${p.batch}"></label>
-        <label class="field">Data loader workers<input value="${p.workers}"></label>
-        <label class="field">Resolution<select>${resChoices.map((n) => `<option ${Number(n) === Number(p.res) ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-        ${network === "lokr" ? `<label class="field">LoKr factor<input value="${esc(p.lokr || "-1")}"></label>` : ""}
-        ${swap ? `<label class="field">Blocks to swap<input value="${p.blocks}"></label>` : ""}
-        ${sampling ? `<label class="field">Timestep sampling<select>${["sigma", "uniform", "sigmoid", "shift", "flux_shift", "flux2_shift", "krea2_shift", "qwen_shift", "logsnr", "shifted_logit_normal"].map((name) => `<option ${name === p.sampling ? "selected" : ""}>${name}</option>`).join("")}</select></label>` : ""}
+      ${disclosure("advanced", "Advanced", advancedSummary(f, swap), `<div class="stack">
+        <label class="field">LR scheduler<select>${schedulers.map((name) => `<option ${name === f.scheduler ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>
+        <label class="field">LR warmup steps<input value="${esc(f.warmup)}"></label>
+        <label class="field">Grad accumulation<input value="${esc(f.accum || 1)}"></label>
+        <label class="field">Batch size<input value="${esc(f.batch)}"></label>
+        <label class="field">Data loader workers<input value="${esc(f.workers)}"></label>
+        <label class="field">Resolution<select>${resChoices.map((n) => `<option ${Number(n) === Number(f.res) ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+        ${network === "lokr" ? `<label class="field">LoKr factor<input value="${esc(f.lokr || "-1")}"></label>` : ""}
+        ${swap ? `<label class="field">Blocks to swap<input value="${esc(f.blocks)}"></label>` : ""}
+        ${sampling ? `<label class="field">Timestep sampling<select>${["sigma", "uniform", "sigmoid", "shift", "flux_shift", "flux2_shift", "krea2_shift", "qwen_shift", "logsnr", "shifted_logit_normal"].map((name) => `<option ${name === f.sampling ? "selected" : ""}>${name}</option>`).join("")}</select></label>` : ""}
       </div>`)}
       ${specific}
-      ${disclosure("flags", "Advanced flags", `${p.compile ? "compile" : "no compile"} · ${moss ? "no FP8" : p.fp8 ? "FP8" : "no FP8"}`, `<div>${flags}</div>`)}
-      ${disclosure("datasets", "Datasets", `${items} images · repeats ${p.repeats}`, `<div class="stack">
-        <label class="field">Repeats for every dataset<input id="repeats" value="${p.repeats}"></label>
-        ${chosen.map((d) => `<div class="dset-row">${datasetThumbHtml(d)}<span><strong>${esc(d.name)}</strong> <span class="hint">${esc(mediaCountLabel(d))}</span></span><span></span><label class="field">Repeats<input class="ds-repeats" data-dataset="${esc(d.name)}" value="${p.repeats}"></label><button class="tool-btn" type="button" data-drop="${esc(d.name)}">✕</button></div>`).join("")}
+      ${disclosure("flags", "Advanced flags", flagsSummary(f, moss), `<div>${flags}</div>`)}
+      ${disclosure("datasets", "Datasets", `${items} images · repeats ${f.repeats}`, `<div class="stack">
+        <label class="field">Repeats for every dataset<input id="repeats" value="${esc(f.repeats)}"></label>
+        ${chosen.map((d) => `<div class="dset-row">${datasetThumbHtml(d)}<span><strong>${esc(d.name)}</strong> <span class="hint">${esc(mediaCountLabel(d))}</span></span><span></span><label class="field">Repeats<input class="ds-repeats" data-dataset="${esc(d.name)}" value="${esc(dsRepeats[d.name] ?? f.repeats)}"></label><button class="tool-btn" type="button" data-drop="${esc(d.name)}">✕</button></div>`).join("")}
         <div class="preset-actions">
           <div class="dset-add" id="job-add-wrap">${addDatasetPicker(jobNames)}</div>
           <button class="tool-btn" id="job-add-btn" type="button">Add</button>
         </div>
       </div>`)}
       ${disclosure("masks", "Masked training", supported ? `${covered} of ${items} pictures have a mask` : "not used by this model", supported
-        ? `<label class="check"><input id="job-masked" type="checkbox" ${items && !missing.length ? "checked" : ""}> Train on the parts your masks show</label><p class="note">${missing.length ? esc(missing.map((d) => d.name).join(", ")) + " still need a mask. sd-scripts will not start a masked run until every photo has one." : "Every selected photo has a mask. The background weight is already in the PNG."}</p>`
+        ? `<label class="check"><input id="job-masked" type="checkbox" ${maskedOn ? "checked" : ""}> Train on the parts your masks show</label><p class="note">${missing.length ? esc(missing.map((d) => d.name).join(", ")) + " still need a mask. sd-scripts will not start a masked run until every photo has one." : "Every selected photo has a mask. The background weight is already in the PNG."}</p>`
         : `<p class="note">This trainer reads the whole picture. Masks stay in the dataset folder for a later sd-scripts job.</p>`)}
-      <p class="hint" style="margin-top:8px">${multi
-        ? chosen.map((d) => `${d.name} ≈ ${epochs(d.images, p.steps, p.repeats, p.batch, 1).epochs.toFixed(1)} epochs`).join(" · ")
-        : `Est. epochs: ${est.epochs.toFixed(2)} (items: ${items}, repeated: ${repeated}, eff batch: ${p.batch}, steps/epoch: ${Math.round(est.per)})`}</p>
+      <p class="hint job-est" style="margin-top:8px">${multi
+        ? chosen.map((d) => `${d.name} ≈ ${epochs(d.images, f.steps, f.repeats, f.batch, f.accum || 1).epochs.toFixed(1)} epochs`).join(" · ")
+        : `Est. epochs: ${est.epochs.toFixed(2)} (items: ${items}, repeated: ${repeated}, eff batch: ${f.batch}, steps/epoch: ${Math.round(est.per)})`}</p>
       <div class="modal-actions">
         <button class="tool-btn" type="button" id="modal-close">Cancel</button>
         <button class="primary" type="button" id="modal-ok">${multi ? `Create ${chosen.length} jobs` : "Create job"}</button>
       </div>`);
-    $("job-model-btn").onclick = () => { $("job-model-menu").hidden = !$("job-model-menu").hidden; };
-    $("job-model-menu").querySelectorAll("[data-model]").forEach((button) => {
-      button.onclick = () => {
-        model = button.dataset.model;
-        if (draw.presetName !== OPTIMIZE) draw.presetName = "";
-        draw();
-      };
+
+    const syncLive = () => {
+      captureForm();
+      refreshSummaries(family, form, moss, scripts, swap, items, covered, supported);
+    };
+    $("modal-card").querySelectorAll("input, select").forEach((el) => {
+      if (el.id === "job-model" || el.id === "job-preset" || el.id === "job-multi" || el.id === "job-network") return;
+      el.addEventListener("input", syncLive);
+      el.addEventListener("change", () => {
+        const label = ((el.closest("label.field") || {}).childNodes[0] && el.closest("label.field").childNodes[0].textContent || "").trim();
+        if (label === "LTX mode") { captureForm(); draw(); return; }
+        syncLive();
+      });
     });
+
+    $("job-model").onchange = () => {
+      captureForm();
+      model = $("job-model").value;
+      draw.presetName = "";
+      jobName = "";
+      draw({ resetForm: true, resetName: true });
+    };
     $("job-network").onchange = () => { network = $("job-network").value; draw(); };
-    $("job-multi").onchange = () => { multi = $("job-multi").checked; draw(); };
-    $("job-preset").onchange = () => { draw.presetName = $("job-preset").value; draw(); };
+    $("job-multi").onchange = () => {
+      captureForm();
+      multi = $("job-multi").checked;
+      if (!multi && !jobName) jobName = `${jobNames[0] || "job"}_${SUFFIX[model] || family}`;
+      draw();
+    };
+    $("job-preset").onchange = () => {
+      captureForm();
+      draw.presetName = $("job-preset").value;
+      draw({ resetForm: true });
+    };
     const field = (label) => {
-      const node = [...$("modal-card").querySelectorAll("label.field")].find((el) => (el.childNodes[0] && el.childNodes[0].textContent || "").trim() === label);
-      const input = node && node.querySelector("input, select");
-      return input ? input.value.trim() : "";
+      const value = readField(label);
+      return value == null ? "" : String(value).trim();
     };
-    const box = (label) => {
-      const node = [...$("modal-card").querySelectorAll("label.check")].find((el) => el.textContent.includes(label));
-      const input = node && node.querySelector("input");
-      return !!(input && input.checked);
-    };
+    const box = (label) => !!readBox(label);
     $("preset-save").onclick = async () => {
+      captureForm();
       const presetName = $("preset-name").value.trim();
       if (!presetName) { toast("Name the preset first."); return; }
       const exists = savedPreset(family, presetName);
@@ -1579,52 +1780,52 @@ async function openJob() {
       }
       const values = {
         network_type: network,
-        lokr_factor: field("LoKr factor") || "-1",
-        optimizer_type: field("Optimizer") || p.optimizer,
-        optimizer_args: field("Optimizer args"),
-        learning_rate: field("Learning rate") || p.lr,
-        train_steps: field("Training steps") || String(p.steps),
-        save_every_n_steps: field("Save every N steps") || String(p.save),
-        network_dim: field("Network dim") || String(p.dim),
-        network_alpha: field("Network alpha") || String(p.alpha),
-        resolution: field("Resolution") || String(p.res),
-        batch_size: field("Batch size") || String(p.batch),
-        max_data_loader_n_workers: field("Data loader workers") || String(p.workers),
-        lr_scheduler: field("LR scheduler") || p.scheduler,
-        lr_warmup_steps: field("LR warmup steps") || String(p.warmup),
-        gradient_accumulation_steps: field("Grad accumulation") || "1",
-        blocks_to_swap: field("Blocks to swap") || "0",
-        timestep_sampling: field("Timestep sampling") || p.sampling,
-        weighting_scheme: field("Weighting scheme") || p.weighting,
-        discrete_flow_shift: field("Discrete flow shift"),
-        krea2_sample_prompts: field("Sample prompts"),
-        krea2_sample_every_n_epochs: field("Every N epochs"),
-        krea2_sample_at_first: box("Sample at first") ? "1" : "0",
-        krea2_guidance_scale: field("Guidance scale") || "1.0",
-        krea2_turbo_mode: field("Turbo sampling") || "raw",
-        krea2_turbo_dit_cache: box("Cache Turbo DiT") ? "1" : "0",
-        krea2_turbo_lora_path: field("Turbo LoRA path"),
-        krea2_turbo_lora_multiplier: field("Turbo LoRA multiplier") || "1.0",
-        ltx_mode: (field("LTX mode") || p.ltxMode) === "Audio Training" ? "audio" : "video",
-        ltx_lora_target_preset: field("LoRA target preset") || p.ltxTarget || "t2v",
-        ltx_first_frame_conditioning_p: field("First-frame conditioning p") || "0.5",
-        ltx_gemma_load_in_4bit: box("Gemma load in 4-bit") ? "1" : "0",
-        sd_unet_lr: field("U-Net LR override"),
-        sd_text_encoder_lr: field("Text Encoder LR override"),
-        enable_compile: box("Torch Compile") ? "1" : "0",
-        enable_tf32: box("Allow TF32") ? "1" : "0",
-        enable_cudnn: box("cuDNN") ? "1" : "0",
-        enable_fp8: box("FP8") ? "1" : "0",
-        enable_gc: box("CPU offload") ? "1" : "0",
-        enable_grad_ckpt: box("Gradient Checkpointing") ? "1" : "0",
-        global_repeats: field("Repeats for every dataset") || String(p.repeats),
+        lokr_factor: String(form.lokr || "-1"),
+        optimizer_type: form.optimizer,
+        optimizer_args: form.optimizerArgs || "",
+        learning_rate: String(form.lr),
+        train_steps: String(form.steps),
+        save_every_n_steps: String(form.save),
+        network_dim: String(form.dim),
+        network_alpha: String(form.alpha),
+        resolution: String(form.res),
+        batch_size: String(form.batch),
+        max_data_loader_n_workers: String(form.workers),
+        lr_scheduler: form.scheduler,
+        lr_warmup_steps: String(form.warmup),
+        gradient_accumulation_steps: String(form.accum || 1),
+        blocks_to_swap: String(form.blocks || 0),
+        timestep_sampling: form.sampling || "",
+        weighting_scheme: form.weighting || "",
+        discrete_flow_shift: form.shift == null ? "" : String(form.shift),
+        krea2_sample_prompts: form.prompts || "",
+        krea2_sample_every_n_epochs: form.everyEpochs || "",
+        krea2_sample_at_first: form.sampleFirst ? "1" : "0",
+        krea2_guidance_scale: form.guidance || "1.0",
+        krea2_turbo_mode: form.turbo || "raw",
+        krea2_turbo_dit_cache: form.turboCache ? "1" : "0",
+        krea2_turbo_lora_path: form.turboPath || "",
+        krea2_turbo_lora_multiplier: form.turboMult || "1.0",
+        ltx_mode: form.ltxMode === "Audio Training" ? "audio" : "video",
+        ltx_lora_target_preset: form.ltxTarget || "t2v",
+        ltx_first_frame_conditioning_p: form.firstFrame || "0.5",
+        ltx_gemma_load_in_4bit: form.gemma === false ? "0" : "1",
+        sd_unet_lr: form.unet || "",
+        sd_text_encoder_lr: form.textLr || "",
+        enable_compile: form.compile ? "1" : "0",
+        enable_tf32: form.tf32 ? "1" : "0",
+        enable_cudnn: form.cudnn ? "1" : "0",
+        enable_fp8: form.fp8 ? "1" : "0",
+        enable_gc: form.cpu ? "1" : "0",
+        enable_grad_ckpt: form.gradckpt ? "1" : "0",
+        global_repeats: String(form.repeats),
       };
       try {
         await api("/api/job-presets", { method: "POST", body: { model, family, name: presetName, values } });
         savedPresets = (await api("/api/job-presets")).presets || [];
         draw.presetName = presetName;
         toast(`Saved preset ${presetName}.`);
-        draw();
+        draw({ resetForm: true });
       } catch (error) { toast(error.message); }
     };
     $("preset-delete").onclick = async () => {
@@ -1634,7 +1835,7 @@ async function openJob() {
         savedPresets = savedPresets.filter((item) => !(item.family === family && item.name === saved.name));
         draw.presetName = "";
         toast(`Deleted preset ${saved.name}.`);
-        draw();
+        draw({ resetForm: true });
       } catch (error) { toast(error.message); }
     };
     const addFace = $("job-add-btn-face");
@@ -1667,67 +1868,74 @@ async function openJob() {
       };
     });
     $("modal-card").querySelectorAll("[data-section]").forEach((button) => {
-      button.onclick = () => { sections[button.dataset.section] = !sections[button.dataset.section]; draw(); };
+      button.onclick = () => {
+        captureForm();
+        const id = button.dataset.section;
+        sections[id] = !sections[id];
+        const disc = button.closest(".disc");
+        const body = disc && disc.querySelector(".body");
+        const mark = button.querySelector("span");
+        if (body) body.hidden = !sections[id];
+        if (mark) mark.textContent = sections[id] ? "▼" : "▶";
+        refreshSummaries(family, form, moss, scripts, swap, items, covered, supported);
+      };
     });
     const every = $("repeats");
     if (every) every.oninput = () => {
       $("modal-card").querySelectorAll(".ds-repeats").forEach((input) => { input.value = every.value; });
+      syncLive();
     };
     $("modal-close").onclick = closeModal;
     $("modal-ok").onclick = async () => {
-      const masked = supported && $("job-masked") && $("job-masked").checked;
+      captureForm();
+      const masked = supported && !!(($("job-masked") && $("job-masked").checked) || maskedChoice);
       if (masked && missing.length) { toast("Make a mask for every photo before a masked job."); return; }
       const shared = {
         model, network, masked,
-        optimizer: field("Optimizer") || p.optimizer,
-        lr: field("Learning rate") || p.lr,
-        steps: Number(field("Training steps")) || p.steps,
-        dim: Number(field("Network dim")) || p.dim,
-        alpha: Number(field("Network alpha")) || p.alpha,
-        save: Number(field("Save every N steps")) || p.save,
-        scheduler: field("LR scheduler") || p.scheduler,
-        warmup: Number(field("LR warmup steps")) || 0,
-        batch: Number(field("Batch size")) || p.batch,
-        workers: Number(field("Data loader workers")) || p.workers,
-        res: Number(field("Resolution")) || p.res,
-        repeats: Number(field("Repeats for every dataset")) || p.repeats,
-        accum: Number(field("Grad accumulation")) || 1,
-        blocks: Number(field("Blocks to swap")) || 0,
-        sampling: field("Timestep sampling") || p.sampling,
-        weighting: field("Weighting scheme") || p.weighting,
-        shift: field("Discrete flow shift"),
-        lokr_factor: field("LoKr factor") || "-1",
-        optimizer_args: field("Optimizer args"),
-        ltx_first_frame_conditioning_p: field("First-frame conditioning p") || "0.5",
-        krea2_sample_prompts: field("Sample prompts"),
-        krea2_sample_every_n_epochs: field("Every N epochs"),
-        krea2_sample_at_first: box("Sample at first"),
-        krea2_guidance_scale: field("Guidance scale") || "1.0",
-        krea2_turbo_mode: field("Turbo sampling") || "raw",
-        krea2_turbo_dit_cache: box("Cache Turbo DiT"),
-        krea2_turbo_lora_path: field("Turbo LoRA path"),
-        krea2_turbo_lora_multiplier: field("Turbo LoRA multiplier") || "1.0",
-        ltx_mode: field("LTX mode") || p.ltxMode,
-        ltx_lora_target_preset: field("LoRA target preset") || (p.ltxMode === "Audio Training" ? "audio" : "t2v"),
-        unet_lr: field("U-Net LR override"),
-        text_encoder_lr: field("Text Encoder LR override"),
-        compile: box("Torch Compile"),
-        fp8: box("FP8"),
-        gradckpt: box("Gradient Checkpointing"),
-        cpu_offload: box("CPU offload"),
-        tf32: box("Allow TF32"),
-        cudnn: box("cuDNN"),
+        optimizer: form.optimizer,
+        lr: form.lr,
+        steps: Number(form.steps) || base.steps,
+        dim: Number(form.dim) || base.dim,
+        alpha: Number(form.alpha) || base.alpha,
+        save: Number(form.save) || base.save,
+        scheduler: form.scheduler || base.scheduler,
+        warmup: Number(form.warmup) || 0,
+        batch: Number(form.batch) || base.batch,
+        workers: Number(form.workers) || base.workers,
+        res: Number(form.res) || base.res,
+        repeats: Number(form.repeats) || base.repeats,
+        accum: Number(form.accum) || 1,
+        blocks: Number(form.blocks) || 0,
+        sampling: form.sampling || base.sampling,
+        weighting: form.weighting || base.weighting,
+        shift: form.shift,
+        lokr_factor: form.lokr || "-1",
+        optimizer_args: form.optimizerArgs || "",
+        ltx_first_frame_conditioning_p: form.firstFrame || "0.5",
+        krea2_sample_prompts: form.prompts || "",
+        krea2_sample_every_n_epochs: form.everyEpochs || "",
+        krea2_sample_at_first: !!form.sampleFirst,
+        krea2_guidance_scale: form.guidance || "1.0",
+        krea2_turbo_mode: form.turbo || "raw",
+        krea2_turbo_dit_cache: !!form.turboCache,
+        krea2_turbo_lora_path: form.turboPath || "",
+        krea2_turbo_lora_multiplier: form.turboMult || "1.0",
+        ltx_mode: form.ltxMode || base.ltxMode,
+        ltx_lora_target_preset: form.ltxTarget || (form.ltxMode === "Audio Training" ? "audio" : "t2v"),
+        unet_lr: form.unet || "",
+        text_encoder_lr: form.textLr || "",
+        compile: !!form.compile,
+        fp8: !!form.fp8,
+        gradckpt: !!form.gradckpt,
+        cpu_offload: !!form.cpu,
+        tf32: !!form.tf32,
+        cudnn: !!form.cudnn,
       };
-      if ([...$("modal-card").querySelectorAll("label.check")].some((el) => el.textContent.includes("Gemma load in 4-bit"))) {
-        shared.ltx_gemma_load_in_4bit = box("Gemma load in 4-bit");
-      }
-      const repeatsFor = (datasetName) => {
-        const input = $("modal-card").querySelector(`[data-dataset="${CSS.escape(datasetName)}"]`);
-        return Number(input && input.value) || shared.repeats;
-      };
+      if (family === "LTX") shared.ltx_gemma_load_in_4bit = form.gemma !== false;
+      const repeatsFor = (datasetName) => Number(dsRepeats[datasetName]) || shared.repeats;
       const built = multi
         ? chosen.map((d) => ({ ...shared, name: `${d.name}_${SUFFIX[model] || family}`, datasets: [{ name: d.name, repeats: repeatsFor(d.name) }] }))
-        : [{ ...shared, name: $("job-name").value.trim() || `${jobNames[0]}_${SUFFIX[model] || family}`, datasets: jobNames.map((datasetName) => ({ name: datasetName, repeats: repeatsFor(datasetName) })) }];
+        : [{ ...shared, name: ($("job-name").value.trim() || jobName || `${jobNames[0]}_${SUFFIX[model] || family}`), datasets: jobNames.map((datasetName) => ({ name: datasetName, repeats: repeatsFor(datasetName) })) }];
       try {
         await api("/api/jobs", { method: "POST", body: { jobs: built } });
         closeModal();
@@ -1738,12 +1946,9 @@ async function openJob() {
       }
     };
   };
-  function disclosure(id, title, hint, body) {
-    const open = sections[id];
-    return `<div class="disc"><button type="button" data-section="${id}"><span>${open ? "▼" : "▶"}</span><strong>${title}</strong><span class="spacer"></span><span class="hint">${esc(hint)}</span></button><div class="body" ${open ? "" : "hidden"}>${body}</div></div>`;
-  }
-  draw();
+  draw({ resetForm: true });
 }
+
 
 const AUDIO_LANGUAGES = ["Auto-detect", "English", "Chinese", "Japanese", "Korean", "German", "French", "Russian", "Portuguese", "Spanish", "Italian"];
 let transcribeSettings = { language: "Auto-detect", overwrite: false };
