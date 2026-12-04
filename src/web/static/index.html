@@ -3043,10 +3043,10 @@ async function loadPicker(path) {
     : "";
   $("picker-card").innerHTML = `<h2>${weights ? "Choose a model" : "Choose a folder"}</h2>
     <p class="picker-path">${esc(data.path)}</p>
-    <p class="hint">Limited browser — native OS picker was unavailable.</p>
+    <p class="hint">Browse folders on this computer. Paths stay in the page so the dialog cannot hide behind the browser.</p>
     ${weights ? `<p class="hint">Only .safetensors files are listed.</p>` : ""}
     <div class="picker-list">${up}${folders}${files}${empty}</div>
-    <div class="modal-actions">${useFolder}<button class="tool-btn" id="picker-cancel" type="button">Cancel</button></div>`;
+    <div class="modal-actions">${useFolder}<button class="tool-btn" id="picker-native" type="button">Use system dialog</button><button class="tool-btn" id="picker-cancel" type="button">Cancel</button></div>`;
   $("picker-card").querySelectorAll("[data-picker-dir]").forEach((button) => {
     button.onclick = () => loadPicker(button.dataset.pickerDir).catch((error) => toast(error.message));
   });
@@ -3056,43 +3056,43 @@ async function loadPicker(path) {
   $("picker-cancel").onclick = closePicker;
   const use = $("picker-use");
   if (use) use.onclick = () => choosePickerPath(data.path);
+  const native = $("picker-native");
+  if (native) native.onclick = () => openNativePicker(pickerTarget).catch((error) => toast(error.message));
 }
 function choosePickerPath(path) {
   const input = pickerTarget && pickerTarget.input;
   closePicker();
   applyPickedPath(input, path);
 }
-function openLimitedPicker(target) {
+function openPicker(target) {
   pickerTarget = target;
   const current = (target.input && target.input.value.trim()) || comfyPath || "";
   $("picker").hidden = false;
   loadPicker(current).catch((error) => { closePicker(); toast(error.message); });
 }
-async function openPicker(target) {
+async function openNativePicker(target) {
+  if (!target) return;
   const current = (target.input && target.input.value.trim()) || comfyPath || "";
   const only = target.kind === "file" || target.only === "safetensors" ? "safetensors" : "";
-  try {
-    const response = await fetch("/api/pick-path", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        kind: target.kind,
-        initial: current,
-        only,
-        title: target.title || "",
-      }),
-    });
-    const result = await response.json().catch(() => ({}));
-    if (response.status === 503 || result.native === false) {
-      openLimitedPicker(target);
-      return;
-    }
-    if (!response.ok) throw new Error(result.error || response.statusText);
-    if (result.cancelled) return;
-    applyPickedPath(target.input, result.path);
-  } catch (error) {
-    toast(error.message || String(error));
+  const response = await fetch("/api/pick-path", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      kind: target.kind,
+      initial: current,
+      only,
+      title: target.title || "",
+    }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (response.status === 503 || result.native === false) {
+    toast(result.error || "System dialog is not available on this machine.");
+    return;
   }
+  if (!response.ok) throw new Error(result.error || response.statusText);
+  if (result.cancelled) return;
+  closePicker();
+  applyPickedPath(target.input, result.path);
 }
 $("picker").addEventListener("click", (event) => { if (event.target === $("picker")) closePicker(); });
 function drawMeters(machine) {

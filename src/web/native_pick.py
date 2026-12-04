@@ -1,8 +1,9 @@
-"""OS file and folder dialogs for Settings path fields.
+"""Optional OS file and folder dialogs for Settings path fields.
 
-The browser file input used to add dataset media cannot give absolute paths.
-Settings needs real disk paths, so Browse opens the same class of native
-dialog the desktop Settings window used (tkinter filedialog).
+Settings Browse defaults to the in-page path browser so the picker stays
+visible in the web UI. Native dialogs (tkinter) remain available only as an
+explicit advanced fallback from that browser — they can open behind the
+browser window and look broken.
 """
 from __future__ import annotations
 
