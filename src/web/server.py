@@ -641,7 +641,44 @@ class TrainerHandler(BaseHTTPRequestHandler):
             match = next((path for path in audio_files(dataset) if path.stem == parts[4]), None)
             if match is None:
                 raise DatasetError("Clip not found.", 404)
-            self._json(200, waveform_peaks(match))
+            self._json(200, waveform_peaks(match, bins=_wave_bins(self.path)))
+            return
+        if method == "POST" and len(parts) == 6 and parts[:2] == ["api", "datasets"] and parts[3] == "clips" and parts[5] == "session":
+            from .clip_session import open_clip_session
+
+            self._json(200, _clip_call(lambda: open_clip_session(dataset_dir(app.datasets_root, parts[2]), parts[4])))
+            return
+        if method == "GET" and len(parts) == 4 and parts[:2] == ["api", "clip-sessions"] and parts[3] == "media":
+            from .clip_session import session_media
+
+            self._file(_clip_call(lambda: session_media(parts[2])), "audio/wav")
+            return
+        if method == "GET" and len(parts) == 3 and parts[:2] == ["api", "clip-sessions"]:
+            from .clip_session import read_clip_session
+
+            self._json(200, _clip_call(lambda: read_clip_session(parts[2])))
+            return
+        if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "clip-sessions"] and parts[3] == "edit":
+            from .clip_session import edit_clip_session
+
+            body = self._body()
+            self._json(200, _clip_call(lambda: edit_clip_session(
+                parts[2],
+                str(body.get("tool", "")),
+                float(body.get("start", 0) or 0),
+                float(body.get("end", 0) or 0),
+            )))
+            return
+        if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "clip-sessions"] and parts[3] == "commit":
+            from .clip_session import commit_clip_session
+
+            self._json(200, _clip_call(lambda: commit_clip_session(parts[2])))
+            return
+        if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "clip-sessions"] and parts[3] == "discard":
+            from .clip_session import discard_clip_session
+
+            discard_clip_session(parts[2])
+            self._json(200, {"ok": True})
             return
         if method == "GET" and len(parts) == 3 and parts[:2] == ["api", "datasets"]:
             self._json(200, dataset_detail(app.datasets_root, parts[2]))
@@ -838,6 +875,22 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 if not chunk:
                     break
                 self.wfile.write(chunk)
+
+
+def _wave_bins(path: str) -> int:
+    raw = (parse_qs(urlparse(path).query).get("bins") or ["180"])[0]
+    try:
+        bins = int(raw)
+    except ValueError:
+        bins = 180
+    return max(16, min(400, bins))
+
+
+def _clip_call(fn):
+    try:
+        return fn()
+    except RuntimeError as exc:
+        raise DatasetError(str(exc)) from exc
 
 
 def _names(value: object) -> list[str]:

@@ -96,6 +96,21 @@
   .pic textarea { margin: 8px 10px; height: 76px; min-height: 76px; max-height: 76px; resize: none; width: auto; }
   .pic .actions { display: flex; gap: 6px; padding: 0 10px 10px; }
   .pic .actions button { flex: 1; height: 26px; }
+  .grid.clips { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px 10px; }
+  .clip { background: transparent; border: 0; border-radius: 0; min-width: 0; }
+  .clip-face { display: block; width: 100%; padding: 0; border: 1px solid #2a3344; border-radius: 0; background: #0f1623; cursor: pointer; }
+  .clip-face:hover, .clip-face:focus-visible { border-color: #4ea8de; }
+  .clip-face canvas, .clip-face video { width: 100%; height: 128px; display: block; object-fit: contain; background: #0f1623; pointer-events: none; }
+  .clip-name { margin: 6px 0 0; text-align: center; color: #d7dde6; font-size: 12px; line-height: 1.3; word-break: break-word; }
+  .clip textarea { margin: 6px 0; height: 64px; min-height: 64px; max-height: 64px; }
+  .clip .actions { display: flex; gap: 6px; }
+  .clip .actions button { flex: 1; height: 26px; }
+  .clip-menu { position: fixed; z-index: 8; min-width: 196px; background: #2b3038; border: 1px solid #454c57; box-shadow: var(--shadow); padding: 4px 0; }
+  .clip-menu[hidden] { display: none; }
+  .clip-menu button { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 0; padding: 6px 16px; color: #f2f4f7; }
+  .clip-menu button:hover:not(:disabled) { background: #3c4654; }
+  .clip-menu button:disabled { color: #6d7580; }
+  .clip-menu hr { border: 0; border-top: 1px solid #454c57; margin: 4px 0; }
   .path { margin: 8px 0 10px; color: var(--faint); font: 11px/1.4 ui-monospace, monospace; word-break: break-all; }
   textarea { width: 100%; min-height: 72px; resize: vertical; background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; padding: 8px; }
   .mask-box { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
@@ -125,6 +140,25 @@
   .modal.compact .pick-list { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
   .modal.compact .check { white-space: normal; align-items: flex-start; }
   .modal.sheet { width: min(560px, 100%); }
+  .modal.bench { width: min(980px, 100%); background: #1c2128; border-radius: 6px; padding: 14px 16px 12px; }
+  .modal.bench h2 { text-align: center; font-size: 14px; font-weight: 600; margin: 0 0 12px; }
+  .bench-duration { margin: 0 0 8px; color: #e8edf3; }
+  .bench-wave { position: relative; background: #0f1623; border: 1px solid #2a3a50; }
+  .bench-wave canvas { width: 100%; height: 140px; display: block; touch-action: none; cursor: ew-resize; }
+  .bench-busy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(11, 16, 24, 0.86); color: #e8edf3; border: 1px solid #4a6ea3; }
+  .bench-busy[hidden] { display: none; }
+  .bench-times { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+  .bench-times label, .bench-read { display: inline-flex; align-items: center; gap: 6px; color: #d5dbe3; font-size: 13px; }
+  .bench-times input { width: 88px; height: 26px; background: #12161c; border: 1px solid #3a4452; border-radius: 2px; color: inherit; padding: 0 6px; }
+  .bench-times .tool-btn { margin-left: auto; min-width: 92px; }
+  .bench-actions { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; margin-top: 12px; }
+  .bench-tools, .bench-accept { display: flex; gap: 8px; flex-wrap: wrap; }
+  .bench-tools { justify-content: center; }
+  .bench-actions .tool-btn { min-width: 96px; }
+  #bench-play { min-width: 88px; }
+  #bench-audio { position: fixed; left: -1200px; width: 280px; height: 40px; }
+  .video-stage { background: #0f1623; border: 1px solid #2a3a50; }
+  .video-stage video { width: 100%; max-height: 420px; display: block; background: #0f1623; }
   .modal.sheet .field input[type="text"], .modal.sheet .field input[type="number"], .modal.sheet .field input[type="range"] { width: 100%; }
   .stack { display: flex; flex-direction: column; gap: 8px; }
   .stack .field input, .stack .field select { width: 100%; }
@@ -267,7 +301,7 @@
       <span class="spacer"></span>
       <button class="tool-btn" id="add-files" type="button">Add files</button>
       <input id="file-input" type="file" multiple hidden>
-      <button class="tool-btn" id="open-audio" type="button" hidden>Audio</button>
+      <button class="tool-btn" id="open-audio" type="button" hidden>Auto-split</button>
       <button class="tool-btn" id="open-masks" type="button">Masks</button>
       <button class="tool-btn" id="open-captions" type="button">Captions</button>
       <button class="tool-btn" id="open-text" type="button">Edit text</button>
@@ -278,6 +312,7 @@
 </div>
 <div class="modal-back" id="modal" hidden><div class="modal" id="modal-card" role="dialog" aria-modal="true"></div></div>
 <div class="modal-back" id="picker" hidden><div class="modal sheet" id="picker-card" role="dialog" aria-modal="true"></div></div>
+<div class="clip-menu" id="clip-menu" hidden></div>
 <div class="toast" id="toast" hidden></div>
 <script>
 const FAMILIES = {
@@ -464,6 +499,7 @@ function syncEditorTools(d) {
   const image = isImageDataset(d);
   ["show-all-masks", "open-masks", "open-captions", "open-dupes"].forEach((id) => { $(id).hidden = !image; });
   $("open-audio").hidden = image;
+  $("open-audio").textContent = d && d.media === "video" ? "Extract audio" : "Auto-split";
 }
 function statusClass(text) {
   if (text === "Ready") return "status-ready";
@@ -598,13 +634,6 @@ function componentRows(id) {
   return `<div class="comp-paths">${components.map((component) => `<label class="comp-row"><span>${esc(component.label)}</span><input data-model-path="${esc(id)}" data-comp="${esc(component.key)}" value="${esc(stored[component.key] || "")}" placeholder="Path to the file" spellcheck="false"><button class="tool-btn mini" type="button" data-browse-model="${esc(id)}" data-browse-comp="${esc(component.key)}">Browse</button></label>`).join("")}</div>`;
 }
 function megapixels(shot) { return ((shot.w * shot.h) / 1e6).toFixed(1); }
-function clipPlayer(dataset, shot) {
-  if (!shot.playable) return "";
-  const src = mediaUrl(dataset, shot.file);
-  const video = ["mp4", "webm", "mov", "m4v"].includes(shot.ext);
-  const tag = video ? "video" : "audio";
-  return `<${tag} controls preload="none" src="${esc(src)}"></${tag}>`;
-}
 function renderEditor() {
   const d = datasetByName(editorName);
   if (!d || !d.shots) return;
@@ -620,24 +649,26 @@ function renderEditor() {
   maskToggle.title = showing ? "Showing masks" : "Show masks";
   maskToggle.setAttribute("aria-label", maskToggle.title);
   const empty = d.media === "audio"
-    ? "No clips yet. Put audio files in this folder, then use Audio."
+    ? "No clips yet. Add audio files, then double-click a clip to edit it."
     : d.media === "video"
-      ? "No videos yet. Put video files in this folder, then use Audio."
+      ? "No videos yet. Add video files, then extract the audio."
       : "No pictures in this dataset.";
+  $("grid").classList.toggle("clips", !image);
   $("grid").innerHTML = d.shots.map((shot, i) => {
     if (!image) {
-      const backup = shot.has_backup ? " · original saved" : "";
-      return `<article class="pic" data-shot="${i}">
-        <div class="frame">${clipPlayer(d.name, shot)}</div>
-        <div class="meta"><b>${esc(shot.file)}</b>${esc(shot.ext || "")}${backup}</div>
+      const video = isVideoShot(shot);
+      const face = video
+        ? `<video muted preload="metadata" src="${esc(mediaUrl(d.name, shot.file))}"></video>`
+        : `<canvas data-wave="${esc(shot.stem)}" width="360" height="256"></canvas>`;
+      const saved = shot.has_backup ? " · original saved" : "";
+      return `<article class="clip" data-shot="${i}">
+        <div class="clip-face" data-open="${i}" title="Double-click to edit">${face}</div>
+        <p class="clip-name">${esc(shot.file)}${saved}</p>
         <textarea data-cap="${i}">${esc(shot.caption || "")}</textarea>
         <div class="actions">
           <button class="tool-btn" type="button" data-save="${i}">Save</button>
-          ${["mp4", "webm", "mov", "m4v", "mkv", "avi"].includes(shot.ext)
-            ? `<button class="tool-btn" type="button" data-clip-tool="extract" data-stem="${esc(shot.stem)}">Extract</button>`
-            : `<button class="tool-btn" type="button" data-trim="${esc(shot.stem)}">Trim</button><button class="tool-btn" type="button" data-clip-tool="split" data-stem="${esc(shot.stem)}">Auto-cut</button><button class="tool-btn" type="button" data-clip-tool="normalize" data-stem="${esc(shot.stem)}">Normalize</button><button class="tool-btn" type="button" data-clip-tool="denoise" data-stem="${esc(shot.stem)}">Denoise</button><button class="tool-btn" type="button" data-clip-tool="separate" data-stem="${esc(shot.stem)}">Remove music</button><button class="tool-btn" type="button" data-clip-tool="transcribe" data-stem="${esc(shot.stem)}">Transcribe</button>`}
-          ${shot.has_backup ? `<button class="tool-btn" type="button" data-revert="${i}">Revert</button>` : ""}
-          <button class="tool-btn" type="button" data-remove="${i}">Remove</button>
+          <button class="tool-btn" type="button" data-edit-clip="${i}">Edit</button>
+          <button class="tool-btn" type="button" data-remove="${i}">Delete</button>
         </div>
       </article>`;
     }
@@ -657,6 +688,7 @@ function renderEditor() {
       </div>
     </article>`;
   }).join("") || `<p class="empty">${empty}</p>`;
+  if (!image) paintClipWaves();
 }
 
 async function reloadEditor() {
@@ -664,6 +696,7 @@ async function reloadEditor() {
   const current = datasetByName(editorName);
   const shown = new Set((current?.shots || []).filter((shot) => shot.show).map((shot) => shot.stem));
   const detail = await api(`/api/datasets/${encodeURIComponent(editorName)}`);
+  [...waveCache.keys()].filter((key) => key.startsWith(`${editorName}/`)).forEach((key) => waveCache.delete(key));
   const record = {
     ...detail,
     kind: current?.kind || "person",
@@ -786,15 +819,19 @@ function confirmAction(title, message, okLabel) {
   });
 }
 function openModal(html, kind) {
-  $("modal-card").classList.remove("compact", "sheet");
+  const playing = $("bench-audio");
+  if (playing) playing.pause();
+  $("modal-card").classList.remove("compact", "sheet", "bench");
   if (kind === true) kind = "compact";
   if (kind) $("modal-card").classList.add(kind);
   $("modal-card").innerHTML = html;
   $("modal").hidden = false;
 }
 function closeModal() {
+  const playing = $("bench-audio");
+  if (playing) playing.pause();
   $("modal").hidden = true;
-  $("modal-card").classList.remove("compact", "sheet");
+  $("modal-card").classList.remove("compact", "sheet", "bench");
   $("modal-card").innerHTML = "";
 }
 
@@ -1364,7 +1401,65 @@ async function openJob() {
   draw();
 }
 
-const AUDIO_LANGUAGES = ["Auto", "English", "Chinese", "Japanese", "Korean", "German", "French", "Russian", "Portuguese", "Spanish", "Italian"];
+const AUDIO_LANGUAGES = ["English", "Chinese", "Japanese", "Korean", "German", "French", "Russian", "Portuguese", "Spanish", "Italian"];
+const VIDEO_EXTS = ["mp4", "webm", "mov", "m4v", "mkv", "avi"];
+const waveCache = new Map();
+function isVideoShot(shot) { return VIDEO_EXTS.includes(shot.ext); }
+function clock(value) {
+  const total = Math.max(0, Number(value) || 0);
+  const minutes = Math.floor(total / 60);
+  const seconds = (total - minutes * 60).toFixed(2).padStart(5, "0");
+  return `${String(minutes).padStart(2, "0")}:${seconds}`;
+}
+function parseClock(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return null;
+  if (!raw.includes(":")) {
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  }
+  const parts = raw.split(":");
+  if (parts.length < 2 || parts.length > 3 || parts.some((part) => part === "" || Number.isNaN(Number(part)))) return null;
+  const numbers = parts.map(Number);
+  if (numbers.some((part) => part < 0)) return null;
+  if (numbers.length === 2) return numbers[0] * 60 + numbers[1];
+  return numbers[0] * 3600 + numbers[1] * 60 + numbers[2];
+}
+function drawWave(canvas, peaks, options = {}) {
+  const context = canvas.getContext("2d");
+  const width = canvas.width;
+  const height = canvas.height;
+  context.clearRect(0, 0, width, height);
+  context.fillStyle = options.background || "#0f1623";
+  context.fillRect(0, 0, width, height);
+  const mid = height / 2;
+  context.fillStyle = options.color || "#4ea8de";
+  const values = peaks || [];
+  const loudest = values.reduce((max, value) => Math.max(max, Number(value) || 0), 0);
+  const scale = loudest > 0.02 ? 0.92 / loudest : 1;
+  const count = Math.max(1, values.length);
+  const bar = width / count;
+  values.forEach((peak, index) => {
+    const half = Math.max(loudest ? 1 : 0, Number(peak) * scale * height * 0.46);
+    context.fillRect(index * bar, mid - half, Math.max(1, bar - 0.6), half * 2);
+  });
+}
+async function paintClipWaves() {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  const name = d.name;
+  await Promise.all([...document.querySelectorAll("[data-wave]")].map(async (canvas) => {
+    const stem = canvas.dataset.wave;
+    const key = `${name}/${stem}`;
+    let wave = waveCache.get(key);
+    if (!wave) {
+      try { wave = await api(`/api/datasets/${encodeURIComponent(name)}/wave/${encodeURIComponent(stem)}?bins=72`); }
+      catch { return; }
+      waveCache.set(key, wave);
+    }
+    if (editorName === name && canvas.isConnected) drawWave(canvas, wave.peaks);
+  }));
+}
 function audioBody(task, stems) {
   const body = {
     task,
@@ -1376,12 +1471,6 @@ function audioBody(task, stems) {
     body.split_max = Number($("split-max") && $("split-max").value) || 25;
     body.silence_trim = Number($("split-silence") && $("split-silence").value) || 0;
     body.discard_under = Number($("split-discard") && $("split-discard").value) || 0;
-  }
-  if (task === "trim") {
-    body.start = Number($("trim-start") && $("trim-start").value) || 0;
-    body.end = Number($("trim-end") && $("trim-end").value) || 0;
-    const clip = $("trim-clip");
-    body.stems = clip && clip.value ? [clip.value] : body.stems;
   }
   return body;
 }
@@ -1396,108 +1485,168 @@ async function runAudio(task, stems) {
   if (status) status.textContent = task === "revert" ? "Putting the originals back…" : "Working…";
   pollTool("audio", job, d.name);
 }
-const AUDIO_TOOLS = [
-  ["fix", "Fix", "Run only the steps this clip needs, in order."],
-  ["split", "Auto-cut", "Split a long clip into phrases. The original stays."],
-  ["transcribe", "Transcribe", "Write a caption from the voice."],
-  ["extract", "Extract", "Pull the audio out of each video."],
-  ["normalize", "Normalize", "Set loudness to -16 LUFS."],
-  ["denoise", "Denoise", "Quiet a noisy pause."],
-  ["separate", "Remove music", "Lift the voice off a music bed."],
-];
-function chosenAudioTool() {
-  const picked = document.querySelector("#modal-card input[name='audio-tool']:checked");
-  return picked ? picked.value : "fix";
-}
-function openAudio(preferredTask, preferredStem) {
+function openAutoSplit(stem) {
   const d = datasetByName(editorName);
   if (!d) return;
-  const task = preferredTask || "fix";
   const languages = AUDIO_LANGUAGES.map((name) => `<option ${name === "English" ? "selected" : ""}>${esc(name)}</option>`).join("");
-  const clips = (d.shots || []).map((shot) => `<option ${shot.stem === preferredStem ? "selected" : ""} value="${esc(shot.stem)}">${esc(shot.file)}</option>`).join("");
-  const tools = AUDIO_TOOLS.map(([id, label, note]) => `<label class="check"><input type="radio" name="audio-tool" value="${id}" ${id === task ? "checked" : ""}> <span><b>${label}</b><br><span class="hint">${note}</span></span></label>`).join("");
-  openModal(`<h2>Audio</h2>
+  const who = stem ? "this clip" : "every clip";
+  openModal(`<h2>Auto-Split</h2>
+    <p class="note">Transcribe ${who}, then cut where a silence starts a new sentence. Short pieces are joined to the next one. The original file stays.</p>
     <label class="field">Language<select id="audio-language">${languages}</select></label>
-    <label class="field">Clip<select id="audio-clip"><option value="">Every clip</option>${clips}</select></label>
-    <div class="tool-pick">${tools}</div>
-    <div id="audio-split-fields" hidden>
-      <label class="field">Minimum seconds<input id="split-min" type="number" min="1" step="0.5" value="15"></label>
-      <label class="field">Maximum seconds<input id="split-max" type="number" min="1" step="0.5" value="25"></label>
-      <label class="field">Silence gap that starts a new clip<input id="split-silence" type="number" min="0" step="0.1" value="1"></label>
-      <label class="field">Discard clips shorter than<input id="split-discard" type="number" min="0" step="0.1" value="1"></label>
-    </div>
-    <p class="note">Trim is on the clip. It shows the waveform, and you set the in and out points there. Revert puts the saved original back. The original stays saved.</p>
+    <label class="field">Minimum seconds<input id="split-min" type="number" min="1" step="0.5" value="15"></label>
+    <label class="field">Maximum seconds<input id="split-max" type="number" min="1" step="0.5" value="25"></label>
+    <label class="field">Silence gap that starts a new clip<input id="split-silence" type="number" min="0" step="0.1" value="1"></label>
+    <label class="field">Discard clips shorter than<input id="split-discard" type="number" min="0" step="0.1" value="1"></label>
     <p class="note" id="audio-status"></p>
-    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Close</button><button class="tool-btn" id="audio-revert" type="button">Revert</button><button class="tool-btn" id="audio-stop" type="button">Stop</button><button class="primary" id="audio-run" type="button">Run</button></div>`, "sheet");
-  const showTask = () => { $("audio-split-fields").hidden = chosenAudioTool() !== "split"; };
-  $("modal-card").querySelectorAll("input[name='audio-tool']").forEach((input) => { input.onchange = showTask; });
-  showTask();
+    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="tool-btn" id="audio-stop" type="button">Stop</button><button class="primary" id="audio-run" type="button">Split</button></div>`, "sheet");
   $("modal-close").onclick = closeModal;
-  $("audio-run").onclick = async () => {
-    const clip = $("audio-clip").value;
-    try { await runAudio(chosenAudioTool(), clip ? [clip] : []); }
-    catch (error) { toast(error.message); }
-  };
   $("audio-stop").onclick = async () => {
     try { await api("/api/datasets/jobs/audio/cancel", { method: "POST", body: {} }); }
     catch (error) { toast(error.message); }
   };
-  $("audio-revert").onclick = async () => {
-    const clip = $("audio-clip").value;
-    const accepted = await confirmAction("Revert audio", clip ? `Put ${clip} back to the saved original?` : "Put every processed clip back to the saved original? The originals stay saved.", "Revert");
-    if (!accepted) { openAudio(task, preferredStem); return; }
-    try { await runAudio("revert", clip ? [clip] : []); openAudio("fix", preferredStem); }
-    catch (error) { toast(error.message); openAudio("fix", preferredStem); }
+  $("audio-run").onclick = async () => {
+    try { await runAudio("split", stem ? [stem] : []); }
+    catch (error) { toast(error.message); }
   };
 }
-function formatSeconds(value) {
-  const total = Math.max(0, value);
-  const minutes = Math.floor(total / 60);
-  const seconds = (total - minutes * 60).toFixed(1).padStart(4, "0");
-  return `${minutes}:${seconds}`;
-}
-async function openTrim(stem) {
+function openVideo(shot) {
   const d = datasetByName(editorName);
-  if (!d) return;
-  const shot = (d.shots || []).find((item) => item.stem === stem);
-  if (!shot) return;
-  let wave;
-  try { wave = await api(`/api/datasets/${encodeURIComponent(d.name)}/wave/${encodeURIComponent(stem)}`); }
+  if (!d || !shot) return;
+  openModal(`<h2>${esc(shot.file)}</h2>
+    <div class="video-stage"><video controls preload="metadata" src="${esc(mediaUrl(d.name, shot.file))}"></video></div>
+    <p class="note" id="audio-status">Extract writes a wav beside this video. The video stays.</p>
+    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Close</button><button class="primary" id="video-extract" type="button">Extract audio</button></div>`, "sheet");
+  $("modal-close").onclick = closeModal;
+  $("video-extract").onclick = async () => {
+    try { await runAudio("extract", [shot.stem]); }
+    catch (error) { toast(error.message); }
+  };
+}
+let benchToken = 0;
+async function openClipBench(shot) {
+  const d = datasetByName(editorName);
+  if (!d || !shot) return;
+  if (isVideoShot(shot)) { openVideo(shot); return; }
+  const token = ++benchToken;
+  let session;
+  try { session = await api(`/api/datasets/${encodeURIComponent(d.name)}/clips/${encodeURIComponent(shot.stem)}/session`, { method: "POST" }); }
   catch (error) { toast(error.message); return; }
-  const duration = Number(wave.duration) || 0;
-  openModal(`<h2>Trim ${esc(shot.file)}</h2>
-    <div class="wave"><canvas id="trim-wave" width="520" height="96"></canvas></div>
-    <div class="wave-readout"><span>In <b id="trim-in">0:00.0</b></span><span>Out <b id="trim-out">${formatSeconds(duration)}</b></span><span>Length <b id="trim-len">${formatSeconds(duration)}</b></span></div>
-    <audio id="trim-player" controls preload="auto" src="${esc(mediaUrl(d.name, shot.file))}"></audio>
-    <p class="note" id="audio-status"></p>
-    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="primary" id="trim-apply" type="button">Trim</button></div>`, "sheet");
-  const peaks = wave.peaks || [];
+  if (token !== benchToken) {
+    api(`/api/clip-sessions/${session.id}/discard`, { method: "POST" }).catch(() => {});
+    return;
+  }
+  openModal(`<h2>Trim Audio: ${esc(shot.file)}</h2>
+    <p class="bench-duration" id="bench-duration"></p>
+    <div class="bench-wave">
+      <canvas id="bench-wave" width="900" height="140"></canvas>
+      <div class="bench-busy" id="bench-busy" hidden></div>
+    </div>
+    <div class="bench-times">
+      <label>In <input id="bench-in" spellcheck="false" autocomplete="off"></label>
+      <label>Out <input id="bench-out" spellcheck="false" autocomplete="off"></label>
+      <span class="bench-read">Total <b id="bench-total"></b></span>
+      <span class="bench-read">Playhead <b id="bench-head"></b></span>
+      <button class="tool-btn" id="bench-trim" type="button">Trim</button>
+    </div>
+    <div class="bench-actions">
+      <button class="tool-btn" id="bench-play" type="button">Play</button>
+      <div class="bench-tools">
+        <button class="tool-btn" id="bench-normalize" type="button">Normalize</button>
+        <button class="tool-btn" id="bench-denoise" type="button">Denoise</button>
+        <button class="tool-btn" id="bench-separate" type="button">Remove Music</button>
+        <button class="tool-btn" id="bench-revert" type="button">Revert</button>
+      </div>
+      <div class="bench-accept">
+        <button class="tool-btn" id="bench-ok" type="button">OK</button>
+        <button class="tool-btn" id="bench-cancel" type="button">Cancel</button>
+      </div>
+    </div>
+    <audio id="bench-audio" preload="auto"></audio>`, "bench");
+  const canvas = $("bench-wave");
+  const audio = $("bench-audio");
+  let duration = Number(session.duration) || 0;
+  let peaks = session.peaks || [];
   let start = 0;
   let end = duration;
+  let playhead = 0;
   let drag = "";
-  const canvas = $("trim-wave");
-  const draw = () => {
+  const gap = 0.1;
+  const paint = () => {
+    drawWave(canvas, peaks);
     const context = canvas.getContext("2d");
     const width = canvas.width;
     const height = canvas.height;
-    context.clearRect(0, 0, width, height);
-    context.fillStyle = "#8fceff";
-    peaks.forEach((peak, index) => {
-      const bar = Math.max(1, peak * (height - 8));
-      const x = (index / Math.max(1, peaks.length)) * width;
-      context.fillRect(x, (height - bar) / 2, Math.max(1, width / peaks.length - 1), bar);
-    });
     const x0 = duration ? (start / duration) * width : 0;
     const x1 = duration ? (end / duration) * width : width;
-    context.fillStyle = "rgba(0,0,0,0.55)";
-    context.fillRect(0, 0, x0, height);
-    context.fillRect(x1, 0, width - x1, height);
-    context.fillStyle = "#4c8dff";
-    context.fillRect(x0 - 1, 0, 2, height);
-    context.fillRect(x1 - 1, 0, 2, height);
-    $("trim-in").textContent = formatSeconds(start);
-    $("trim-out").textContent = formatSeconds(end);
-    $("trim-len").textContent = formatSeconds(end - start);
+    const head = duration ? (playhead / duration) * width : 0;
+    context.fillStyle = "rgba(11, 16, 24, 0.62)";
+    if (x0 > 0) context.fillRect(0, 0, x0, height);
+    if (x1 < width) context.fillRect(x1, 0, width - x1, height);
+    const handle = (x, color) => {
+      context.fillStyle = color;
+      context.fillRect(x - 1, 0, 2, height);
+      context.fillStyle = "#1e2430";
+      context.fillRect(x - 6, 0, 12, 11);
+      context.strokeStyle = color;
+      context.lineWidth = 2;
+      context.strokeRect(x - 6, 1, 12, 10);
+    };
+    handle(x0, "#ffd166");
+    handle(x1, "#ef476f");
+    context.fillStyle = "#f5f9ff";
+    context.fillRect(head, 0, 1, height);
+    const durationText = `Duration: ${clock(duration)}`;
+    const totalText = clock(Math.max(0, end - start));
+    const headText = clock(playhead);
+    if ($("bench-duration").textContent !== durationText) $("bench-duration").textContent = durationText;
+    if ($("bench-total").textContent !== totalText) $("bench-total").textContent = totalText;
+    if ($("bench-head").textContent !== headText) $("bench-head").textContent = headText;
+    if (document.activeElement !== $("bench-in") && $("bench-in").value !== clock(start)) $("bench-in").value = clock(start);
+    if (document.activeElement !== $("bench-out") && $("bench-out").value !== clock(end)) $("bench-out").value = clock(end);
+    const mark = wantPlay ? "Pause" : "Play";
+    if ($("bench-play").textContent !== mark) $("bench-play").textContent = mark;
+    $("bench-play").setAttribute("aria-pressed", wantPlay ? "true" : "false");
+  };
+  const clamp = (changed) => {
+    start = Math.max(0, Math.min(start, duration));
+    end = Math.max(0, Math.min(end, duration));
+    if (changed === "start" && start > end - gap) end = Math.min(duration, start + gap);
+    if (changed === "end" && end < start + gap) start = Math.max(0, end - gap);
+    if (end < start + gap) end = Math.min(duration, start + gap);
+    playhead = Math.max(0, Math.min(playhead, duration));
+    paint();
+  };
+  const loadMedia = () => {
+    audio.pause();
+    audio.src = session.media;
+    audio.load();
+  };
+  const applySession = (next) => {
+    session = next;
+    duration = Number(next.duration) || 0;
+    peaks = next.peaks || [];
+    start = 0;
+    end = duration;
+    playhead = 0;
+    loadMedia();
+    clamp("start");
+  };
+  const busy = async (label, work) => {
+    const overlay = $("bench-busy");
+    overlay.hidden = false;
+    overlay.textContent = label;
+    audio.pause();
+    try { return await work(); }
+    finally { if (overlay) overlay.hidden = true; }
+  };
+  const edit = async (tool, label) => {
+    try {
+      const next = await busy(label, () => api(`/api/clip-sessions/${session.id}/edit`, {
+        method: "POST",
+        body: { tool, start, end },
+      }));
+      applySession(next);
+    } catch (error) { toast(error.message); }
   };
   const at = (event) => {
     const rect = canvas.getBoundingClientRect();
@@ -1506,31 +1655,152 @@ async function openTrim(stem) {
   };
   canvas.onpointerdown = (event) => {
     const point = at(event);
-    drag = Math.abs(point - start) <= Math.abs(point - end) ? "start" : "end";
+    const rect = canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const scale = rect.width / canvas.width;
+    const x0 = duration ? (start / duration) * rect.width : 0;
+    const x1 = duration ? (end / duration) * rect.width : rect.width;
+    drag = "";
+    if (y <= 16 * (rect.height / canvas.height) && Math.abs(x - x0) <= 10) drag = "start";
+    else if (y <= 16 * (rect.height / canvas.height) && Math.abs(x - x1) <= 10) drag = "end";
+    else {
+      drag = "playhead";
+      playhead = point;
+      if (!audio.paused) audio.currentTime = playhead;
+    }
+    if (drag === "start") start = point;
+    if (drag === "end") end = point;
     canvas.setPointerCapture(event.pointerId);
-    canvas.onpointermove(event);
+    clamp(drag === "end" ? "end" : "start");
   };
   canvas.onpointermove = (event) => {
     if (!drag) return;
     const point = at(event);
-    if (drag === "start") start = Math.min(point, end - 0.05);
-    else end = Math.max(point, start + 0.05);
-    draw();
+    if (drag === "start") start = point;
+    else if (drag === "end") end = point;
+    else {
+      playhead = point;
+      if (!audio.paused) audio.currentTime = playhead;
+    }
+    clamp(drag === "end" ? "end" : "start");
   };
   canvas.onpointerup = () => { drag = ""; };
-  draw();
-  $("modal-close").onclick = closeModal;
-  $("trim-apply").onclick = async () => {
+  const applyField = (which) => {
+    const parsed = parseClock(which === "start" ? $("bench-in").value : $("bench-out").value);
+    if (parsed === null) { toast("Use seconds, mm:ss, or hh:mm:ss."); clamp(which); return; }
+    if (which === "start") start = parsed;
+    else end = parsed;
+    clamp(which);
+  };
+  $("bench-in").addEventListener("change", () => applyField("start"));
+  $("bench-out").addEventListener("change", () => applyField("end"));
+  $("bench-in").addEventListener("keydown", (event) => { if (event.key === "Enter") applyField("start"); });
+  $("bench-out").addEventListener("keydown", (event) => { if (event.key === "Enter") applyField("end"); });
+  let wantPlay = false;
+  let playGeneration = 0;
+  let playFrame = 0;
+  const stopTracking = () => {
+    cancelAnimationFrame(playFrame);
+    playFrame = 0;
+  };
+  const trackPlayhead = () => {
+    playFrame = 0;
+    if (!wantPlay) return;
+    const time = Number.isFinite(audio.currentTime) ? audio.currentTime : playhead;
+    playhead = time;
+    if (audio.ended || time >= end - 0.03) {
+      wantPlay = false;
+      playGeneration += 1;
+      audio.pause();
+      playhead = Math.min(end, duration);
+      paint();
+      return;
+    }
+    paint();
+    playFrame = requestAnimationFrame(trackPlayhead);
+  };
+  audio.onplay = () => {
+    if (!wantPlay) return;
+    stopTracking();
+    playFrame = requestAnimationFrame(trackPlayhead);
+    paint();
+  };
+  audio.onpause = () => {
+    if (wantPlay && !audio.ended && (audio.currentTime || 0) < end - 0.03) {
+      audio.play().catch(() => {});
+      return;
+    }
+    wantPlay = false;
+    stopTracking();
+    playhead = Math.min(duration, Number.isFinite(audio.currentTime) ? audio.currentTime : playhead);
+    paint();
+  };
+  let lastToggle = 0;
+  let pausedAt = 0;
+  $("bench-play").onclick = async () => {
+    const now = performance.now();
+    if (now - lastToggle < 350) return;
+    if (!wantPlay && now - pausedAt < 800) return;
+    lastToggle = now;
+    if (wantPlay) {
+      pausedAt = now;
+      wantPlay = false;
+      playGeneration += 1;
+      audio.pause();
+      playhead = Math.min(duration, Number.isFinite(audio.currentTime) ? audio.currentTime : playhead);
+      paint();
+      return;
+    }
+    const generation = ++playGeneration;
+    const from = playhead < start || playhead >= end - 0.03 ? start : playhead;
+    playhead = from;
+    wantPlay = true;
+    paint();
     try {
-      const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/audio`, {
-        method: "POST",
-        body: { task: "trim", stems: [stem], start, end, language: "English" },
-      });
-      const status = $("audio-status");
-      if (status) status.textContent = "Trimming…";
-      pollTool("audio", job, d.name);
+      if (Math.abs((audio.currentTime || 0) - from) > 0.05) audio.currentTime = from;
+      await audio.play();
+    } catch (error) {
+      if (generation === playGeneration) {
+        wantPlay = false;
+        toast(error.message);
+      }
+    }
+    if (generation !== playGeneration) {
+      wantPlay = false;
+      audio.pause();
+    } else if (wantPlay) {
+      stopTracking();
+      playFrame = requestAnimationFrame(trackPlayhead);
+    }
+    paint();
+  };
+  $("bench-trim").onclick = () => edit("trim", "Trimming…");
+  $("bench-normalize").onclick = () => edit("normalize", "Normalizing audio…");
+  $("bench-denoise").onclick = () => edit("denoise", "Denoising…");
+  $("bench-separate").onclick = () => edit("separate", "Removing music…");
+  $("bench-revert").disabled = !session.has_backup;
+  $("bench-revert").onclick = async () => {
+    try {
+      await api(`/api/clip-sessions/${session.id}/discard`, { method: "POST" });
+      closeModal();
+      await runAudio("revert", [shot.stem]);
     } catch (error) { toast(error.message); }
   };
+  const finish = async (keep) => {
+    const id = session.id;
+    try {
+      if (keep) await api(`/api/clip-sessions/${id}/commit`, { method: "POST" });
+      else await api(`/api/clip-sessions/${id}/discard`, { method: "POST" });
+      waveCache.delete(`${d.name}/${shot.stem}`);
+      closeModal();
+      await reloadEditor();
+    } catch (error) { toast(error.message); }
+  };
+  $("bench-ok").onclick = () => finish(true);
+  $("bench-cancel").onclick = () => finish(false);
+  loadMedia();
+  clamp("start");
 }
 function openCreateDataset() {
   openModal(`<h2>Create dataset</h2>
@@ -1612,9 +1882,6 @@ $("grid").addEventListener("click", async (event) => {
   const save = event.target.closest("[data-save]");
   const recap = event.target.closest("[data-recap]");
   const mask = event.target.closest("[data-mask]");
-  const revert = event.target.closest("[data-revert]");
-  const trim = event.target.closest("[data-trim]");
-  const clipTool = event.target.closest("[data-clip-tool]");
   const remove = event.target.closest("[data-remove]");
   try {
     if (save) {
@@ -1627,12 +1894,9 @@ $("grid").addEventListener("click", async (event) => {
       await runCaptions(false, [d.shots[Number(recap.dataset.recap)].stem]);
       return;
     }
-    if (trim) {
-      await openTrim(trim.dataset.trim);
-      return;
-    }
-    if (clipTool) {
-      await runAudio(clipTool.dataset.clipTool, [clipTool.dataset.stem]);
+    const editClip = event.target.closest("[data-edit-clip]");
+    if (editClip) {
+      await openClipBench(d.shots[Number(editClip.dataset.editClip)]);
       return;
     }
     if (mask) {
@@ -1640,13 +1904,6 @@ $("grid").addEventListener("click", async (event) => {
       if (!shot.has_mask) { toast("No mask for this picture yet."); return; }
       shot.show = !shot.show;
       renderEditor();
-      return;
-    }
-    if (revert) {
-      const shot = d.shots[Number(revert.dataset.revert)];
-      const accepted = await confirmAction("Revert clip", `Put ${shot.file} back to the original saved before Fix? The original stays saved, so Fix can run again.`, "Revert");
-      if (!accepted) return;
-      await runAudio("revert", [shot.stem]);
       return;
     }
     if (remove) {
@@ -1931,7 +2188,77 @@ function openMasks() {
     catch (error) { toast(error.message); }
   };
 }
-$("open-audio").onclick = openAudio;
+$("open-audio").onclick = () => {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  if (d.media === "video") runAudio("extract", []).catch((error) => toast(error.message));
+  else openAutoSplit();
+};
+function hideClipMenu() {
+  const menu = $("clip-menu");
+  if (!menu) return;
+  menu.hidden = true;
+  menu.innerHTML = "";
+}
+function showClipMenu(event, shot) {
+  const menu = $("clip-menu");
+  if (!menu || !shot) return;
+  const command = (label, task, disabled = false) => `<button type="button" data-menu="${task}" ${disabled ? "disabled" : ""}>${label}</button>`;
+  const open = command("Open", "open");
+  menu.innerHTML = isVideoShot(shot)
+    ? `${open}<hr>${command("Extract Audio", "extract")}<hr>${command("Delete", "delete")}`
+    : `${open}<hr>${command("Transcribe", "transcribe")}${command("Normalize Gain", "normalize")}${command("Denoise", "denoise")}${command("Remove Music", "separate")}${command("Revert To Original", "revert", !shot.has_backup)}${command("Trim...", "trim")}${command("Auto-Split...", "split")}<hr>${command("Delete", "delete")}`;
+  menu.hidden = false;
+  const box = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(event.clientX, window.innerWidth - box.width - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(event.clientY, window.innerHeight - box.height - 8))}px`;
+  menu.onclick = async (click) => {
+    const picked = click.target.closest("[data-menu]");
+    if (!picked || picked.disabled) return;
+    hideClipMenu();
+    const task = picked.dataset.menu;
+    try {
+      if (task === "open") {
+        const d = datasetByName(editorName);
+        if (d) window.open(mediaUrl(d.name, shot.file), "_blank", "noopener");
+        return;
+      }
+      if (task === "trim") { await openClipBench(shot); return; }
+      if (task === "split") { openAutoSplit(shot.stem); return; }
+      if (task === "delete") {
+        const d = datasetByName(editorName);
+        const accepted = await confirmAction("Delete clip", `Remove ${shot.file} from ${d ? d.name : "this dataset"}? This deletes the file and its caption.`, "Delete");
+        if (!accepted || !d) return;
+        await api(`/api/datasets/${encodeURIComponent(d.name)}/images/${encodeURIComponent(shot.stem)}`, { method: "DELETE" });
+        await loadShelf();
+        await reloadEditor();
+        return;
+      }
+      if (task === "revert") {
+        const accepted = await confirmAction("Revert clip", `Put ${shot.file} back to the saved original? The original stays saved.`, "Revert");
+        if (!accepted) return;
+      }
+      await runAudio(task, [shot.stem]);
+    } catch (error) { toast(error.message); }
+  };
+}
+$("grid").addEventListener("dblclick", (event) => {
+  const d = datasetByName(editorName);
+  const face = event.target.closest("[data-open]");
+  if (!d || !face) return;
+  openClipBench(d.shots[Number(face.dataset.open)]);
+});
+$("grid").addEventListener("contextmenu", (event) => {
+  const d = datasetByName(editorName);
+  const card = event.target.closest(".clip");
+  if (!d || !card) return;
+  event.preventDefault();
+  showClipMenu(event, d.shots[Number(card.dataset.shot)]);
+});
+document.addEventListener("click", (event) => {
+  if (!event.target.closest("#clip-menu")) hideClipMenu();
+});
+window.addEventListener("keydown", (event) => { if (event.key === "Escape") hideClipMenu(); });
 $("open-masks").onclick = openMasks;
 $("show-all-masks").onclick = () => {
   const d = datasetByName(editorName);
@@ -2055,6 +2382,11 @@ $("modal").addEventListener("click", (event) => {
   else closeModal();
 });
 document.addEventListener("keydown", (event) => {
+  if (event.key === " " && !$("modal").hidden && $("bench-play") && event.target.tagName !== "INPUT" && event.target.tagName !== "TEXTAREA") {
+    event.preventDefault();
+    $("bench-play").click();
+    return;
+  }
   if (event.key !== "Escape") return;
   if (!$("picker").hidden) { closePicker(); return; }
   if (settleConfirm) { settleConfirm(); return; }
