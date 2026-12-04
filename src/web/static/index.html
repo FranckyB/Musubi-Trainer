@@ -113,13 +113,34 @@
   .editor-body { flex: 1; min-height: 0; overflow: auto; background: #16181c; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; padding: 16px; align-items: start; }
   .pic { background: #1c2026; border: 1px solid #2e343c; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
-  .pic .frame { height: 200px; background: #101216; transition: height 0.18s ease; }
-  .pic.expanded .frame { height: min(72vh, 720px); }
+  .pic .frame { height: 200px; background: #101216; }
   .pic .frame svg, .pic .frame img, .pic .frame canvas, .pic .frame video, .thumb svg, .thumb img, .thumb canvas { width: 100%; height: 100%; display: block; object-fit: contain; background: #101216; }
   .pic-face { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
-  .pic.expanded .pic-face { cursor: zoom-out; }
-  .pic-face:hover, .pic-face:focus-visible, .pic.expanded .pic-face { outline: 2px solid var(--blue-2); outline-offset: -2px; }
+  .pic-face:hover, .pic-face:focus-visible { outline: 2px solid var(--blue-2); outline-offset: -2px; }
   .pic-face img { pointer-events: none; }
+  .pic-lightbox {
+    position: fixed; inset: 0; z-index: 6;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, 0.72); padding: 24px;
+  }
+  .pic-lightbox[hidden] { display: none; }
+  .pic-lightbox-hit { position: absolute; inset: 0; border: 0; padding: 0; background: transparent; cursor: zoom-out; }
+  .pic-lightbox-card {
+    position: relative; margin: 0; z-index: 1;
+    max-width: min(92vw, 1400px); max-height: 90vh;
+    border: 1px solid rgba(230, 234, 240, 0.55);
+    background: #101216; box-shadow: var(--shadow);
+  }
+  .pic-lightbox-card img {
+    display: block; max-width: min(92vw, 1400px); max-height: 90vh;
+    width: auto; height: auto; object-fit: contain; cursor: zoom-out; background: #101216;
+  }
+  .pic-lightbox-size {
+    position: absolute; top: 8px; left: 8px; z-index: 1;
+    background: rgba(16, 18, 22, 0.72); color: #f2f4f7;
+    font-size: 12px; line-height: 1.2; padding: 3px 8px; border-radius: 3px;
+    pointer-events: none;
+  }
   .pic .meta { padding: 8px 12px 0; color: var(--faint); font-size: 12px; line-height: 1.35; min-width: 0; }
   .pic .meta b {
     color: var(--text);
@@ -375,6 +396,13 @@
 </div>
 <div class="modal-back" id="modal" hidden><div class="modal" id="modal-card" role="dialog" aria-modal="true"></div></div>
 <div class="modal-back" id="picker" hidden><div class="modal sheet" id="picker-card" role="dialog" aria-modal="true"></div></div>
+<div class="pic-lightbox" id="pic-lightbox" hidden>
+  <button class="pic-lightbox-hit" id="pic-lightbox-hit" type="button" aria-label="Close preview"></button>
+  <figure class="pic-lightbox-card">
+    <span class="pic-lightbox-size" id="pic-lightbox-size"></span>
+    <img id="pic-lightbox-img" alt="">
+  </figure>
+</div>
 <div class="clip-menu" id="clip-menu" hidden></div>
 <div class="job-menu" id="job-menu" hidden></div>
 <audio id="clip-preview" preload="none"></audio>
@@ -470,7 +498,7 @@ let queueDragName = "";
 let editorName = null;
 let clipPlayStem = "";
 let clipPlayTimer = 0;
-let expandedStem = "";
+let lightboxStem = "";
 let captionEpoch = 0;
 const captionTimers = new Map();
 let captionerId = "";
@@ -862,9 +890,8 @@ function renderEditor() {
     }
     const show = Boolean(shot.show && shot.has_mask);
     const src = show ? maskUrl(d.name, shot.stem) : mediaUrl(d.name, shot.file);
-    const expanded = expandedStem === shot.stem ? " expanded" : "";
-    return `<article class="pic${expanded}" data-shot="${i}">
-      <div class="frame"><button class="pic-face" type="button" data-expand="${i}" title="Click to enlarge. Click again to shrink."><img src="${esc(src)}" alt=""></button></div>
+    return `<article class="pic" data-shot="${i}">
+      <div class="frame"><button class="pic-face" type="button" data-expand="${i}" title="Click to view full size. Click again to close."><img src="${esc(src)}" alt=""></button></div>
       <div class="meta"><b title="${esc(shot.file)}">${esc(shot.file)}</b><span>${shot.w}×${shot.h} · ${megapixels(shot)} MP · ${shot.has_mask ? "has a mask" : "no mask"}</span></div>
       <textarea data-cap="${i}" spellcheck="false">${esc(shot.caption)}</textarea>
       <div class="actions">
@@ -912,20 +939,30 @@ function showLibrary() {
   $("view-editor").hidden = true;
   $("view-library").hidden = false;
   editorName = null;
-  expandedStem = "";
+  closeImageLightbox();
   renderCards();
 }
-function toggleImageExpand(index) {
+function closeImageLightbox() {
+  lightboxStem = "";
+  const box = $("pic-lightbox");
+  if (box) box.hidden = true;
+  const img = $("pic-lightbox-img");
+  if (img) img.removeAttribute("src");
+}
+function toggleImageLightbox(index) {
   const d = datasetByName(editorName);
   const shot = d && d.shots && d.shots[index];
   if (!shot) return;
-  expandedStem = expandedStem === shot.stem ? "" : shot.stem;
-  document.querySelectorAll("#grid .pic.expanded").forEach((card) => card.classList.remove("expanded"));
-  if (!expandedStem) return;
-  const card = document.querySelector(`#grid .pic[data-shot="${index}"]`);
-  if (!card) return;
-  card.classList.add("expanded");
-  card.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  if (lightboxStem === shot.stem && !$("pic-lightbox").hidden) {
+    closeImageLightbox();
+    return;
+  }
+  const show = Boolean(shot.show && shot.has_mask);
+  lightboxStem = shot.stem;
+  $("pic-lightbox-img").src = show ? maskUrl(d.name, shot.stem) : mediaUrl(d.name, shot.file);
+  $("pic-lightbox-img").alt = shot.file || "";
+  $("pic-lightbox-size").textContent = `${shot.w}×${shot.h}`;
+  $("pic-lightbox").hidden = false;
 }
 async function openEditor(name) {
   editorName = name;
@@ -2298,7 +2335,7 @@ $("grid").addEventListener("click", async (event) => {
   if (!d || !d.shots) return;
   const expand = event.target.closest("[data-expand]");
   if (expand) {
-    toggleImageExpand(Number(expand.dataset.expand));
+    toggleImageLightbox(Number(expand.dataset.expand));
     return;
   }
   const recap = event.target.closest("[data-recap]");
@@ -2556,6 +2593,8 @@ $("file-input").onchange = async () => {
 $("open-captions").onclick = openCaptions;
 $("open-transcribe").onclick = openTranscribe;
 $("open-text").onclick = openText;
+$("pic-lightbox-hit").onclick = closeImageLightbox;
+$("pic-lightbox-img").onclick = closeImageLightbox;
 async function openDuplicates() {
   const d = datasetByName(editorName);
   if (!d) return;
@@ -2973,6 +3012,7 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (event.key !== "Escape") return;
+  if (!$("pic-lightbox").hidden) { closeImageLightbox(); return; }
   if (!$("picker").hidden) { closePicker(); return; }
   if (settleConfirm) { settleConfirm(); return; }
   if (!$("modal").hidden) closeModal();
