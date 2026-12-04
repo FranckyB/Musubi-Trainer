@@ -455,6 +455,55 @@
     .editor-body, .form-grid, .form-grid.two { grid-template-columns: 1fr; }
     .detail { border-left: 0; border-top: 1px solid var(--line); }
   }
+  input[type="checkbox"] {
+    --check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.2 6.1 4.7 8.7 9.8 3.3' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    appearance: none;
+    -webkit-appearance: none;
+    box-sizing: border-box;
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    padding: 0;
+    border: 1px solid #9aa1ab;
+    border-radius: 0;
+    background: #14161a center / 10px 10px no-repeat;
+    vertical-align: middle;
+    flex: 0 0 auto;
+    cursor: pointer;
+  }
+  .modal input[type="checkbox"],
+  .check input,
+  .multi input,
+  .queue-enable input {
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    padding: 0;
+    border: 1px solid #9aa1ab;
+    border-radius: 0;
+    background-color: #14161a;
+    background-image: none;
+  }
+  input[type="checkbox"]:checked {
+    border-color: var(--blue);
+    background-color: var(--blue);
+    background-image: var(--check);
+  }
+  .queue-enable input {
+    --check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.2 6.1 4.7 8.7 9.8 3.3' fill='none' stroke='%2306342c' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+  .queue-enable input:checked {
+    border-color: #5eead4;
+    background-color: #5eead4;
+  }
+  .queue-enable input:disabled:checked {
+    border-color: #5a6474;
+    background-color: #5a6474;
+  }
+  input[type="checkbox"]:focus-visible {
+    outline: 2px solid var(--blue-2);
+    outline-offset: 1px;
+  }
 </style>
 </head>
 <body>
