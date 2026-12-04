@@ -869,10 +869,10 @@ function renderSettings() {
     <div ${settingsTab === "general" ? "" : "hidden"}>
       <div class="block"><h3>Trainers</h3>
         <label class="field">Trainers root<span class="path-row"><input id="trainers-root" value="${esc(general.trainers_root || "")}" spellcheck="false"><button class="tool-btn" type="button" data-browse-dir="trainers-root">Browse</button></span></label>
-        <label class="field">Musubi<span class="path-row"><input id="musubi-dir" value="${esc(general.musubi_main_dir || "")}" spellcheck="false"><button class="tool-btn" type="button" data-browse-dir="musubi-dir">Browse</button><button class="tool-btn" type="button" data-update="musubi">Update</button></span></label>
-        <p class="hint">Used for FLUX.2, Krea2, LTX, MiniMax, Qwen-Image, Wan, and Z-Image. Update runs git pull in this checkout.</p>
-        <label class="field">sd-scripts<span class="path-row"><input id="sd-scripts-dir" value="${esc(general.sd_scripts_dir || "")}" spellcheck="false"><button class="tool-btn" type="button" data-browse-dir="sd-scripts-dir">Browse</button><button class="tool-btn" type="button" data-update="sd-scripts">Update</button></span></label>
-        <p class="hint">Used for SDXL, Pony, Illustrious, and MOSS-Image.</p>
+        <label class="field">Musubi<span class="path-row"><input id="musubi-dir" value="${esc(general.musubi_main_dir || "")}" spellcheck="false"><button class="tool-btn" type="button" data-browse-dir="musubi-dir">Browse</button><button class="tool-btn" type="button" data-update="musubi">${esc(general.musubi_main_action || "Auto Download")}</button></span></label>
+        <p class="hint">Used for FLUX.2, Krea2, LTX, MiniMax, Qwen-Image, Wan, and Z-Image. First launch clones this into Trainers/musubi-main when missing. ${general.musubi_main_status === "configured" ? "Update runs git pull." : "Auto Download clones kohya-ss/musubi-tuner."}</p>
+        <label class="field">sd-scripts<span class="path-row"><input id="sd-scripts-dir" value="${esc(general.sd_scripts_dir || "")}" spellcheck="false"><button class="tool-btn" type="button" data-browse-dir="sd-scripts-dir">Browse</button><button class="tool-btn" type="button" data-update="sd-scripts">${esc(general.sd_scripts_action || "Auto Download")}</button></span></label>
+        <p class="hint">Used for SDXL, Pony, Illustrious, and MOSS-Image. ${general.sd_scripts_status === "configured" ? "Update runs git pull." : "Auto Download clones kohya-ss/sd-scripts."}</p>
       </div>
       <div class="block"><h3>Captions</h3>
         <label class="field">Default caption keyword<input id="caption-keyword" value="${esc(general.caption_keyword || "")}"></label>
@@ -939,9 +939,10 @@ function renderSettings() {
       button.disabled = true;
       try {
         const result = await api("/api/trainers/update", { method: "POST", body: { which: button.dataset.update } });
-        toast(result.output || "Updated.");
-      } catch (error) { toast(error.message); }
-      button.disabled = false;
+        applyModelSettings(await api("/api/model-settings"));
+        toast(result.output || "Ready.");
+        renderSettings();
+      } catch (error) { toast(error.message); button.disabled = false; }
     };
   });
   $("modal-card").querySelectorAll("[data-browse-dir]").forEach((button) => {

@@ -19,6 +19,12 @@ from ..download_models import (
     find_component,
     workspace_root,
 )
+from ..trainers_bootstrap import (
+    configured_trainers_root,
+    default_trainers_root,
+    preferred_backend_dir,
+    trainer_status,
+)
 
 _LABELS = {
     "dit": "Model",
@@ -119,10 +125,20 @@ def read_model_settings(settings: dict[str, str] | None = None) -> dict[str, obj
 def read_general(settings: dict[str, str] | None = None) -> dict[str, object]:
     current = settings if settings is not None else app_settings.load_settings()
     preferred = _load_json(current.get(app_settings.PREFERRED_PRESETS_BY_FAMILY_KEY, ""), {})
+    status = trainer_status(current)
+    trainers_root = current.get(app_settings.TRAINERS_ROOT_KEY, "").strip() or str(default_trainers_root())
+    musubi = status.get("musubi-main", {})
+    sd_scripts = status.get("sd-scripts", {})
+    musubi_path = str(musubi.get("path") or preferred_backend_dir(current, "musubi-main"))
+    sd_path = str(sd_scripts.get("path") or preferred_backend_dir(current, "sd-scripts"))
     return {
-        "trainers_root": current.get(app_settings.TRAINERS_ROOT_KEY, ""),
-        "musubi_main_dir": current.get(app_settings.MUSUBI_MAIN_DIR_KEY, ""),
-        "sd_scripts_dir": current.get(app_settings.SD_SCRIPTS_DIR_KEY, ""),
+        "trainers_root": trainers_root or str(configured_trainers_root(current)),
+        "musubi_main_dir": current.get(app_settings.MUSUBI_MAIN_DIR_KEY, "").strip() or musubi_path,
+        "sd_scripts_dir": current.get(app_settings.SD_SCRIPTS_DIR_KEY, "").strip() or sd_path,
+        "musubi_main_status": "configured" if musubi.get("configured") else "missing",
+        "musubi_main_action": str(musubi.get("action") or "Auto Download"),
+        "sd_scripts_status": "configured" if sd_scripts.get("configured") else "missing",
+        "sd_scripts_action": str(sd_scripts.get("action") or "Auto Download"),
         "hf_token": current.get(app_settings.HF_TOKEN_KEY, ""),
         "caption_keyword": current.get(app_settings.DEFAULT_CAPTION_KEYWORD_KEY, ""),
         "save_every": current.get(app_settings.TRAIN_SAVE_EVERY_N_STEPS_KEY, "250"),

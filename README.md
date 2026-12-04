@@ -1,7 +1,7 @@
 # Musubi-Trainer
 
-Musubi-Trainer is a Windows desktop launcher for dataset management and queued LoRA jobs using Musubi-Tuner.
-Musubi-Tuner is not included in this repository. You point Musubi-Trainer to an existing Musubi-Tuner folder in Settings.
+Musubi-Trainer is a launcher for dataset management and queued LoRA jobs using Musubi-Tuner / sd-scripts.
+Those trainer checkouts are not vendored in this repository; first launch clones them into `Trainers/` when missing (or you can point Settings at existing folders).
 
 The app is now job-first:
 
@@ -72,9 +72,11 @@ Expected workspace layout under this repo:
 
 ## Requirements
 
-- Python 3.11 required
+- Python 3.11 required on Windows (`Setup.bat`); Python 3.12 on Linux (`Setup.sh`)
 - Unified dependencies from `requirements.txt` (Trainer + Tuner helpers)
-- Musubi-Tuner checkout in a separate folder (for example `D:/Musubi-Tuner`)
+- Kohya trainer checkouts under `Trainers/` (created automatically on first launch when missing):
+  - `Trainers/musubi-main` → [kohya-ss/musubi-tuner](https://github.com/kohya-ss/musubi-tuner)
+  - `Trainers/sd-scripts` → [kohya-ss/sd-scripts](https://github.com/kohya-ss/sd-scripts)
 
 ## Setup (Single venv)
 
@@ -124,13 +126,12 @@ On Linux:
 
 ## First-Time Setup
 
-1. Open Settings in the app.
-2. Set Musubi-Tuner directory (or use the startup prompt to clone/use an existing checkout).
-3. Verify model files:
-	- Klein Model
-	- Klein VAE
-	- Klein Text Encoder
+1. Run `Setup.bat` / `Setup.sh`, then `Launch.bat` / `Launch.sh`.
+2. On first launch the web UI clones missing trainer checkouts into `Trainers/musubi-main` and `Trainers/sd-scripts` (same Auto Download flow the desktop Settings page used). Progress prints in the launch console.
+3. Open Settings → Models and download or point at the model files you need (for example Klein Model / VAE / Text Encoder).
 4. Save Settings.
+
+If a checkout is still missing later, Settings → General shows **Auto Download** for that trainer (and **Update** once it is present). Use `--skip-trainer-bootstrap` on `python -m src.web` only when you intentionally want to skip the automatic clone.
 
 For MiniMax H3 specifically, you must set all four MiniMax paths in Settings:
 
