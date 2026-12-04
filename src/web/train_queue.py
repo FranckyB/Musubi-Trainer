@@ -126,26 +126,47 @@ class TrainQueue:
             created.append(self._view(job))
         return created
 
-    def archive_finished(self, archives_root: Path) -> list[str]:
-        with self._lock:
-            if self._state == "running":
-                running = self._name
-            else:
-                running = ""
-        moved: list[str] = []
+    def archive_finished(self, archives_root: Path, names: list[str]) -> list[str]:
+        """Move the named jobs into Archives/Jobs.
+
+        Only those names are archived. An empty list archives nothing.
+        The enable checkbox is not a selection: callers pass highlighted rows.
+        """
+        if not isinstance(names, list):
+            raise DatasetError("Expected a list of jobs.")
+        requested: list[str] = []
+        seen: set[str] = set()
+        for raw in names:
+            name = str(raw).strip()
+            if not name or name in seen:
+                continue
+            if not is_valid_folder_name(name):
+                raise DatasetError("That name is not allowed.")
+            seen.add(name)
+            requested.append(name)
+        if not requested:
+            raise DatasetError("Select at least one job first.")
+
+        known = {str(job["name"]): job for job in self.list_jobs()}
+        missing = [name for name in requested if name not in known]
+        if missing:
+            raise DatasetError(f"{missing[0]} is not in the queue.", 404)
+        running = [name for name in requested if known[name].get("status") == "running"]
+        if running:
+            raise DatasetError("Stop the running job before archiving it.")
+
         destination = archives_root / "Jobs"
         destination.mkdir(parents=True, exist_ok=True)
-        for job in self.list_jobs():
-            name = str(job["name"])
-            if name == running or job["status"] == "running":
-                continue
+        for name in requested:
+            if (destination / name).exists():
+                raise DatasetError(f"{name} is already in the archive.")
+
+        moved: list[str] = []
+        for name in requested:
             source = self.jobs_root / name
             if not source.is_dir():
-                continue
-            target = destination / name
-            if target.exists():
-                raise DatasetError(f"{name} is already in the archive.")
-            shutil.move(str(source), str(target))
+                raise DatasetError(f"{name} is not in the queue.", 404)
+            shutil.move(str(source), str(destination / name))
             moved.append(name)
         self._save_order([str(job["name"]) for job in self.list_jobs()])
         return moved

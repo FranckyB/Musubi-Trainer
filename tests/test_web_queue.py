@@ -55,7 +55,7 @@ class QueueActionTests(unittest.TestCase):
         self.assertEqual(released["status"], "queued")
         self.assertFalse(released["hold"])
 
-        self.queue.archive_finished(self.archives)
+        self.queue.archive_finished(self.archives, ["AdaRun"])
         self.assertEqual(self.queue.list_jobs(), [])
         self.assertEqual(self.queue.list_archived(self.archives), ["AdaRun"])
         self.assertEqual(self.queue.restore_jobs(self.archives, ["AdaRun"]), ["AdaRun"])
@@ -143,13 +143,43 @@ class QueueActionTests(unittest.TestCase):
         self.assertTrue((comfy / "loras" / result["file"]).is_file())
         self.assertEqual(Path(str(written)).name, result["file"])
 
+    def test_archive_moves_only_named_jobs(self) -> None:
+        self.queue.create_jobs([
+            {"name": "BeaRun", "datasets": ["Ada"], "model": "sdxl"},
+            {"name": "CaraRun", "datasets": ["Ada"], "model": "sdxl"},
+        ])
+        self.queue.hold("BeaRun", True)
+        with self.assertRaises(DatasetError) as empty:
+            self.queue.archive_finished(self.archives, [])
+        self.assertIn("Select", str(empty.exception))
+        self.assertEqual([job["name"] for job in self.queue.list_jobs()], ["AdaRun", "BeaRun", "CaraRun"])
+        self.assertEqual(self.queue.list_archived(self.archives), [])
+
+        moved = self.queue.archive_finished(self.archives, ["BeaRun", "BeaRun"])
+        self.assertEqual(moved, ["BeaRun"])
+        self.assertEqual([job["name"] for job in self.queue.list_jobs()], ["AdaRun", "CaraRun"])
+        self.assertEqual(self.queue.list_archived(self.archives), ["BeaRun"])
+        self.assertTrue((self.archives / "Jobs" / "BeaRun" / "settings.json").is_file())
+        self.assertFalse((self.jobs / "BeaRun").exists())
+
+        with self.assertRaises(DatasetError):
+            self.queue.archive_finished(self.archives, ["Missing"])
+        self.assertEqual([job["name"] for job in self.queue.list_jobs()], ["AdaRun", "CaraRun"])
+
+        self.queue._state = "running"
+        self.queue._name = "AdaRun"
+        with self.assertRaises(DatasetError):
+            self.queue.archive_finished(self.archives, ["AdaRun", "CaraRun"])
+        self.assertEqual([job["name"] for job in self.queue.list_jobs()], ["AdaRun", "CaraRun"])
+        self.assertEqual(self.queue.list_archived(self.archives), ["BeaRun"])
+
     def test_archive_keeps_jobs_and_datasets_apart(self) -> None:
         from src.web.datasets import archive_datasets, list_archives, restore_datasets
 
         datasets = self.datasets
         (datasets / "Bea").mkdir()
         archive_datasets(datasets, self.archives / "Datasets", ["Bea"])
-        self.queue.archive_finished(self.archives)
+        self.queue.archive_finished(self.archives, ["AdaRun"])
         legacy = self.archives / "Datasets" / "Jobs" / "OldRun"
         legacy.mkdir(parents=True)
         (legacy / "settings.json").write_text("{}\n", encoding="utf-8")
@@ -195,7 +225,17 @@ class QueueActionTests(unittest.TestCase):
 
         archived = post("/api/datasets/archive", {"names": ["Ada"]})
         self.assertEqual(archived["archived"], ["Ada"])
-        jobs = post("/api/jobs/archive", {})
+        import urllib.error
+        try:
+            post("/api/jobs/archive", {})
+        except urllib.error.HTTPError as exc:
+            self.assertEqual(exc.code, 400)
+            self.assertIn("Select", json.loads(exc.read().decode("utf-8"))["error"])
+        else:
+            self.fail("archiving with no selection should not succeed")
+        self.assertEqual([job["name"] for job in self.queue.list_jobs()], ["AdaRun"])
+        self.assertEqual(self.queue.list_archived(self.archives), [])
+        jobs = post("/api/jobs/archive", {"names": ["AdaRun"]})
         self.assertEqual(jobs["archived"], ["AdaRun"])
         self.assertEqual([item["name"] for item in get("/api/archives")["datasets"]], ["Ada"])
         self.assertEqual(get("/api/job-archives")["jobs"], ["AdaRun"])
