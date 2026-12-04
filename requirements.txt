@@ -1,4 +1,7 @@
 # Unified venv dependencies for Musubi-Trainer + Musubi-Tuner workflows.
+# Prefer lower bounds / current upstream pins so Setup does not needlessly
+# downgrade a healthy env. Build tools (pip/wheel/setuptools) are installed by
+# Setup.bat / Setup.sh and are intentionally not pinned here.
 
 # Musubi-Trainer UI/runtime
 Pillow>=11.3.0
@@ -9,12 +12,11 @@ ai-edge-litert>=1.0.1
 openai-whisper
 audio-separator==0.30.2
 faster-whisper
-packaging==23.2
-wheel==0.44.0
+numpy>=1.26.0
 
-# Musubi-Tuner core (keep in sync with Musubi-Tuner pyproject where versions are pinned)
-accelerate==1.6.0
-av==14.0.1
+# Musubi-Tuner / sd-scripts core (keep in sync with upstream pyproject / requirements)
+accelerate==1.15.0
+av==17.1.0
 bitsandbytes
 # 0.32.x breaks under transformers 5 (FLAX_WEIGHTS_NAME removed).
 diffusers==0.40.0
@@ -25,12 +27,12 @@ opencv-python==4.10.0.84
 pyarrow>=24.0.0
 lpips==0.1.4
 torch-optimi==0.3.3
-safetensors>=0.4.5
+safetensors==0.8.0
 sentencepiece==0.2.1
 toml==0.10.2
 tqdm==4.67.1
-# 5.15.x: Qwen3.5 for sd-scripts MOSS-Image, within musubi-ltx's >=5.15,<5.16 bound.
-transformers==5.15.1
+# Upstream musubi-tuner + sd-scripts pin 5.17.0 (Qwen3.5 for MOSS-Image).
+transformers==5.17.0
 timm>=1.0.0
 voluptuous==0.15.2
 
@@ -51,9 +53,9 @@ schedulefree>=1.4
 pytorch-optimizer>=3.10.0
 prodigy-plus-schedule-free>=1.9.2
 imagesize>=1.4.1
-rich>=15.0.0
+rich>=14.1.0
 
-# musubi-ltx dashboard runtime deps
+# Optional dashboard runtime deps used by some trainer checkouts
 fastapi>=0.115.0
 uvicorn[standard]>=0.32.0
 sse-starlette>=2.0.0

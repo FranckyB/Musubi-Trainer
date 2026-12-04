@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from .. import app_settings
 from ..captioners import caption_image, captioner_by_id, list_captioners, unload_captioner
+from ..trainers_bootstrap import ensure_default_trainers, ensure_or_update
 from .caption_prefs import default_model, read_choices, store_choices
 from ..dataset_masks import KINDS, generate_masks, training_images
 from .model_settings import browse_directory, read_model_settings, scan_model_paths, write_model_settings
@@ -378,25 +379,12 @@ def _idle_job() -> dict[str, object]:
 
 
 def update_checkout(which: str) -> str:
-    key = {
-        "musubi": app_settings.MUSUBI_MAIN_DIR_KEY,
-        "sd-scripts": app_settings.SD_SCRIPTS_DIR_KEY,
-    }.get(which)
-    if key is None:
-        raise DatasetError("Choose Musubi or sd-scripts.")
-    folder = Path(app_settings.load_settings().get(key, "")).expanduser()
-    if not folder.is_dir() or not (folder / ".git").exists():
-        raise DatasetError("That trainer folder is not a git checkout.")
-    result = subprocess.run(
-        ["git", "-C", str(folder), "pull", "--ff-only"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    output = (result.stdout or result.stderr or "").strip()
-    if result.returncode != 0:
-        raise DatasetError(output or "git pull failed.")
-    return output or "Updated."
+    try:
+        return ensure_or_update(which, logger=lambda line: print(line, flush=True))
+    except ValueError as exc:
+        raise DatasetError(str(exc)) from exc
+    except RuntimeError as exc:
+        raise DatasetError(str(exc)) from exc
 
 
 def download_missing(model_name: str) -> dict[str, object]:
@@ -925,14 +913,41 @@ def serve(datasets_root: Path, archives_root: Path, port: int = PORT) -> Trainer
     return server
 
 
+def bootstrap_trainers_on_launch() -> None:
+    """Fetch Musubi and sd-scripts when missing, same idea as desktop Auto Download."""
+    print("[Trainers] Checking Musubi and sd-scripts checkouts…", flush=True)
+    result = ensure_default_trainers(logger=lambda line: print(line, flush=True))
+    for row in result.get("results", []):
+        if not isinstance(row, dict):
+            continue
+        kind = row.get("kind", "?")
+        path = row.get("path", "")
+        message = row.get("message", "")
+        mark = "ok" if row.get("ok") else "FAIL"
+        print(f"[Trainers] [{mark}] {kind}: {message} ({path})", flush=True)
+    if not result.get("ok"):
+        print(
+            "[Trainers] Setup incomplete. Open Settings → General and use Auto Download, "
+            "or clone the repos into Trainers/ manually.",
+            flush=True,
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Musubi Trainer in the browser, on this computer only.")
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--open", action="store_true", help="Open the page in the system browser.")
+    parser.add_argument(
+        "--skip-trainer-bootstrap",
+        action="store_true",
+        help="Do not clone missing Musubi / sd-scripts checkouts on launch.",
+    )
     args = parser.parse_args(argv)
     datasets_root = default_datasets_root()
     archives_root = default_archives_root(datasets_root)
     datasets_root.mkdir(parents=True, exist_ok=True)
+    if not args.skip_trainer_bootstrap:
+        bootstrap_trainers_on_launch()
     server = serve(datasets_root, archives_root, args.port)
     host, port = server.server_address[:2]
     print(f"Musubi Trainer at http://{host}:{port}/", flush=True)
