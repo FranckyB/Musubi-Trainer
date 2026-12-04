@@ -606,7 +606,12 @@ class TrainerHandler(BaseHTTPRequestHandler):
             self._json(200, app.queue.stop())
             return
         if method == "POST" and parts == ["api", "jobs", "archive"]:
-            self._json(200, {"archived": app.queue.archive_finished(app.archives_root)})
+            body = self._body()
+            raw_names = body.get("names", [])
+            if not isinstance(raw_names, list):
+                raise DatasetError("Expected a list of jobs.")
+            archived = app.queue.archive_finished(app.archives_root, [str(item) for item in raw_names])
+            self._json(200, {"archived": archived})
             return
         if method == "GET" and parts == ["api", "job-archives"]:
             self._json(200, {"jobs": app.queue.list_archived(app.archives_root)})

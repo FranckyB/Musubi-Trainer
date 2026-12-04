@@ -985,6 +985,27 @@ async function persistQueueOrder(names) {
   jobs = data.jobs || [];
   renderQueue();
 }
+function selectedQueueNames() {
+  // Highlighted rows from click, ctrl-click, and shift-click. The enable checkbox only pauses a job.
+  return jobs.filter((job) => queueSelected.has(job.name)).map((job) => job.name);
+}
+async function archiveJobs(names) {
+  const chosen = [];
+  names.forEach((name) => {
+    if (jobs.some((job) => job.name === name) && !chosen.includes(name)) chosen.push(name);
+  });
+  if (!chosen.length) {
+    const message = "Select at least one job first.";
+    toast(message);
+    log(message);
+    return;
+  }
+  if (!confirm(`Archive ${chosen.join(", ")}?`)) return;
+  const result = await api("/api/jobs/archive", { method: "POST", body: { names: chosen } });
+  chosen.forEach((name) => queueSelected.delete(name));
+  await loadJobs();
+  if (result.archived && result.archived.length) log(`Archived ${result.archived.join(", ")}.`);
+}
 async function openRestoreJobs() {
   const data = await api("/api/job-archives");
   const names = data.jobs || [];
@@ -3391,12 +3412,8 @@ $("queue-delete-selected").onclick = async () => {
   } catch (error) { toast(error.message); }
 };
 $("ema-merge-selected").onclick = () => openEmaMergeSelected().catch((error) => toast(error.message));
-$("archive-jobs").onclick = async () => {
-  try {
-    const result = await api("/api/jobs/archive", { method: "POST", body: {} });
-    await loadJobs();
-    if (result.archived && result.archived.length) log(`Archived ${result.archived.join(", ")}.`);
-  } catch (error) { toast(error.message); }
+$("archive-jobs").onclick = () => {
+  archiveJobs(selectedQueueNames()).catch((error) => toast(error.message));
 };
 $("restore-jobs").onclick = () => openRestoreJobs().catch((error) => toast(error.message));
 $("queue-body").addEventListener("click", async (event) => {
@@ -3529,9 +3546,7 @@ $("job-menu").addEventListener("click", async (event) => {
       return;
     }
     if (action === "archive") {
-      const result = await api("/api/jobs/archive", { method: "POST", body: {} });
-      await loadJobs();
-      if (result.archived && result.archived.length) log(`Archived ${result.archived.join(", ")}.`);
+      await archiveJobs([name]);
       return;
     }
     if (action === "delete") {
