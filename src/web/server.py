@@ -297,6 +297,9 @@ class ToolJobs:
         else:
             raise DatasetError("Unknown audio tool.")
         self._begin("audio", name, len(targets))
+        if task == "transcribe":
+            label = targets[0].name if len(targets) == 1 else f"{len(targets)} clips"
+            self._note("audio", f"Transcribing {label}…")
 
         def worker() -> None:
             def log(line: str) -> None:

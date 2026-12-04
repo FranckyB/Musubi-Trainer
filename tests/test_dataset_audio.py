@@ -130,6 +130,26 @@ class RevertTests(unittest.TestCase):
         revert_clip(self.dataset, clip)
         self.assertEqual(clip.read_bytes(), b"ORIGINAL")
 
+    def test_transcribe_reports_before_it_writes_the_caption(self) -> None:
+        clip = self.dataset / "audio_input_chunk_003_chunk_001.wav"
+        clip.write_bytes(b"ORIGINAL")
+        notes: list[str] = []
+
+        def transcribe(path: Path, language: str) -> None:
+            self.assertEqual(language, "Auto-detect")
+            self.assertIn("Transcribing", notes[-1])
+            path.with_suffix(".txt").write_text("hello there", encoding="utf-8")
+
+        with mock.patch("src.dataset_audio.transcribe_clip", side_effect=transcribe):
+            outcome = apply_tool(
+                self.dataset, lambda _line: None, lambda: False,
+                tool="transcribe", language="Auto-detect",
+                progress=lambda _done, _total, line: notes.append(line),
+            )
+        self.assertEqual(outcome["changed"], 1)
+        self.assertEqual(outcome["errors"], 0)
+        self.assertEqual((self.dataset / "audio_input_chunk_003_chunk_001.txt").read_text(encoding="utf-8"), "hello there")
+
 
 class ProbeTests(unittest.TestCase):
     def test_a_sine_wave_is_normalized_and_not_split_apart(self) -> None:

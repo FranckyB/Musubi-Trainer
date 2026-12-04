@@ -70,6 +70,7 @@
   .queue-list { flex: 1 1 auto; min-height: 72px; overflow: auto; }
   .log { flex: 0 0 64px; min-height: 0; overflow: auto; margin: 0; padding: 6px 14px 10px; color: #b7c0c8; font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; }
   .editor-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); background: #20242a; position: sticky; top: 0; z-index: 2; }
+  .tool-status { color: var(--muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mask-toggle { width: 40px; height: 40px; padding: 2px; display: inline-flex; align-items: center; justify-content: center; background: #111; border: 1px solid #2c2c2c; border-radius: 4px; color: #f4f4f4; }
   .mask-toggle svg { width: 100%; height: 100%; display: block; }
   .mask-toggle:hover:not(:disabled) { border-color: #666; }
@@ -87,24 +88,24 @@
   .replace-row input { width: 120px; }
   .editor-body { flex: 1; min-height: 0; overflow: auto; background: #16181c; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; padding: 14px; align-items: start; }
-  .pic { background: #1c2026; border: 1px solid #2e343c; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; }
+  .pic { background: #1c2026; border: 1px solid #2e343c; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
   .pic .frame { height: 168px; background: #101216; }
   .pic .frame svg, .pic .frame img, .thumb svg { width: 100%; height: 100%; display: block; object-fit: contain; background: #101216; }
   .pic .frame audio, .pic .frame video { width: 100%; height: 100%; display: block; background: #101216; }
-  .pic .meta { padding: 6px 10px 0; color: var(--faint); font-size: 11px; }
-  .pic .meta b { color: var(--text); font-weight: 600; display: block; }
+  .pic .meta { padding: 6px 10px 0; color: var(--faint); font-size: 11px; min-width: 0; }
+  .pic .meta b { color: var(--text); font-weight: 600; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pic textarea { margin: 8px 10px; height: 76px; min-height: 76px; max-height: 76px; resize: none; width: auto; }
   .pic .actions { display: flex; gap: 6px; padding: 0 10px 10px; }
   .pic .actions button { flex: 1; height: 26px; }
   .grid.clips { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px 10px; }
   .clip { background: transparent; border: 0; border-radius: 0; min-width: 0; }
   .clip-face { display: block; width: 100%; padding: 0; border: 1px solid #2a3344; border-radius: 0; background: #0f1623; cursor: pointer; }
-  .clip-face:hover, .clip-face:focus-visible { border-color: #4ea8de; }
+  .clip-face:hover, .clip-face:focus-visible, .clip-face.playing { border-color: #4ea8de; }
   .clip-face canvas, .clip-face video { width: 100%; height: 128px; display: block; object-fit: contain; background: #0f1623; pointer-events: none; }
-  .clip-name { margin: 6px 0 0; text-align: center; color: #d7dde6; font-size: 12px; line-height: 1.3; word-break: break-word; }
+  .clip-name { margin: 6px 0 0; text-align: center; color: #d7dde6; font-size: 12px; line-height: 1.3; height: 1.3em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .clip textarea { margin: 6px 0; height: 64px; min-height: 64px; max-height: 64px; }
   .clip .actions { display: flex; gap: 6px; }
-  .clip .actions button { flex: 1; height: 26px; }
+  .clip .actions button { flex: 1; min-width: 0; height: 26px; padding: 0 6px; white-space: nowrap; }
   .clip-menu { position: fixed; z-index: 8; min-width: 196px; background: #2b3038; border: 1px solid #454c57; box-shadow: var(--shadow); padding: 4px 0; }
   .clip-menu[hidden] { display: none; }
   .clip-menu button { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 0; padding: 6px 16px; color: #f2f4f7; }
@@ -298,6 +299,7 @@
         </svg>
       </button>
       <strong id="editor-title"></strong>
+      <span class="tool-status" id="tool-status"></span>
       <span class="spacer"></span>
       <button class="tool-btn" id="add-files" type="button">Add files</button>
       <input id="file-input" type="file" multiple hidden>
@@ -313,6 +315,7 @@
 <div class="modal-back" id="modal" hidden><div class="modal" id="modal-card" role="dialog" aria-modal="true"></div></div>
 <div class="modal-back" id="picker" hidden><div class="modal sheet" id="picker-card" role="dialog" aria-modal="true"></div></div>
 <div class="clip-menu" id="clip-menu" hidden></div>
+<audio id="clip-preview" preload="none"></audio>
 <div class="toast" id="toast" hidden></div>
 <script>
 const FAMILIES = {
@@ -401,6 +404,10 @@ let archived = [];
 let selected = new Set();
 let jobs = [];
 let editorName = null;
+let clipPlayStem = "";
+let clipPlayTimer = 0;
+let captionEpoch = 0;
+const captionTimers = new Map();
 let captionerId = "";
 let logLines = ["Ready. Click a dataset to select it. Edit opens the folder."];
 let toolTimer = null;
@@ -661,13 +668,14 @@ function renderEditor() {
         ? `<video muted preload="metadata" src="${esc(mediaUrl(d.name, shot.file))}"></video>`
         : `<canvas data-wave="${esc(shot.stem)}" width="360" height="256"></canvas>`;
       const saved = shot.has_backup ? " · original saved" : "";
+      const transcribe = video ? "" : `<button class="tool-btn" type="button" data-transcribe="${i}">Transcribe</button>`;
       return `<article class="clip" data-shot="${i}">
-        <div class="clip-face" data-open="${i}" title="Double-click to edit">${face}</div>
-        <p class="clip-name">${esc(shot.file)}${saved}</p>
+        <div class="clip-face${clipPlayStem === shot.stem ? " playing" : ""}" data-open="${i}" title="Click to play. Double-click to edit.">${face}</div>
+        <p class="clip-name" title="${esc(shot.file)}${saved}">${esc(shot.file)}</p>
         <textarea data-cap="${i}">${esc(shot.caption || "")}</textarea>
         <div class="actions">
-          <button class="tool-btn" type="button" data-save="${i}">Save</button>
           <button class="tool-btn" type="button" data-edit-clip="${i}">Edit</button>
+          ${transcribe}
           <button class="tool-btn" type="button" data-remove="${i}">Delete</button>
         </div>
       </article>`;
@@ -676,10 +684,9 @@ function renderEditor() {
     const src = show ? maskUrl(d.name, shot.stem) : mediaUrl(d.name, shot.file);
     return `<article class="pic" data-shot="${i}">
       <div class="frame"><img src="${esc(src)}" alt=""></div>
-      <div class="meta"><b>${esc(shot.file)}</b>${shot.w}×${shot.h} · ${megapixels(shot)} MP · ${shot.has_mask ? "has a mask" : "no mask"}</div>
+      <div class="meta"><b title="${esc(shot.file)}">${esc(shot.file)}</b>${shot.w}×${shot.h} · ${megapixels(shot)} MP · ${shot.has_mask ? "has a mask" : "no mask"}</div>
       <textarea data-cap="${i}">${esc(shot.caption)}</textarea>
       <div class="actions">
-        <button class="tool-btn" type="button" data-save="${i}">Save</button>
         <button class="tool-btn" type="button" data-recap="${i}">Re-caption</button>
       </div>
       <div class="actions">
@@ -749,25 +756,38 @@ async function loadShelf() {
   selected = new Set([...selected].filter((name) => datasets.some((item) => item.name === name)));
   renderCards();
 }
+function setToolStatus(text) {
+  const el = $("tool-status");
+  if (!el) return;
+  el.textContent = text || "";
+}
 function pollTool(kind, job, label) {
   clearInterval(toolTimer);
   const tick = async () => {
     try {
       const status = await api(`/api/datasets/jobs/${kind}`);
+      const message = status.message || "Working…";
       const maskStatus = kind === "masks" ? $("mask-status") : null;
-      if (maskStatus) maskStatus.textContent = status.message || "Working…";
+      if (maskStatus) maskStatus.textContent = message;
       const audioStatus = kind === "audio" ? $("audio-status") : null;
-      if (audioStatus) audioStatus.textContent = status.message || "Working…";
-      if (status.state === "running") return;
+      if (audioStatus) audioStatus.textContent = message;
+      if (status.state === "running") { setToolStatus(message); return; }
       clearInterval(toolTimer);
       toolTimer = null;
-      if (status.state === "error") toast(status.message || "The dataset tool failed.");
-      else log(`${label}: ${status.message || "done"}`);
+      if (status.state === "error") {
+        setToolStatus(message);
+        toast(status.message || "The dataset tool failed.");
+      } else {
+        log(`${label}: ${message}`);
+        toast(message);
+        setToolStatus("");
+      }
       await loadShelf();
       if (editorName) await reloadEditor();
     } catch (error) {
       clearInterval(toolTimer);
       toolTimer = null;
+      setToolStatus(error.message);
       toast(error.message);
     }
   };
@@ -1463,7 +1483,7 @@ async function paintClipWaves() {
 function audioBody(task, stems) {
   const body = {
     task,
-    language: $("audio-language") ? $("audio-language").value : "English",
+    language: $("audio-language") ? $("audio-language").value : "Auto-detect",
     stems: stems || [],
   };
   if (task === "split") {
@@ -1477,12 +1497,27 @@ function audioBody(task, stems) {
 async function runAudio(task, stems) {
   const d = datasetByName(editorName);
   if (!d) return;
+  if (task === "transcribe") {
+    captionEpoch += 1;
+    clearCaptionTimers(d.name);
+  }
+  const who = stems && stems.length === 1 ? stems[0] : "clips";
+  const started = {
+    transcribe: `Transcribing ${who}…`,
+    normalize: `Normalizing ${who}…`,
+    denoise: `Denoising ${who}…`,
+    separate: `Removing music from ${who}…`,
+    extract: `Extracting audio from ${who}…`,
+    revert: "Putting the originals back…",
+    split: `Splitting ${who}…`,
+  }[task] || "Working…";
+  setToolStatus(started);
   const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/audio`, {
     method: "POST",
     body: audioBody(task, stems),
   });
   const status = $("audio-status");
-  if (status) status.textContent = task === "revert" ? "Putting the originals back…" : "Working…";
+  if (status) status.textContent = started;
   pollTool("audio", job, d.name);
 }
 function openAutoSplit(stem) {
@@ -1870,33 +1905,119 @@ $("cards").addEventListener("click", (event) => {
   else selected.add(name);
   renderCards();
 });
+function clearCaptionTimers(name) {
+  for (const key of [...captionTimers.keys()]) {
+    if (name && !key.startsWith(`${name}/`)) continue;
+    clearTimeout(captionTimers.get(key));
+    captionTimers.delete(key);
+  }
+}
+async function persistCaption(name, stem, text, epoch) {
+  if (epoch !== captionEpoch) return;
+  await api(`/api/datasets/${encodeURIComponent(name)}/images/${encodeURIComponent(stem)}/caption`, { method: "PUT", body: { caption: text } });
+}
+function scheduleCaptionSave(name, shot) {
+  const key = `${name}/${shot.stem}`;
+  clearTimeout(captionTimers.get(key));
+  const epoch = captionEpoch;
+  const text = shot.caption;
+  captionTimers.set(key, setTimeout(() => {
+    captionTimers.delete(key);
+    persistCaption(name, shot.stem, text, epoch).catch((error) => toast(error.message));
+  }, 400));
+}
 $("grid").addEventListener("input", (event) => {
   const box = event.target.closest("[data-cap]");
   const d = datasetByName(editorName);
   if (!box || !d || !d.shots) return;
-  d.shots[Number(box.dataset.cap)].caption = box.value;
+  const shot = d.shots[Number(box.dataset.cap)];
+  shot.caption = box.value;
+  scheduleCaptionSave(d.name, shot);
 });
+$("grid").addEventListener("focusout", (event) => {
+  const box = event.target.closest("[data-cap]");
+  const d = datasetByName(editorName);
+  if (!box || !d || !d.shots) return;
+  const shot = d.shots[Number(box.dataset.cap)];
+  shot.caption = box.value;
+  const key = `${d.name}/${shot.stem}`;
+  clearTimeout(captionTimers.get(key));
+  captionTimers.delete(key);
+  const epoch = captionEpoch;
+  const text = shot.caption;
+  setTimeout(() => {
+    persistCaption(d.name, shot.stem, text, epoch).catch((error) => toast(error.message));
+  }, 0);
+});
+function stopClipPreview() {
+  const audio = $("clip-preview");
+  if (audio) {
+    audio.pause();
+    audio.removeAttribute("src");
+  }
+  document.querySelectorAll(".clip video").forEach((video) => video.pause());
+  document.querySelectorAll(".clip-face.playing").forEach((face) => face.classList.remove("playing"));
+  clipPlayStem = "";
+}
+function playClip(datasetName, shot, face) {
+  if (clipPlayStem === shot.stem) { stopClipPreview(); return; }
+  stopClipPreview();
+  face.classList.add("playing");
+  clipPlayStem = shot.stem;
+  const video = face.querySelector("video");
+  if (video) {
+    video.muted = false;
+    video.play().catch((error) => { stopClipPreview(); toast(error.message); });
+    return;
+  }
+  const audio = $("clip-preview");
+  audio.src = mediaUrl(datasetName, shot.file);
+  audio.play().catch((error) => { stopClipPreview(); toast(error.message); });
+}
+$("clip-preview").addEventListener("ended", stopClipPreview);
 $("grid").addEventListener("click", async (event) => {
   const d = datasetByName(editorName);
   if (!d || !d.shots) return;
-  const save = event.target.closest("[data-save]");
   const recap = event.target.closest("[data-recap]");
   const mask = event.target.closest("[data-mask]");
   const remove = event.target.closest("[data-remove]");
-  try {
-    if (save) {
-      const shot = d.shots[Number(save.dataset.save)];
-      await api(`/api/datasets/${encodeURIComponent(d.name)}/images/${encodeURIComponent(shot.stem)}/caption`, { method: "PUT", body: { caption: shot.caption } });
-      toast(`Saved ${shot.stem}.txt`);
+  const card = event.target.closest(".clip");
+  if (card && !event.target.closest("button, textarea")) {
+    const index = Number(card.dataset.shot);
+    const shot = d.shots[index];
+    if (shot && clipPlayStem === shot.stem) {
+      clearTimeout(clipPlayTimer);
+      clipPlayTimer = 0;
+      stopClipPreview();
       return;
     }
+    if (clipPlayTimer) { clearTimeout(clipPlayTimer); clipPlayTimer = 0; return; }
+    clipPlayTimer = setTimeout(() => {
+      clipPlayTimer = 0;
+      const current = datasetByName(editorName);
+      const live = document.querySelector(`.clip[data-shot="${index}"] [data-open]`);
+      if (!current || !live || !current.shots[index]) return;
+      playClip(current.name, current.shots[index], live);
+    }, 280);
+    return;
+  }
+  try {
     if (recap) {
       await runCaptions(false, [d.shots[Number(recap.dataset.recap)].stem]);
       return;
     }
     const editClip = event.target.closest("[data-edit-clip]");
     if (editClip) {
+      clearTimeout(clipPlayTimer);
+      clipPlayTimer = 0;
+      stopClipPreview();
       await openClipBench(d.shots[Number(editClip.dataset.editClip)]);
+      return;
+    }
+    const transcribe = event.target.closest("[data-transcribe]");
+    if (transcribe) {
+      const shot = d.shots[Number(transcribe.dataset.transcribe)];
+      await runAudio("transcribe", [shot.stem]);
       return;
     }
     if (mask) {
@@ -2243,11 +2364,17 @@ function showClipMenu(event, shot) {
   };
 }
 $("grid").addEventListener("dblclick", (event) => {
+  clearTimeout(clipPlayTimer);
+  clipPlayTimer = 0;
+  stopClipPreview();
   const d = datasetByName(editorName);
-  const face = event.target.closest("[data-open]");
-  if (!d || !face) return;
-  openClipBench(d.shots[Number(face.dataset.open)]);
+  const card = event.target.closest(".clip");
+  if (!d || !card || event.target.closest("textarea, button")) return;
+  openClipBench(d.shots[Number(card.dataset.shot)]);
 });
+$("grid").addEventListener("ended", (event) => {
+  if (event.target.closest && event.target.closest(".clip")) stopClipPreview();
+}, true);
 $("grid").addEventListener("contextmenu", (event) => {
   const d = datasetByName(editorName);
   const card = event.target.closest(".clip");
