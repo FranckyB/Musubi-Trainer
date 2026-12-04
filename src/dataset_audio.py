@@ -767,6 +767,8 @@ def apply_tool(
         produced: Path | None = None
         try:
             if tool == "transcribe":
+                if progress:
+                    progress(index - 1, total, f"Transcribing {clip.name}…")
                 transcribe_clip(clip, language)
                 line = f"{clip.name}: caption written."
             elif tool == "extract":
