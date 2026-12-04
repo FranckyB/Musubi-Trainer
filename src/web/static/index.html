@@ -140,7 +140,7 @@
   .activity-history .log { flex: 1; }
   .log-grip { flex: 0 0 7px; height: 7px; border: 0; padding: 0; background: #2a3038; cursor: ns-resize; touch-action: none; }
   .log-grip:hover, .log-grip:focus-visible { background: #3c608b; }
-  .mask-toggle { width: 40px; height: 40px; padding: 2px; display: inline-flex; align-items: center; justify-content: center; background: #111; border: 1px solid #2c2c2c; border-radius: 4px; }
+  .mask-toggle { width: 28px; height: 28px; flex: 0 0 28px; padding: 2px; display: inline-flex; align-items: center; justify-content: center; background: #111; border: 1px solid #2c2c2c; border-radius: 4px; }
   .mask-toggle[hidden] { display: none !important; }
   .mask-toggle img { width: 100%; height: 100%; display: block; object-fit: contain; pointer-events: none; }
   .mask-toggle:hover:not(:disabled) { border-color: #666; }
@@ -165,8 +165,10 @@
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; padding: 16px; align-items: start; }
   .pic { background: #1c2026; border: 1px solid #2e343c; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
   .pic .frame { height: 300px; background: #101216; }
+  .pic.clip .frame { height: auto; aspect-ratio: 16 / 9; }
   .pic:not(.clip) .frame { padding: 5px; }
-  .pic .frame svg, .pic .frame img, .pic .frame canvas, .pic .frame video, .thumb svg, .thumb img, .thumb canvas { width: 100%; height: 100%; display: block; object-fit: contain; background: #101216; }
+  .pic .frame svg, .pic .frame img, .pic .frame canvas, .pic .frame video, .thumb svg, .thumb img, .thumb canvas, .thumb video { width: 100%; height: 100%; display: block; object-fit: contain; background: #101216; }
+  .thumb video { pointer-events: none; }
   .pic-face { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
   .pic:not(.clip) .pic-face { border: 1px solid var(--image-frame); }
   .pic-face:hover, .pic-face:focus-visible { outline: 2px solid var(--blue-2); outline-offset: -2px; }
@@ -180,6 +182,7 @@
   .pic-lightbox-hit { position: absolute; inset: 0; border: 0; padding: 0; background: transparent; cursor: zoom-out; }
   .pic-lightbox-card {
     position: relative; margin: 0; z-index: 1;
+    min-width: 0; flex-shrink: 0;
     max-width: min(92vw, 1400px); max-height: 90vh;
     border: 1px solid rgba(230, 234, 240, 0.55);
     background: #101216; box-shadow: var(--shadow);
@@ -188,6 +191,8 @@
     display: block; max-width: min(92vw, 1400px); max-height: 90vh;
     width: auto; height: auto; object-fit: contain; cursor: zoom-out; background: #101216;
   }
+  .pic-lightbox-card video { display: block; width: auto; height: auto; max-width: min(92vw, 1400px); max-height: 90vh; object-fit: contain; background: #101216; }
+  #pic-lightbox-img[hidden], #pic-lightbox-video[hidden] { display: none; }
   .pic .meta { padding: 8px 12px 0; color: var(--faint); font-size: 12px; line-height: 1.35; min-width: 0; }
   .pic .meta b {
     color: var(--text);
@@ -243,7 +248,8 @@
   .primary.danger:hover { background: #a34747; }
   .row-actions, .modal-actions { display: flex; gap: 8px; }
   .modal-actions { justify-content: flex-end; margin-top: 12px; }
-  .modal-back { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center; padding: 28px 16px; z-index: 5; }
+  .modal-back { position: fixed; inset: 0 0 var(--status-panel-height, 34px); background: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center; padding: 28px 16px; z-index: 5; }
+  .modal-back > .modal { max-height: calc(100vh - var(--status-panel-height, 34px) - 56px); }
   .modal-back[hidden] { display: none; }
   .modal { width: min(880px, 100%); max-height: calc(100vh - 56px); overflow: auto; background: #24282f; border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 14px 16px 16px; }
   .modal.compact { width: min(420px, 100%); }
@@ -329,6 +335,8 @@
   .modal.dataset-tool .field-help { color: var(--muted); font-size: 11px; font-weight: 400; }
   .modal.dataset-tool .field-value { margin-left: auto; color: var(--text); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .modal.dataset-tool .check { margin-top: 10px; font-size: 12px; }
+  .modal .tool-feedback { border-top: 1px solid var(--line); margin: 12px 0 0; padding-top: 10px; color: var(--muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+  .fix-review audio { display: block; width: 100%; height: 36px; margin-top: 10px; }
   .text-preview { margin-top: 10px; max-height: 200px; overflow: auto; }
   .text-preview article { padding: 8px 0; border-top: 1px solid var(--line); }
   .text-preview .caption-preview { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -672,17 +680,19 @@
   <section class="view" id="view-editor" hidden>
     <div class="editor-bar">
       <button class="tool-btn" id="back" type="button">Datasets</button>
-      <button class="mask-toggle" id="show-all-masks" type="button" aria-pressed="false" aria-label="Show masks" title="Show masks">
-        <img src="/mask-toggle.png" alt="">
-      </button>
       <strong id="editor-title"></strong>
       <span class="spacer"></span>
       <button class="tool-btn" id="add-files" type="button">Add files</button>
       <input id="file-input" type="file" multiple hidden>
       <button class="tool-btn" id="open-captions" type="button">Captions</button>
       <button class="tool-btn" id="open-transcribe" type="button" hidden>Transcribe</button>
+      <button class="tool-btn" id="open-split" type="button" hidden>Auto-split</button>
+      <button class="tool-btn" id="open-fix-audio" type="button" hidden>Fix audio</button>
       <button class="tool-btn" id="open-audio" type="button" hidden>Auto-split</button>
       <button class="tool-btn" id="open-masks" type="button">Masks</button>
+      <button class="mask-toggle" id="show-all-masks" type="button" aria-pressed="false" aria-label="Show masks" title="Show masks">
+        <img src="/mask-toggle.png" alt="">
+      </button>
       <button class="tool-btn" id="open-text" type="button">Edit text</button>
       <button class="tool-btn" id="open-dupes" type="button">Duplicates</button>
     </div>
@@ -714,6 +724,7 @@
   <button class="pic-lightbox-hit" id="pic-lightbox-hit" type="button" aria-label="Close preview"></button>
   <figure class="pic-lightbox-card">
     <img id="pic-lightbox-img" alt="">
+    <video id="pic-lightbox-video" controls playsinline preload="metadata" hidden></video>
   </figure>
 </div>
 <div class="clip-menu" id="clip-menu" hidden></div>
@@ -833,6 +844,9 @@ async function api(path, options = {}) {
 function mediaUrl(dataset, file) {
   return `/media/${encodeURIComponent(dataset)}/${encodeURIComponent(file)}`;
 }
+function videoThumbnailUrl(dataset, file) {
+  return `/media/${encodeURIComponent(dataset)}/thumbnail/${encodeURIComponent(file)}`;
+}
 function maskUrl(dataset, stem) {
   return `/media/${encodeURIComponent(dataset)}/mask/${encodeURIComponent(stem)}`;
 }
@@ -850,6 +864,10 @@ Object.keys(NAMES).forEach((id) => { modelStatus[id] = "Not configured"; });
 const preferred = { SDXL: "SDXL", "FLUX.2": "Klein Small Dataset", Krea2: "Small Datasets", LTX: "LTX Small Dataset", Wan: "Wan", "MOSS-Image": "MOSS-Image", MiniMax: "MiniMax H3", "Z-Image": "Z-Image", "Qwen-Image": "Qwen-Image" };
 
 const $ = (id) => document.getElementById(id);
+const statusPanelObserver = new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--status-panel-height", `${$("status-panel").getBoundingClientRect().height}px`);
+});
+statusPanelObserver.observe($("status-panel"));
 function esc(value) {
   return String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
@@ -929,8 +947,12 @@ function syncEditorTools(d) {
   const audio = d && d.media === "audio";
   ["show-all-masks", "open-masks", "open-captions", "open-dupes"].forEach((id) => { $(id).hidden = !image; });
   $("open-audio").hidden = image;
-  $("open-audio").textContent = d && d.media === "video" ? "Extract audio" : "Auto-split";
-  $("open-transcribe").hidden = !audio;
+  $("open-audio").hidden = image || d.media !== "video";
+  $("open-audio").textContent = "Extract audio";
+  $("open-transcribe").hidden = image;
+  $("open-transcribe").textContent = "Transcribe all";
+  $("open-split").hidden = image;
+  $("open-fix-audio").hidden = image;
 }
 function statusClass(text) {
   if (text === "Ready") return "status-ready";
@@ -949,7 +971,9 @@ function renderCards() {
   host.innerHTML = datasets.map((d) => {
     const on = selected.has(d.name) ? " selected" : "";
     const imageThumb = d.media === "image" && d.thumb;
-    const thumb = d.media === "audio" && d.preview
+    const thumb = d.preview_video
+      ? `<img src="${esc(videoThumbnailUrl(d.name, decodeURIComponent(d.preview_video.split("/").pop())))}" alt="" draggable="false">`
+      : d.preview
       ? `<canvas data-card-wave="${esc(d.name)}" data-stem="${esc(d.preview)}" width="336" height="296"></canvas>`
       : (d.thumb ? `<img src="${esc(d.thumb)}" alt="" draggable="false">` : "");
     return `<article class="card${on}" data-name="${esc(d.name)}">
@@ -1451,12 +1475,14 @@ function renderEditor() {
     if (!image) {
       const video = isVideoShot(shot);
       const face = video
-        ? `<video muted preload="metadata" src="${esc(mediaUrl(d.name, shot.file))}"></video>`
-        : `<canvas data-wave="${esc(shot.stem)}" width="440" height="336"></canvas>`;
+        ? `<img loading="lazy" src="${esc(videoThumbnailUrl(d.name, shot.file))}" alt="">`
+        : `<canvas data-wave="${esc(shot.stem)}" width="448" height="252"></canvas>`;
       const note = shot.has_backup ? "original saved" : (video ? "Video" : "Audio");
-      const transcribe = video ? "" : `<div class="actions"><button class="tool-btn" type="button" data-transcribe="${i}">Transcribe</button></div>`;
+      const transcribe = video
+        ? `<div class="actions"><button class="tool-btn" type="button" data-extract="${i}">Extract audio</button></div>`
+        : `<div class="actions"><button class="tool-btn" type="button" data-transcribe="${i}">Transcribe</button></div>`;
       return `<article class="pic clip" data-shot="${i}">
-        <div class="frame"><div class="clip-face${clipPlayStem === shot.stem ? " playing" : ""}" data-open="${i}" title="Click to play. Double-click to edit.">${face}</div></div>
+        <div class="frame">${video ? `<button class="pic-face" type="button" data-video-expand="${i}" title="Click to open video">${face}</button>` : `<div class="clip-face${clipPlayStem === shot.stem ? " playing" : ""}" data-open="${i}" title="Click to play. Double-click to edit.">${face}</div>`}</div>
         <div class="meta"><b title="${esc(shot.file)}">${esc(shot.file)}</b><span data-clip-meta="${i}" data-saved="${shot.has_backup ? "1" : "0"}">${esc(note)}</span></div>
         <textarea data-cap="${i}" spellcheck="false">${esc(shot.caption || "")}</textarea>
         ${transcribe}
@@ -1504,14 +1530,40 @@ async function reloadEditor() {
 }
 
 async function makeMasks(d, shot = null) {
-  const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/masks`, {
-    method: "POST",
-    body: { kind: d.kind || "person", floor: Number(d.floor ?? 0.1), overwrite: shot ? true : Boolean(d.overwrite), ...(shot ? { file: shot.file } : {}) },
-  });
-  pollTool("masks", job, `${d.name}: masks`);
+  setModalToolProcessing("masks", d.name, true);
+  updateModalToolStatus("masks", d.name, "Starting mask generation…");
+  try {
+    const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/masks`, {
+      method: "POST",
+      body: { kind: d.kind || "person", floor: Number(d.floor ?? 0.1), overwrite: shot ? true : Boolean(d.overwrite), ...(shot ? { file: shot.file } : {}) },
+    });
+    const showMasks = shot ? [shot.stem] : (d.shots || []).map((item) => item.stem);
+    pollTool("masks", job, `${d.name}: masks`, null, showMasks);
+  } catch (error) {
+    setModalToolProcessing("masks", d.name, false);
+    updateModalToolStatus("masks", d.name, error.message);
+    throw error;
+  }
 }
 
-function showLibrary() {
+history.replaceState({ dataset: null }, "");
+window.addEventListener("popstate", (event) => {
+  if (modalIsProcessing()) {
+    history.pushState({ dataset: editorName }, "");
+    toast("Press Stop before leaving while processing.");
+    return;
+  }
+  closeModal();
+  closeImageLightbox();
+  if (typeof event.state?.dataset === "string") openEditor(event.state.dataset, false);
+  else showLibrary(false);
+});
+function showLibrary(navigate = true) {
+  if (modalIsProcessing()) return;
+  if (navigate && history.state?.dataset) {
+    history.back();
+    return;
+  }
   $("status-panel").classList.remove("compact");
   $("view-editor").hidden = true;
   $("view-library").hidden = false;
@@ -1520,6 +1572,12 @@ function showLibrary() {
   renderCards();
 }
 function closeImageLightbox() {
+  const video = $("pic-lightbox-video");
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  video.hidden = true;
+  $("pic-lightbox-img").hidden = false;
   lightboxStem = "";
   const box = $("pic-lightbox");
   if (box) box.hidden = true;
@@ -1540,7 +1598,9 @@ function toggleImageLightbox(index) {
   $("pic-lightbox-img").alt = shot.file || "";
   $("pic-lightbox").hidden = false;
 }
-async function openEditor(name) {
+async function openEditor(name, navigate = true) {
+  if (modalIsProcessing()) return;
+  if (navigate && history.state?.dataset !== name) history.pushState({ dataset: name }, "");
   $("status-panel").classList.add("compact");
   editorName = name;
   $("view-library").hidden = true;
@@ -1630,7 +1690,7 @@ async function refreshShotCaptions() {
   });
   if (changed) captionEpoch += 1;
 }
-async function refreshShotMasks(datasetName) {
+async function refreshShotMasks(datasetName, showMasks = null) {
   if (editorName !== datasetName) return;
   const current = datasetByName(datasetName);
   if (!current?.shots) return;
@@ -1644,11 +1704,14 @@ async function refreshShotMasks(datasetName) {
     if (!fresh) return;
     shot.has_mask = fresh.has_mask;
     shot.mask_source = fresh.mask_source;
+    if (shot.has_mask && showMasks?.includes(shot.stem)) shot.show = true;
     const meta = document.querySelector(`#grid [data-image-meta="${i}"]`);
     if (meta) meta.textContent = `${shot.w}×${shot.h} · ${megapixels(shot)} MP · ${shot.has_mask ? "has a mask" : "no mask"}`;
     if (shot.show && shot.has_mask) {
       const image = document.querySelector(`#grid .pic[data-shot="${i}"] .pic-face img`);
       if (image) image.src = `${maskUrl(datasetName, shot.stem)}?v=${Date.now()}`;
+      const toggle = document.querySelector(`#grid .pic[data-shot="${i}"] [data-mask]`);
+      if (toggle) toggle.textContent = "Show picture";
     } else if (shot.show && !shot.has_mask) {
       shot.show = false;
       const card = document.querySelector(`#grid .pic[data-shot="${i}"]`);
@@ -1670,7 +1733,42 @@ function toolProgressMessage(status) {
   const message = status.message || "Working…";
   return status.state === "running" && status.total ? `${message} (${status.done} of ${status.total})` : message;
 }
-function pollTool(kind, job, label) {
+function toolFeedbackHtml(kind, dataset, text) {
+  return `<p class="tool-feedback" id="modal-tool-status" data-tool="${esc(kind)}" data-dataset="${esc(dataset)}" role="status" aria-live="polite">${esc(text)}</p>`;
+}
+function updateModalToolStatus(kind, dataset, message) {
+  const feedback = $("modal-tool-status") || $("audio-status");
+  if (feedback && feedback.dataset.tool === kind && feedback.dataset.dataset === dataset) {
+    feedback.textContent = message;
+  }
+}
+function modalIsProcessing() {
+  const card = $("modal-card");
+  return card.dataset.busy === "true" || card.dataset.processing === "true";
+}
+function setModalToolProcessing(kind, dataset, processing) {
+  const feedback = $("modal-tool-status") || $("audio-status");
+  if (!feedback || feedback.dataset.tool !== kind || feedback.dataset.dataset !== dataset) return;
+  const card = $("modal-card");
+  if (processing) card.dataset.processing = "true";
+  else delete card.dataset.processing;
+  const cancel = $("modal-close");
+  if (cancel) cancel.disabled = processing;
+}
+async function stopDatasetTool(kind) {
+  const feedback = $("modal-tool-status") || $("audio-status");
+  try {
+    await api(`/api/datasets/jobs/${kind}/cancel`, { method: "POST", body: { allow_idle: true } });
+    if (($("modal-tool-status") || $("audio-status")) !== feedback) return;
+    delete $("modal-card").dataset.processing;
+    closeModal();
+  } catch (error) {
+    if (feedback) feedback.textContent = error.message;
+    toast(error.message);
+  }
+}
+function pollTool(kind, job, label, onFinished = null, showMasks = null) {
+  setModalToolProcessing(kind, job.dataset, true);
   clearInterval(toolTimer);
   let seenDone = -1;
   let pending = false;
@@ -1681,6 +1779,8 @@ function pollTool(kind, job, label) {
       const status = await api(`/api/datasets/jobs/${kind}`);
       const message = toolProgressMessage(status);
       const activity = `${status.dataset || label} · ${kind === "masks" ? "Masks" : kind === "captions" ? "Captions" : "Audio"} · ${message}`;
+      updateModalToolStatus(kind, status.dataset, message);
+      setModalToolProcessing(kind, status.dataset, status.state === "running");
       const audioStatus = kind === "audio" ? $("audio-status") : null;
       if (audioStatus) audioStatus.textContent = message;
       if (status.state === "running") {
@@ -1692,12 +1792,13 @@ function pollTool(kind, job, label) {
         }
         if (kind === "masks" && done > seenDone) {
           seenDone = done;
-          if (done > 0) await refreshShotMasks(status.dataset);
+          if (done > 0) await refreshShotMasks(status.dataset, showMasks);
         }
         return;
       }
       clearInterval(toolTimer);
       toolTimer = null;
+      if (onFinished) await onFinished(status);
       if (status.state === "error") {
         setToolStatus(activity, "error");
         toast(status.message || "The dataset tool failed.");
@@ -1707,9 +1808,10 @@ function pollTool(kind, job, label) {
         setToolStatus(activity);
       }
       await loadShelf();
-      if (kind === "masks") await refreshShotMasks(status.dataset);
+      if (kind === "masks") await refreshShotMasks(status.dataset, showMasks);
       else if (editorName === status.dataset) await reloadEditor();
     } catch (error) {
+      updateModalToolStatus(kind, job.dataset, `Activity update failed: ${error.message}`);
       setToolStatus(`Activity update failed: ${error.message}`, "error");
       toast(error.message);
     } finally {
@@ -1738,8 +1840,15 @@ async function runCaptions(onlyMissing, stems) {
   const d = datasetByName(editorName);
   const model = captioner();
   if (!d) return;
-  if (!model.id) { toast("Choose a caption model first."); return; }
-  if (!model.available) { toast(model.detail || `${model.label} is not built yet.`); return; }
+  if (!model.id) { updateModalToolStatus("captions", d.name, "Choose a caption model first."); toast("Choose a caption model first."); return; }
+  if (!model.available) {
+    const message = model.detail || `${model.label} is not built yet.`;
+    updateModalToolStatus("captions", d.name, message);
+    toast(message);
+    return;
+  }
+  updateModalToolStatus("captions", d.name, "Preparing captioning…");
+  setModalToolProcessing("captions", d.name, true);
   try {
     captionEpoch += 1;
     clearCaptionTimers(d.name);
@@ -1759,6 +1868,8 @@ async function runCaptions(onlyMissing, stems) {
     toast(`${model.label} is captioning.`);
     pollTool("captions", job, `${model.label}`);
   } catch (error) {
+    setModalToolProcessing("captions", d.name, false);
+    updateModalToolStatus("captions", d.name, error.message);
     toast(error.message);
   }
 }
@@ -1970,8 +2081,22 @@ function openModal(html, kind) {
   if (kind === "job" || kind === "settings") attachSettingHelp($("modal-card"));
 }
 function closeModal() {
+  if ($("modal-card").dataset.processing === "true") return;
+  if ($("modal-card").dataset.busy === "true") return;
+  const reviewPlayer = $("fix-review-audio");
+  if (reviewPlayer) {
+    reviewPlayer.pause();
+    reviewPlayer.removeAttribute("src");
+    reviewPlayer.load();
+  }
   const playing = $("bench-audio");
-  if (playing) playing.pause();
+  if (playing) {
+    playing.onpause = null;
+    playing.pause();
+    playing.removeAttribute("src");
+    playing.load();
+  }
+  $("modal-card").querySelectorAll("video").forEach((video) => video.pause());
   closeNest();
   if ($("modal-card")._settingHelpCleanup) {
     $("modal-card")._settingHelpCleanup();
@@ -2003,8 +2128,10 @@ function renderSettings() {
     <div ${settingsTab === "general" ? "" : "hidden"}>
       <div class="block"><h3>Trainers</h3>
         <label class="field">Trainers root<span class="path-row"><input id="trainers-root" value="${esc(general.trainers_root || "")}" spellcheck="false"><button class="tool-btn" type="button" data-browse-dir="trainers-root">Browse</button></span></label>
-        <label class="field">Musubi<span class="path-row"><input id="musubi-dir" value="${esc(general.musubi_main_dir || "")}" spellcheck="false"><button class="tool-btn" type="button" data-browse-dir="musubi-dir">Browse</button><button class="tool-btn" type="button" data-update="musubi" data-setting-help="${esc(general.musubi_main_action || "Auto Download")}" data-help="${general.musubi_main_status === "configured" ? "Updates Musubi using git pull." : "Downloads the musubi-tuner trainer."}">${esc(general.musubi_main_action || "Auto Download")}</button></span></label>
-        <label class="field">sd-scripts<span class="path-row"><input id="sd-scripts-dir" value="${esc(general.sd_scripts_dir || "")}" spellcheck="false"><button class="tool-btn" type="button" data-browse-dir="sd-scripts-dir">Browse</button><button class="tool-btn" type="button" data-update="sd-scripts" data-setting-help="${esc(general.sd_scripts_action || "Auto Download")}" data-help="${general.sd_scripts_status === "configured" ? "Updates sd-scripts using git pull." : "Downloads the sd-scripts trainer."}">${esc(general.sd_scripts_action || "Auto Download")}</button></span></label>
+        <label class="field">Musubi<span class="path-row"><input id="musubi-dir" value="${esc(general.musubi_main_dir || "")}" spellcheck="false"><button class="tool-btn" type="button" data-browse-dir="musubi-dir">Browse</button><button class="tool-btn" type="button" data-update="musubi" data-setting-help="${general.musubi_main_status === "configured" ? "Update" : "Auto-Download"}" data-help="${general.musubi_main_status === "configured" ? "Updates Musubi using git pull." : "Downloads the musubi-tuner trainer."}">${general.musubi_main_status === "configured" ? "Update" : "Auto-Download"}</button></span></label>
+        ${general.musubi_main_status === "missing" ? '<p class="hint">Musubi not found. Browse to an existing trainer and Save, or choose Auto-Download.</p>' : ""}
+        <label class="field">sd-scripts<span class="path-row"><input id="sd-scripts-dir" value="${esc(general.sd_scripts_dir || "")}" spellcheck="false"><button class="tool-btn" type="button" data-browse-dir="sd-scripts-dir">Browse</button><button class="tool-btn" type="button" data-update="sd-scripts" data-setting-help="${general.sd_scripts_status === "configured" ? "Update" : "Auto-Download"}" data-help="${general.sd_scripts_status === "configured" ? "Updates sd-scripts using git pull." : "Downloads the sd-scripts trainer."}">${general.sd_scripts_status === "configured" ? "Update" : "Auto-Download"}</button></span></label>
+        ${general.sd_scripts_status === "missing" ? '<p class="hint">sd-scripts not found. Browse to an existing trainer and Save, or choose Auto-Download.</p>' : ""}
       </div>
       <div class="block"><h3>Training defaults</h3>
         <label class="field">Save every N steps<input id="save-every" type="number" min="1" value="${esc(general.save_every || "250")}"></label>
@@ -2992,10 +3119,12 @@ function audioBody(task, stems) {
     body.split_max = Number($("split-max") && $("split-max").value) || 25;
     body.silence_trim = Number($("split-silence") && $("split-silence").value) || 0;
     body.discard_under = Number($("split-discard") && $("split-discard").value) || 0;
+    body.archive_sources = true;
+    body.cleanup = Boolean($("split-cleanup")?.checked);
   }
   return body;
 }
-async function runAudio(task, stems) {
+async function runAudio(task, stems, onFinished = null) {
   const d = datasetByName(editorName);
   if (!d) return;
   if (task === "transcribe") {
@@ -3011,35 +3140,44 @@ async function runAudio(task, stems) {
     extract: `Extracting audio from ${who}…`,
     revert: "Putting the originals back…",
     split: `Splitting ${who}…`,
+    fix: `Checking and fixing ${who}…`,
   }[task] || "Working…";
   setToolStatus(started);
-  const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/audio`, {
-    method: "POST",
-    body: audioBody(task, stems),
-  });
+  setModalToolProcessing("audio", d.name, true);
+  updateModalToolStatus("audio", d.name, started);
+  let job;
+  try {
+    job = await api(`/api/datasets/${encodeURIComponent(d.name)}/audio`, {
+      method: "POST",
+      body: audioBody(task, stems),
+    });
+  } catch (error) {
+    setModalToolProcessing("audio", d.name, false);
+    updateModalToolStatus("audio", d.name, error.message);
+    throw error;
+  }
   const status = $("audio-status");
   if (status) status.textContent = started;
-  pollTool("audio", job, d.name);
+  updateModalToolStatus("audio", d.name, started);
+  pollTool("audio", job, d.name, onFinished);
 }
-function openTranscribe() {
+function openTranscribe(stem = null) {
   const d = datasetByName(editorName);
   if (!d) return;
   const languages = AUDIO_LANGUAGES.map((name) => `<option ${name === transcribeSettings.language ? "selected" : ""}>${esc(name)}</option>`).join("");
-  openModal(`<h2>Transcribe</h2>
-    <p class="note">Write captions for the audio clips in ${esc(d.name)}. Leave Replace Existing off to skip clips that already have text.</p>
+  openModal(`<h2>${stem ? "Transcribe clip" : "Transcribe all"}</h2>
+    <p class="note">Write captions for ${stem ? "this clip" : `audio clips in ${esc(d.name)}`}.</p>
     <label class="field">Language<select id="audio-language">${languages}</select></label>
-    <label class="check"><input id="audio-overwrite" type="checkbox" ${transcribeSettings.overwrite ? "checked" : ""}> Replace Existing</label>
-    <p class="note" id="audio-status"></p>
-    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="tool-btn" id="audio-stop" type="button">Stop</button><button class="primary" id="audio-run" type="button">Transcribe</button></div>`, "sheet");
+    ${stem ? "" : `<label class="check"><input id="audio-overwrite" type="checkbox" ${transcribeSettings.overwrite ? "checked" : ""}> Overwrite existing captions</label>`}
+    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="tool-btn" id="audio-stop" type="button">Stop</button><button class="primary" id="audio-run" type="button">Transcribe</button></div>
+    ${toolFeedbackHtml("audio", d.name, "Choose a language, then click Transcribe to begin.")}`, "sheet");
   $("modal-close").onclick = closeModal;
-  $("audio-stop").onclick = async () => {
-    try { await api("/api/datasets/jobs/audio/cancel", { method: "POST", body: {} }); }
-    catch (error) { toast(error.message); }
-  };
+  $("modal-card").classList.add("dataset-tool");
+  $("audio-stop").onclick = () => stopDatasetTool("audio");
   $("audio-run").onclick = async () => {
     transcribeSettings.language = $("audio-language").value;
-    transcribeSettings.overwrite = $("audio-overwrite").checked;
-    try { await runAudio("transcribe", []); }
+    transcribeSettings.overwrite = $("audio-overwrite") ? $("audio-overwrite").checked : true;
+    try { await runAudio("transcribe", stem ? [stem] : []); }
     catch (error) { toast(error.message); }
   };
 }
@@ -3047,34 +3185,155 @@ function openAutoSplit(stem) {
   const d = datasetByName(editorName);
   if (!d) return;
   const languages = AUDIO_LANGUAGES.map((name) => `<option ${name === "English" ? "selected" : ""}>${esc(name)}</option>`).join("");
-  const who = stem ? "this clip" : "every clip";
+  const clips = (d.shots || []).filter((shot) => !isVideoShot(shot));
+  if (!clips.length) { toast("Extract audio from videos first, then select audio clips to split."); return; }
   openModal(`<h2>Auto-Split</h2>
-    <p class="note">Transcribe ${who}, then cut where a silence starts a new sentence. Short pieces are joined to the next one. The original file stays.</p>
+    <p class="note">Choose clips, then split speech at sentence pauses. Sources and short pieces move to processed/. Nothing is deleted.</p>
+    ${stem ? "" : audioSelectionHtml(clips)}
+    <div class="form-grid two">
     <label class="field">Language<select id="audio-language">${languages}</select></label>
-    <label class="field">Minimum seconds<input id="split-min" type="number" min="1" step="0.5" value="15"></label>
-    <label class="field">Maximum seconds<input id="split-max" type="number" min="1" step="0.5" value="25"></label>
-    <label class="field">Silence gap that starts a new clip<input id="split-silence" type="number" min="0" step="0.1" value="1"></label>
-    <label class="field">Discard clips shorter than<input id="split-discard" type="number" min="0" step="0.1" value="1"></label>
-    <p class="note" id="audio-status"></p>
-    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="tool-btn" id="audio-stop" type="button">Stop</button><button class="primary" id="audio-run" type="button">Split</button></div>`, "sheet");
+    <label class="field">Pause between phrases (seconds)<input id="split-silence" type="number" min="0" step="0.1" value="1"></label>
+    <label class="field">Target minimum (seconds)<input id="split-min" type="number" min="1" step="0.5" value="15"></label>
+    <label class="field">Target maximum (seconds)<input id="split-max" type="number" min="1" step="0.5" value="25"></label>
+    </div>
+    <label class="field">Move pieces shorter than (seconds)<input id="split-discard" type="number" min="0" step="0.1" value="1"></label>
+    <label class="check"><input id="split-cleanup" type="checkbox"> Fix audio before splitting</label>
+    <p class="hint">Checks for music/noise, cleans only when needed, then normalizes. Originals are backed up.</p>
+    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="tool-btn" id="audio-stop" type="button">Stop</button><button class="primary" id="audio-run" type="button">Split</button></div>
+    ${toolFeedbackHtml("audio", d.name, "Choose clips and split options, then click Split to begin.")}`, "sheet");
   $("modal-close").onclick = closeModal;
-  $("audio-stop").onclick = async () => {
-    try { await api("/api/datasets/jobs/audio/cancel", { method: "POST", body: {} }); }
-    catch (error) { toast(error.message); }
-  };
+  $("modal-card").classList.add("dataset-tool");
+  const selectedClips = stem ? () => [stem] : bindAudioSelection();
+  $("audio-stop").onclick = () => stopDatasetTool("audio");
   $("audio-run").onclick = async () => {
-    try { await runAudio("split", stem ? [stem] : []); }
+    try {
+      const stems = selectedClips();
+      if (!stems.length) { toast("Select clips first."); return; }
+      if (Number($("split-min").value) > Number($("split-max").value)) { toast("Minimum must not exceed maximum."); return; }
+      await runAudio("split", stems);
+    }
     catch (error) { toast(error.message); }
   };
 }
+function audioSelectionHtml(clips) {
+  return `<div class="restore-list" id="audio-selection">${clips.map((shot) => `<button class="tool-btn restore-item" type="button" data-audio-stem="${esc(shot.stem)}" aria-pressed="false">${esc(shot.file)}</button>`).join("")}</div>
+    <div class="restore-tools"><button class="tool-btn" id="audio-select-all" type="button">Select all</button><span class="hint" id="audio-selection-count">0 selected</span></div>`;
+}
+function bindAudioSelection() {
+  const host = $("audio-selection");
+  const picked = new Set();
+  const rows = [...host.querySelectorAll("[data-audio-stem]")];
+  const select = (row, on) => {
+    if (on) picked.add(row.dataset.audioStem); else picked.delete(row.dataset.audioStem);
+    row.classList.toggle("selected", on);
+    row.setAttribute("aria-pressed", String(on));
+  };
+  const refresh = () => {
+    $("audio-selection-count").textContent = `${picked.size} selected`;
+    $("audio-select-all").textContent = picked.size === rows.length ? "Select none" : "Select all";
+    $("audio-run").disabled = !picked.size;
+  };
+  bindPaintSelection(host, "[data-audio-stem]", (row) => picked.has(row.dataset.audioStem), select, refresh);
+  rows.forEach((row) => { row.onclick = () => { select(row, !picked.has(row.dataset.audioStem)); refresh(); }; });
+  $("audio-select-all").onclick = () => {
+    const on = picked.size !== rows.length;
+    rows.forEach((row) => select(row, on));
+    refresh();
+  };
+  refresh();
+  return () => [...picked];
+}
+function openFixAudio() {
+  const d = datasetByName(editorName);
+  if (!d) return;
+  const clips = (d.shots || []).filter((shot) => !isVideoShot(shot));
+  openModal(`<h2>Fix audio</h2>
+    <p class="note">Check selected clips for music and noise, clean only when needed, then normalize. Originals are saved for Revert. Captions are unchanged.</p>
+    ${audioSelectionHtml(clips)}
+    <div class="fix-review" id="fix-review" hidden>
+      <label class="field">Review clip<select id="fix-review-clip"></select></label>
+      <audio id="fix-review-audio" controls preload="none"></audio>
+    </div>
+    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Close</button><button class="tool-btn" id="audio-stop" type="button">Stop</button><button class="tool-btn" id="fix-review-revert" type="button" disabled>Revert</button><button class="primary" id="audio-run" type="button">Fix audio</button></div>
+    ${toolFeedbackHtml("audio", d.name, "Select clips, then click Fix audio to begin.")}`, "sheet");
+  $("modal-card").classList.add("dataset-tool");
+  const selectedClips = bindAudioSelection();
+  const runButton = $("audio-run");
+  const review = $("fix-review");
+  const player = $("fix-review-audio");
+  const clipChoice = $("fix-review-clip");
+  const revert = $("fix-review-revert");
+  let reviewClips = [];
+  let reviewStems = [];
+  const stopPlayback = () => { player.pause(); player.removeAttribute("src"); player.load(); };
+  const chooseReviewClip = () => {
+    stopPlayback();
+    const clip = reviewClips.find((item) => item.stem === clipChoice.value);
+    revert.disabled = !clip?.can_revert;
+    if (clip) player.src = `${mediaUrl(d.name, clip.file)}?review=${Date.now()}`;
+  };
+  clipChoice.onchange = chooseReviewClip;
+  const refreshReview = async () => {
+    const detail = await api(`/api/datasets/${encodeURIComponent(d.name)}`);
+    if ($("fix-review") !== review) return;
+    const previous = clipChoice.value;
+    reviewClips = detail.shots.filter((item) => reviewStems.includes(item.stem) && !isVideoShot(item));
+    clipChoice.innerHTML = reviewClips.map((item) => `<option value="${esc(item.stem)}">${esc(item.file)}</option>`).join("");
+    if (reviewClips.some((item) => item.stem === previous)) clipChoice.value = previous;
+    review.hidden = !reviewClips.length;
+    chooseReviewClip();
+  };
+  const process = async (task, stems) => {
+    stopPlayback();
+    revert.disabled = true;
+    clipChoice.disabled = true;
+    runButton.disabled = true;
+    try {
+      await runAudio(task, stems, async () => {
+        if ($("fix-review") !== review) return;
+        runButton.disabled = false;
+        clipChoice.disabled = false;
+        await refreshReview();
+      });
+    } catch (error) {
+      if ($("fix-review") === review) {
+        runButton.disabled = false;
+        clipChoice.disabled = false;
+        chooseReviewClip();
+        updateModalToolStatus("audio", d.name, error.message);
+      }
+      toast(error.message);
+    }
+  };
+  revert.onclick = () => {
+    const clip = reviewClips.find((item) => item.stem === clipChoice.value);
+    if (clip?.can_revert) return process("revert", [clip.stem]);
+  };
+  $("modal-close").onclick = closeModal;
+  $("audio-stop").onclick = () => stopDatasetTool("audio");
+  runButton.onclick = async () => {
+    const stems = selectedClips();
+    if (!stems.length) {
+      updateModalToolStatus("audio", d.name, "Select clips first.");
+      toast("Select clips first.");
+      return;
+    }
+    reviewStems = stems;
+    await process("fix", stems);
+  };
+}
+$("open-fix-audio").onclick = () => openFixAudio();
+$("open-split").onclick = () => openAutoSplit();
 function openVideo(shot) {
   const d = datasetByName(editorName);
   if (!d || !shot) return;
   openModal(`<h2>${esc(shot.file)}</h2>
     <div class="video-stage"><video controls preload="metadata" src="${esc(mediaUrl(d.name, shot.file))}"></video></div>
-    <p class="note" id="audio-status">Extract writes a wav beside this video. The video stays.</p>
-    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Close</button><button class="primary" id="video-extract" type="button">Extract audio</button></div>`, "sheet");
+    <p class="note">Extract writes a WAV in the dataset and moves the source video to processed/.</p>
+    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Close</button><button class="tool-btn" id="audio-stop" type="button">Stop</button><button class="primary" id="video-extract" type="button">Extract audio</button></div>
+    ${toolFeedbackHtml("audio", d.name, "Click Extract audio to begin.")}`, "sheet");
   $("modal-close").onclick = closeModal;
+  $("audio-stop").onclick = () => stopDatasetTool("audio");
   $("video-extract").onclick = async () => {
     try { await runAudio("extract", [shot.stem]); }
     catch (error) { toast(error.message); }
@@ -3109,9 +3368,7 @@ async function openClipBench(shot) {
     <div class="bench-actions">
       <button class="tool-btn" id="bench-play" type="button">Play</button>
       <div class="bench-tools">
-        <button class="tool-btn" id="bench-normalize" type="button">Normalize</button>
-        <button class="tool-btn" id="bench-denoise" type="button">Denoise</button>
-        <button class="tool-btn" id="bench-separate" type="button">Remove Music</button>
+        <button class="tool-btn" id="bench-fix" type="button">Fix audio</button>
         <button class="tool-btn" id="bench-revert" type="button">Revert</button>
       </div>
       <div class="bench-accept">
@@ -3119,7 +3376,8 @@ async function openClipBench(shot) {
         <button class="tool-btn" id="bench-cancel" type="button">Cancel</button>
       </div>
     </div>
-    <audio id="bench-audio" preload="auto"></audio>`, "bench");
+    <audio id="bench-audio" preload="auto"></audio>
+    ${toolFeedbackHtml("clip", d.name, "Trim changes are saved with OK. Fix audio saves and closes automatically.")}`, "bench");
   const canvas = $("bench-wave");
   const audio = $("bench-audio");
   let duration = Number(session.duration) || 0;
@@ -3188,23 +3446,50 @@ async function openClipBench(shot) {
     playhead = 0;
     loadMedia();
     clamp("start");
+    $("bench-revert").disabled = !session.can_revert;
   };
   const busy = async (label, work) => {
+    const card = $("modal-card");
     const overlay = $("bench-busy");
+    card.dataset.busy = "true";
+    const buttons = [...card.querySelectorAll("button")];
+    const disabled = buttons.map((button) => button.disabled);
+    buttons.forEach((button) => { button.disabled = true; });
     overlay.hidden = false;
     overlay.textContent = label;
+    updateModalToolStatus("clip", d.name, label);
+    wantPlay = false;
+    stopTracking();
     audio.pause();
     try { return await work(); }
-    finally { if (overlay) overlay.hidden = true; }
+    finally {
+      delete card.dataset.busy;
+      buttons.forEach((button, index) => { button.disabled = disabled[index]; });
+      if (overlay) overlay.hidden = true;
+    }
   };
   const edit = async (tool, label) => {
     try {
-      const next = await busy(label, () => api(`/api/clip-sessions/${session.id}/edit`, {
-        method: "POST",
-        body: { tool, start, end },
-      }));
+      const next = await busy(label, async () => {
+        const edited = await api(`/api/clip-sessions/${session.id}/edit`, {
+          method: "POST",
+          body: { tool, start, end },
+        });
+        if (tool === "fix") await api(`/api/clip-sessions/${session.id}/commit`, { method: "POST" });
+        return edited;
+      });
+      if (tool === "fix") {
+        waveCache.delete(`${d.name}/${shot.stem}`);
+        closeModal();
+        await reloadEditor();
+        return;
+      }
       applySession(next);
-    } catch (error) { toast(error.message); }
+      updateModalToolStatus("clip", d.name, "Trim complete. Play to review, then click OK to save or Cancel to discard.");
+    } catch (error) {
+      updateModalToolStatus("clip", d.name, error.message);
+      toast(error.message);
+    }
   };
   const at = (event) => {
     const rect = canvas.getBoundingClientRect();
@@ -3334,10 +3619,8 @@ async function openClipBench(shot) {
     paint();
   };
   $("bench-trim").onclick = () => edit("trim", "Trimming…");
-  $("bench-normalize").onclick = () => edit("normalize", "Normalizing audio…");
-  $("bench-denoise").onclick = () => edit("denoise", "Denoising…");
-  $("bench-separate").onclick = () => edit("separate", "Removing music…");
-  $("bench-revert").disabled = !session.has_backup;
+  $("bench-fix").onclick = () => edit("fix", "Checking and fixing audio…");
+  $("bench-revert").disabled = !session.can_revert;
   $("bench-revert").onclick = async () => {
     try {
       await api(`/api/clip-sessions/${session.id}/discard`, { method: "POST" });
@@ -3591,6 +3874,20 @@ $("clip-preview").addEventListener("ended", stopClipPreview);
 $("grid").addEventListener("click", async (event) => {
   const d = datasetByName(editorName);
   if (!d || !d.shots) return;
+  const videoExpand = event.target.closest("[data-video-expand]");
+  if (videoExpand) {
+    const shot = d.shots[Number(videoExpand.dataset.videoExpand)];
+    if (!shot) return;
+    closeImageLightbox();
+    stopClipPreview();
+    $("pic-lightbox-img").hidden = true;
+    const video = $("pic-lightbox-video");
+    video.hidden = false;
+    video.src = mediaUrl(d.name, shot.file);
+    $("pic-lightbox").hidden = false;
+    video.play().catch((error) => toast(error.message));
+    return;
+  }
   const expand = event.target.closest("[data-expand]");
   if (expand) {
     toggleImageLightbox(Number(expand.dataset.expand));
@@ -3635,6 +3932,12 @@ $("grid").addEventListener("click", async (event) => {
       return;
     }
     const transcribe = event.target.closest("[data-transcribe]");
+    const extract = event.target.closest("[data-extract]");
+    if (extract) {
+      const shot = d.shots[Number(extract.dataset.extract)];
+      await runAudio("extract", [shot.stem]);
+      return;
+    }
     if (transcribe) {
       const shot = d.shots[Number(transcribe.dataset.transcribe)];
       await runAudio("transcribe", [shot.stem]);
@@ -3711,7 +4014,8 @@ function openCaptions(stem) {
       <button class="tool-btn" id="cap-static" type="button">Trigger word only</button>
       <button class="tool-btn" id="cap-stop" type="button">Stop</button>
       <button class="tool-btn" id="cap-unload" type="button">Unload model</button>
-    </div>`, "sheet");
+    </div>
+    ${toolFeedbackHtml("captions", d.name, "Choose a model and caption options, then start captioning.")}`, "sheet");
   $("modal-card").classList.add("dataset-tool");
   fillCaptionTasks(captionSettings.task);
   syncCaptionRunEnabled();
@@ -3740,22 +4044,23 @@ function openCaptions(stem) {
     if (!captionSettings.trigger) { toast("Enter a trigger word."); return; }
     const stop = $("cap-stop");
     stop.disabled = true;
+    setModalToolProcessing("captions", d.name, true);
     try {
       captionEpoch += 1;
       clearCaptionTimers(d.name);
-      await api(`/api/datasets/${encodeURIComponent(d.name)}/captions`, {
+      const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/captions`, {
         method: "POST",
         body: { static: true, trigger: captionSettings.trigger, only_missing: shot ? false : !captionSettings.overwrite, model: captionerId, task: "Caption", stems: shot ? [shot.stem] : [] },
       });
-      pollTool("captions", { state: "running" }, "Trigger word");
-    } catch (error) { toast(error.message); }
+      pollTool("captions", job, "Trigger word");
+    } catch (error) {
+      setModalToolProcessing("captions", d.name, false);
+      updateModalToolStatus("captions", d.name, error.message);
+      toast(error.message);
+    }
     finally { stop.disabled = false; }
   };
-  $("cap-stop").onclick = async () => {
-    closeModal();
-    try { await api("/api/datasets/jobs/captions/cancel", { method: "POST", body: { allow_idle: true } }); }
-    catch (error) { toast(error.message); }
-  };
+  $("cap-stop").onclick = () => stopDatasetTool("captions");
   $("cap-unload").onclick = async () => {
     try {
       await api("/api/captioners/unload", { method: "POST", body: {} });
@@ -3838,10 +4143,24 @@ $("file-input").onchange = async () => {
   }
 };
 $("open-captions").onclick = openCaptions;
-$("open-transcribe").onclick = openTranscribe;
+$("open-transcribe").onclick = () => openTranscribe();
 $("open-text").onclick = openText;
 $("pic-lightbox-hit").onclick = closeImageLightbox;
 $("pic-lightbox-img").onclick = closeImageLightbox;
+function fitVideoPreview() {
+  const video = $("pic-lightbox-video");
+  if (video.hidden || !video.videoWidth || !video.videoHeight) return;
+  const scale = Math.min(1, (Math.min(window.innerWidth - 48, window.innerWidth * 0.92, 1400) - 2) / video.videoWidth,
+    (Math.min(window.innerHeight - 48, window.innerHeight * 0.9) - 2) / video.videoHeight);
+  video.style.width = `${Math.max(1, Math.floor(video.videoWidth * scale))}px`;
+  video.style.height = `${Math.max(1, Math.floor(video.videoHeight * scale))}px`;
+}
+$("pic-lightbox-video").onloadedmetadata = fitVideoPreview;
+window.addEventListener("resize", fitVideoPreview);
+$("pic-lightbox-video").onerror = () => {
+  toast("Could not play this video. Its format may not be supported by your browser.");
+  terminalLog(`Video playback failed: ${$("pic-lightbox-video").getAttribute("src")}`, "error");
+};
 async function openDuplicates() {
   const d = datasetByName(editorName);
   if (!d) return;
@@ -3923,7 +4242,8 @@ function openMasks(shot = null) {
       ${shot ? "" : `<button class="tool-btn" id="mask-clear-all" type="button" style="margin-right:auto">Clear all masks</button>`}
       <button class="primary" id="mask-run" type="button">${shot ? "Make mask" : "Make masks"}</button>
       <button class="tool-btn" id="mask-stop" type="button">Stop</button>
-    </div>`, "sheet");
+    </div>
+    ${toolFeedbackHtml("masks", d.name, "Choose mask settings, then start generating masks.")}`, "sheet");
   $("modal-card").classList.add("dataset-tool");
   $("mask-floor").oninput = () => {
     const value = Number($("mask-floor").value);
@@ -3952,11 +4272,7 @@ function openMasks(shot = null) {
     catch (error) { toast(error.message); }
     finally { stop.disabled = false; }
   };
-  $("mask-stop").onclick = async () => {
-    closeModal();
-    try { await api("/api/datasets/jobs/masks/cancel", { method: "POST", body: { allow_idle: true } }); }
-    catch (error) { toast(error.message); }
-  };
+  $("mask-stop").onclick = () => stopDatasetTool("masks");
   if ($("mask-clear-all")) $("mask-clear-all").onclick = async () => {
     if (!await nestConfirm("Clear all masks", `Remove all masks from ${d.name}?`, "Clear all")) return;
     try {
@@ -3985,7 +4301,7 @@ function showClipMenu(event, shot) {
   const open = command("Open", "open");
   menu.innerHTML = isVideoShot(shot)
     ? `${open}<hr>${command("Extract Audio", "extract")}<hr>${command("Delete", "delete")}`
-    : `${open}<hr>${command("Transcribe", "transcribe")}${command("Normalize Gain", "normalize")}${command("Denoise", "denoise")}${command("Remove Music", "separate")}${command("Revert To Original", "revert", !shot.has_backup)}${command("Trim...", "trim")}${command("Auto-Split...", "split")}<hr>${command("Delete", "delete")}`;
+    : `${open}<hr>${command("Transcribe", "transcribe")}${command("Revert To Original", "revert", !shot.can_revert)}${command("Edit", "trim")}${command("Auto-Split...", "split")}<hr>${command("Delete", "delete")}`;
   placeMenu(menu, event);
   menu.onclick = async (click) => {
     const picked = click.target.closest("[data-menu]");
@@ -3999,6 +4315,7 @@ function showClipMenu(event, shot) {
         return;
       }
       if (task === "trim") { await openClipBench(shot); return; }
+      if (task === "transcribe") { openTranscribe(shot.stem); return; }
       if (task === "split") { openAutoSplit(shot.stem); return; }
       if (task === "delete") {
         const d = datasetByName(editorName);
@@ -4561,6 +4878,9 @@ async function boot() {
     captionSettings.append = !!saved.append;
     try { applyModelSettings(await api("/api/model-settings")); }
     catch (error) { /* the shelf still opens if model paths cannot be read */ }
+    const missingTrainers = [["Musubi", general.musubi_main_status], ["sd-scripts", general.sd_scripts_status]]
+      .filter(([, status]) => status === "missing").map(([name]) => name);
+    if (missingTrainers.length) setToolStatus(`${missingTrainers.join(" and ")} not found. Open Settings to link trainers or choose Auto-Download.`);
     await loadShelf();
     await restoreToolActivity();
   } catch (error) {

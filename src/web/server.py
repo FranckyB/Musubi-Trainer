@@ -13,13 +13,15 @@ import webbrowser
 import mimetypes
 import os
 import threading
+import subprocess
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from .. import app_settings
 from ..captioners import caption_image, captioner_by_id, list_captioners, unload_captioner
-from ..trainers_bootstrap import ensure_default_trainers, ensure_or_update
+from ..trainers_bootstrap import ensure_or_update, trainer_status
 from .caption_prefs import default_model, read_choices, store_choices
 from ..dataset_masks import KINDS, generate_masks, training_images
 from .model_settings import browse_directory, read_model_settings, scan_model_paths, validate_model_paths, write_model_settings
@@ -55,6 +57,21 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 PORT = 8780
 _logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=128)
+def video_thumbnail(path: str, modified: int, size: int) -> bytes:
+    from ..dataset_audio import ffmpeg_executable
+
+    result = subprocess.run(
+        [ffmpeg_executable(), "-nostdin", "-loglevel", "error", "-threads", "1", "-i", path,
+         "-frames:v", "1", "-vf", "scale=480:270:force_original_aspect_ratio=decrease",
+         "-f", "image2pipe", "-vcodec", "mjpeg", "-"],
+        capture_output=True, timeout=30, check=False,
+    )
+    if result.returncode or not result.stdout:
+        raise DatasetError(f"Video thumbnail failed: {result.stderr.decode(errors='replace')[-500:]}", 500)
+    return result.stdout
 mimetypes.add_type("audio/wav", ".wav")
 mimetypes.add_type("audio/mpeg", ".mp3")
 mimetypes.add_type("audio/flac", ".flac")
@@ -317,6 +334,13 @@ class ToolJobs:
             if not targets:
                 raise DatasetError("Nothing to put back.")
         elif task == "split":
+            split_min = float(body.get("split_min", 15))
+            split_max = float(body.get("split_max", 25))
+            silence_trim = float(body.get("silence_trim", 1))
+            discard_under = float(body.get("discard_under", 1))
+            import math
+            if not all(math.isfinite(value) for value in (split_min, split_max, silence_trim, discard_under)) or not 0 < split_min <= split_max or min(silence_trim, discard_under) < 0:
+                raise DatasetError("Check split lengths: minimum must be positive and no greater than maximum; other lengths cannot be negative.")
             targets = [path for path in audio_files(dataset) if stems is None or path.stem in stems]
             if not targets:
                 raise DatasetError("Nothing to split.")
@@ -364,6 +388,8 @@ class ToolJobs:
                         silence_trim=float(body.get("silence_trim", 1)),
                         discard_under=float(body.get("discard_under", 1)),
                         progress=progress,
+                        archive_sources=body.get("archive_sources") is True,
+                        cleanup=body.get("cleanup") is True,
                     )
                     message = f"{counts['chunks']} clips, {counts['skipped']} skipped, {counts['errors']} errors."
                     if counts["error"]:
@@ -398,6 +424,7 @@ class ToolJobs:
                         language=str(body.get("language") or "English"),
                         stems=stems,
                         progress=progress,
+                        transcribe=False,
                     )
                     message = (
                         f"Fixed {counts['fixed']}, left {counts['unchanged']} as they were, "
@@ -821,6 +848,21 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 raise DatasetError("Unknown job.", 404)
             self._json(200, app.jobs.snapshot(kind))
             return
+        if method == "GET" and len(parts) == 4 and parts[0] == "media" and parts[2] == "thumbnail":
+            from ..dataset_audio import VALID_VIDEO_EXTENSIONS
+
+            path = media_file(dataset_dir(app.datasets_root, parts[1]), parts[3])
+            if path.suffix.lower() not in VALID_VIDEO_EXTENSIONS:
+                raise DatasetError("Not a video.", 400)
+            stat = path.stat()
+            body = video_thumbnail(str(path), stat.st_mtime_ns, stat.st_size)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "private, max-age=60")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if method == "GET" and len(parts) == 3 and parts[0] == "media":
             path = media_file(dataset_dir(app.datasets_root, parts[1]), parts[2])
             self._file(path)
@@ -1007,17 +1049,44 @@ class TrainerHandler(BaseHTTPRequestHandler):
             return
         ctype = content_type or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         size = path.stat().st_size
-        self.send_response(200)
+        start, end = 0, size - 1
+        range_header = self.headers.get("Range")
+        if range_header:
+            import re
+
+            match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header)
+            if match and any(match.groups()):
+                first, last = match.groups()
+                if first:
+                    start = int(first)
+                    end = min(int(last), end) if last else end
+                else:
+                    start = max(0, size - int(last))
+            else:
+                start = size
+            if start >= size or start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+        self.send_response(206 if range_header else 200)
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(size))
+        self.send_header("Accept-Ranges", "bytes")
+        if range_header:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Content-Length", str(max(0, end - start + 1)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         with path.open("rb") as handle:
-            while True:
-                chunk = handle.read(256 * 1024)
+            handle.seek(start)
+            remaining = end - start + 1
+            while remaining > 0:
+                chunk = handle.read(min(256 * 1024, remaining))
                 if not chunk:
                     break
                 self.wfile.write(chunk)
+                remaining -= len(chunk)
 
 
 def _wave_bins(path: str) -> int:
@@ -1053,24 +1122,14 @@ def serve(datasets_root: Path, archives_root: Path, port: int = PORT) -> Trainer
     return server
 
 
-def bootstrap_trainers_on_launch() -> None:
-    """Fetch Musubi and sd-scripts when missing, same idea as desktop Auto Download."""
-    print("[Trainers] Checking Musubi and sd-scripts checkouts…", flush=True)
-    result = ensure_default_trainers(logger=lambda line: print(line, flush=True))
-    for row in result.get("results", []):
-        if not isinstance(row, dict):
-            continue
-        kind = row.get("kind", "?")
-        path = row.get("path", "")
-        message = row.get("message", "")
-        mark = "ok" if row.get("ok") else "FAIL"
-        print(f"[Trainers] [{mark}] {kind}: {message} ({path})", flush=True)
-    if not result.get("ok"):
-        print(
-            "[Trainers] Setup incomplete. Open Settings → General and use Auto Download, "
-            "or clone the repos into Trainers/ manually.",
-            flush=True,
-        )
+def warn_missing_trainers() -> None:
+    for kind, row in trainer_status().items():
+        if kind in ("musubi-main", "sd-scripts") and not row["configured"]:
+            _logger.warning(
+                "%s trainer missing at %s. Open Settings → General to link an existing folder "
+                "or choose Auto-Download. Nothing is downloaded on launch.",
+                row["label"], row["path"],
+            )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1080,15 +1139,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--skip-trainer-bootstrap",
         action="store_true",
-        help="Do not clone missing Musubi / sd-scripts checkouts on launch.",
+        help="Compatibility option; trainers are never downloaded on launch.",
     )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     datasets_root = default_datasets_root()
     archives_root = default_archives_root(datasets_root)
     datasets_root.mkdir(parents=True, exist_ok=True)
-    if not args.skip_trainer_bootstrap:
-        bootstrap_trainers_on_launch()
+    warn_missing_trainers()
     server = serve(datasets_root, archives_root, args.port)
     host, port = server.server_address[:2]
     print(f"Musubi Trainer at http://{host}:{port}/", flush=True)

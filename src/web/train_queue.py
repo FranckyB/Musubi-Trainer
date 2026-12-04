@@ -102,7 +102,7 @@ def comfy_loras_dir(comfy_path: str) -> Path:
 def comfy_job_dir(comfy_path: str, name: str) -> Path:
     if not is_valid_folder_name(name):
         raise DatasetError("Invalid job name.")
-    root = comfy_loras_dir(comfy_path).resolve()
+    root = (comfy_loras_dir(comfy_path) / "training").resolve()
     dest = (root / name).resolve()
     if dest.parent != root:
         raise DatasetError("The ComfyUI job folder must be inside the LoRA folder.")

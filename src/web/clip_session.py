@@ -15,6 +15,7 @@ from .. import dataset_audio
 from ..dataset_audio import (
     _ffmpeg,
     audio_files,
+    can_revert,
     denoise_clip,
     denoise_limit_db,
     ensure_backup,
@@ -60,6 +61,7 @@ def _view(session: dict[str, object]) -> dict[str, object]:
         "peaks": wave["peaks"],
         "dirty": bool(session["dirty"]),
         "has_backup": bool(session["has_backup"]),
+        "can_revert": bool(session["can_revert"]) or (bool(session["dirty"]) and bool(session["has_backup"])),
         "media": f"/api/clip-sessions/{session['id']}/media?v={session['revision']}",
     }
 
@@ -94,6 +96,7 @@ def open_clip_session(dataset: Path, stem: str) -> dict[str, object]:
         "working": working,
         "dirty": False,
         "has_backup": has_backup(dataset, clip),
+        "can_revert": can_revert(dataset, clip),
         "revision": 1,
     }
     with _LOCK:
@@ -128,11 +131,18 @@ def edit_clip_session(session_id: str, tool: str, start: float = 0, end: float =
             denoise_clip(working, produced, denoise_limit_db(probe))
         elif tool == "separate":
             separate_vocals(working, produced)
+        elif tool == "fix":
+            cleaned, steps = dataset_audio.clean_audio(working, working.parent, lambda: False)
+            if not steps:
+                return _view(session)
+            shutil.copy2(cleaned, produced)
         else:
             raise RuntimeError("Unknown clip tool.")
         _replace(working, produced)
     finally:
         produced.unlink(missing_ok=True)
+        for name in ("step-separate.wav", "step-denoise.wav", "step-normalize.wav"):
+            working.with_name(name).unlink(missing_ok=True)
     session["dirty"] = True
     session["revision"] = int(session["revision"]) + 1
     return _view(session)

@@ -29,6 +29,425 @@ class _Scripts(HTMLParser):
 
 
 class WebFrontendTests(unittest.TestCase):
+    def test_mask_toggle_matches_toolbar_size_and_sits_beside_masks(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        self.assertIn('.mask-toggle { width: 28px; height: 28px; flex: 0 0 28px;', html)
+        self.assertRegex(html, r'id="open-masks"[^>]*>Masks</button>\s*<button class="mask-toggle" id="show-all-masks"')
+        self.assertIn('.mask-toggle[aria-pressed="true"]', html)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify automatic mask display")
+    def test_generated_masks_show_single_target_or_entire_batch(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        refresh = html[html.index("async function refreshShotMasks("):html.index("function toolProgressMessage(")]
+        make = html[html.index("async function makeMasks("):html.index("history.replaceState(")]
+        checks = """
+const assert = require("node:assert/strict");
+let editorName = "test", requested, polled;
+const shots = [{stem:"one",file:"one.png",w:100,h:100},{stem:"two",file:"two.png",w:100,h:100}];
+const current = {name:"test",shots,images:2};
+const nodes = new Map();
+const document = {querySelector(selector) {
+  if(!nodes.has(selector)) nodes.set(selector,{});
+  return nodes.get(selector);
+}};
+const controls = {"editor-title":{}, "show-all-masks":{setAttribute(key,value){this[key]=value;}}};
+const $ = id => controls[id];
+const datasetByName = () => current;
+let available = [];
+const api = async (path,options) => {
+  if(options) { requested = options.body; return {state:"running",dataset:"test"}; }
+  return {masks:available.length,shots:shots.map(shot=>({...shot,has_mask:available.includes(shot.stem)}))};
+};
+const maskUrl = (dataset,stem) => `/mask/${stem}`;
+const mediaUrl = (dataset,file) => `/media/${file}`;
+const megapixels = () => "0.01";
+const setModalToolProcessing = () => {};
+const updateModalToolStatus = () => {};
+const pollTool = (...args) => { polled=args; };
+"""
+        checks += refresh + make + """
+(async () => {
+  await makeMasks(current,shots[0]);
+  assert.equal(requested.file,"one.png");
+  assert.deepEqual(polled[4],["one"]);
+  await refreshShotMasks("test",polled[4]);
+  assert.ok(!shots[0].show,"not displayed before its mask exists");
+  available=["one","two"];
+  await refreshShotMasks("test",polled[4]);
+  assert.equal(shots[0].show,true);
+  assert.ok(!shots[1].show,"single generation must not change other images");
+  assert.ok(nodes.get('#grid .pic[data-shot="0"] .pic-face img').src.startsWith("/mask/one?v="));
+  assert.equal(nodes.get('#grid .pic[data-shot="0"] [data-mask]').textContent,"Show picture");
+  await makeMasks(current);
+  assert.ok(!requested.file);
+  assert.deepEqual(polled[4],["one","two"]);
+  await refreshShotMasks("test",polled[4]);
+  assert.ok(shots.every(shot=>shot.show));
+  assert.equal(controls["show-all-masks"]["aria-pressed"],"true");
+  shots.forEach(shot=>{shot.show=false;});
+  await refreshShotMasks("test");
+  assert.ok(shots.every(shot=>!shot.show),"ordinary refresh preserves user display choices");
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        result = subprocess.run(["node"], input=checks, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('await refreshShotMasks(status.dataset, showMasks)', html)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify processing dismissal")
+    def test_processing_dialog_requires_successful_stop_to_close(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        helpers = html[html.index("function toolFeedbackHtml("):html.index("function pollTool(")]
+        close = html[html.index("function closeModal("):html.index("function renderSettings(")]
+        checks = """
+const assert = require("node:assert/strict");
+const card = {dataset:{},innerHTML:"dialog",querySelectorAll:()=>[],classList:{remove(){}},removeAttribute(){}};
+const feedback = {dataset:{tool:"audio",dataset:"test"},textContent:"Ready"};
+const modal = {hidden:false};
+const cancel = {disabled:false};
+const $ = id => ({"modal-card":card,"audio-status":feedback,modal,"modal-close":cancel})[id] || null;
+const esc = value => value;
+const closeNest = () => {};
+let fail = true, requests = [], errors = [];
+const api = async (path,options) => {
+  requests.push([path,options.body]);
+  if(fail) throw Error("Cannot stop");
+};
+const toast = message => errors.push(message);
+"""
+        checks += helpers + close + """
+(async () => {
+  setModalToolProcessing("audio","test",true);
+  closeModal();
+  assert.equal(modal.hidden,false,"outside click/Escape must not close");
+  assert.equal(cancel.disabled,true);
+  setModalToolProcessing("masks","test",false);
+  assert.equal(modalIsProcessing(),true);
+  await stopDatasetTool("audio");
+  assert.equal(modal.hidden,false,"failed cancellation must keep progress visible");
+  assert.deepEqual(errors,["Cannot stop"]);
+  assert.equal(feedback.textContent,"Cannot stop");
+  fail = false;
+  await stopDatasetTool("audio");
+  assert.equal(modal.hidden,true);
+  assert.equal(modalIsProcessing(),false);
+  assert.deepEqual(requests[1],["/api/datasets/jobs/audio/cancel",{allow_idle:true}]);
+  modal.hidden = false;
+  setModalToolProcessing("audio","test",true);
+  setModalToolProcessing("audio","test",false);
+  closeModal();
+  assert.equal(modal.hidden,true,"finished jobs can be dismissed normally");
+  modal.hidden = false; card.dataset.busy = "true";
+  closeModal();
+  assert.equal(modal.hidden,false,"clip editor's synchronous busy guard remains");
+})().catch(error => {console.error(error);process.exitCode=1;});
+"""
+        result = subprocess.run(["node"], input=checks, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for kind in ("audio", "captions", "masks"):
+            self.assertIn(f'setModalToolProcessing("{kind}", d.name, true)', html)
+            self.assertIn(f'setModalToolProcessing("{kind}", d.name, false)', html)
+        self.assertIn('setModalToolProcessing(kind, status.dataset, status.state === "running")', html)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify browser navigation")
+    def test_dataset_browser_back_forward_and_processing_guard(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        navigation = html[html.index('history.replaceState({ dataset: null }'):html.index("function closeImageLightbox(")]
+        open_editor = html[html.index("async function openEditor("):html.index("async function loadShelf(")]
+        checks = """
+const assert = require("node:assert/strict");
+let editorName = null, processing = false, notices = [];
+const elements = Object.fromEntries(["status-panel","view-editor","view-library","editor-title","grid"].map(id =>
+  [id,{hidden:false,classList:{add(){},remove(){}}}]));
+const $ = id => elements[id];
+const modalIsProcessing = () => processing;
+const closeModal = () => {};
+const closeImageLightbox = () => {};
+const renderCards = () => {};
+const reloadEditor = async () => {};
+const toast = text => notices.push(text);
+let pop;
+const window = {addEventListener:(type,handler) => { assert.equal(type,"popstate"); pop = handler; }};
+let stack = [{}], index = 0;
+const history = {
+  get state(){return stack[index];},
+  replaceState(state){stack[index]=state;},
+  pushState(state){stack=stack.slice(0,index+1);stack.push(state);index++;},
+  back(){if(index>0){index--;pop({state:stack[index]});}},
+  forward(){if(index+1<stack.length){index++;pop({state:stack[index]});}}
+};
+"""
+        checks += navigation + open_editor + """
+(async () => {
+  await openEditor("Audio");
+  assert.equal(editorName,"Audio");
+  assert.equal(stack.length,2);
+  history.back();
+  assert.equal(editorName,null);
+  assert.equal($("view-library").hidden,false);
+  history.forward();
+  assert.equal(editorName,"Audio");
+  assert.equal(stack.length,2);
+  processing = true;
+  history.back();
+  assert.equal(editorName,"Audio");
+  assert.equal(history.state.dataset,"Audio");
+  assert.equal(notices.length,1);
+  showLibrary();
+  assert.equal(editorName,"Audio");
+  processing = false;
+  showLibrary();
+  assert.equal(editorName,null);
+  await openEditor("Audio");
+  await openEditor("Audio");
+  assert.equal(stack.length,2,"repeated opens do not add history entries");
+})().catch(error => {console.error(error);process.exitCode=1;});
+"""
+        result = subprocess.run(["node"], input=checks, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify audio completion")
+    def test_batch_fix_audio_stays_open_for_playback_and_selected_revert(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        dialog = html[html.index("function openFixAudio("):html.index('$("open-fix-audio").onclick')]
+        poll = html[html.index("function pollTool("):html.index("async function restoreToolActivity(")]
+        run = html[html.index("async function runAudio("):html.index("function openTranscribe(")]
+        checks = """
+const assert = require("node:assert/strict");
+let elements = {}, closed = 0, completion, toolTimer, editorName = "test";
+let status = {state:"running",dataset:"test",done:0};
+const $ = id => elements[id] || null;
+const datasetByName = () => ({name:"test",shots:[]});
+const esc = value => value;
+const openModal = () => {
+  elements = Object.fromEntries(["modal-card","modal-close","audio-stop","audio-run","modal-tool-status","fix-review","fix-review-audio","fix-review-clip","fix-review-revert"].map(id =>
+    [id,{dataset:{},classList:{add(){}}}]));
+  elements["modal-tool-status"].dataset = {tool:"audio",dataset:"test"};
+  elements["fix-review-audio"].pause = () => {};
+  elements["fix-review-audio"].load = () => {};
+  elements["fix-review-audio"].removeAttribute = () => {};
+  elements["fix-review-clip"].value = "other";
+};
+const closeModal = () => { closed++; elements = {}; };
+let task, backup = true;
+const audioSelectionHtml = () => "";
+const bindAudioSelection = () => () => ["clip","other"];
+const audioBody = (value,stems) => ({task:value,stems});
+const isVideoShot = () => false;
+const mediaUrl = (dataset,file) => `/media/${dataset}/${file}`;
+const api = async (path,options) => {
+  if(path === "/api/datasets/test") return {shots:[
+    {stem:"clip",file:"clip.wav",has_backup:true,can_revert:true},
+    {stem:"other",file:backup?"other.wav":"other.mp3",has_backup:true,can_revert:backup}
+  ]};
+  if(path.endsWith("/audio") && !path.includes("/jobs/")) {
+    task = options.body;
+    return {state:"running",dataset:"test"};
+  }
+  return status;
+};
+const toolProgressMessage = () => "progress";
+const setToolStatus = () => {};
+const refreshShotCaptions = async () => {};
+const loadShelf = async () => {};
+const reloadEditor = async () => {};
+const log = () => {};
+const toast = () => {};
+const setInterval = fn => { completion = fn; return 1; };
+const clearInterval = () => {};
+"""
+        helpers = html[html.index("function toolFeedbackHtml("):html.index("function pollTool(")]
+        checks += helpers + poll + run + dialog + """
+(async () => {
+  openFixAudio();
+  await $("audio-run").onclick();
+  assert.equal($("audio-run").disabled,true);
+  assert.equal($("modal-card").dataset.processing,"true");
+  assert.equal($("modal-close").disabled,true);
+  assert.equal($("modal-tool-status").textContent,"progress");
+  assert.deepEqual(task,{task:"fix",stems:["clip","other"]});
+  await completion();
+  assert.equal(closed,0);
+  status.state = "done";
+  await completion();
+  assert.equal(closed,0);
+  assert.equal($("fix-review").hidden,false);
+  assert.ok($("fix-review-audio").src.startsWith("/media/test/other.wav?review="));
+  assert.equal($("fix-review-revert").disabled,false);
+  status.state = "running";
+  await $("fix-review-revert").onclick();
+  assert.deepEqual(task,{task:"revert",stems:["other"]});
+  assert.equal($("fix-review-revert").disabled,true);
+  backup = false; status.state = "done";
+  await completion();
+  assert.equal($("fix-review-revert").disabled,true);
+  assert.ok($("fix-review-audio").src.startsWith("/media/test/other.mp3?review="));
+  status.state = "running";
+  openFixAudio();
+  await $("audio-run").onclick();
+  openModal();
+  status.state = "done";
+  await completion();
+  assert.equal(closed,0, "must not close a replacement dialog");
+  status.state = "running";
+  openFixAudio();
+  await $("audio-run").onclick();
+  status.state = "error";
+  await completion();
+  assert.equal(closed,0, "errors must stay visible");
+  assert.equal($("audio-run").disabled,false);
+  assert.equal($("modal-card").dataset.processing,undefined);
+  assert.equal($("modal-tool-status").textContent,"progress");
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node"], input=checks, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify clip cleanup completion")
+    def test_clip_fix_saves_before_closing_and_keeps_failures_open(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        edit = html[html.index("  const edit = async (tool, label) =>"):html.index("  const at = (event) =>")]
+        checks = """
+const assert = require("node:assert/strict");
+const session = {id:"test"}, d = {name:"test"}, shot = {stem:"clip"};
+const start = 0, end = 1;
+let events = [], fail = "";
+const busy = async (label, work) => {
+  events.push("busy");
+  try { return await work(); } finally { events.push("ready"); }
+};
+const api = async path => {
+  const action = path.split("/").pop();
+  events.push(action);
+  if (action === fail) throw Error("failed");
+  return {};
+};
+const waveCache = {delete(){ events.push("invalidate"); }};
+const closeModal = () => events.push("close");
+const reloadEditor = async () => events.push("reload");
+const applySession = () => events.push("apply");
+const toast = () => events.push("error");
+const updateModalToolStatus = () => {};
+"""
+        checks += edit + """
+(async () => {
+  await edit("fix","Fixing");
+  assert.deepEqual(events,["busy","edit","commit","ready","invalidate","close","reload"]);
+  for (fail of ["edit","commit"]) {
+    events = [];
+    await edit("fix","Fixing");
+    assert.ok(!events.includes("close"));
+    assert.equal(events.at(-1),"error");
+  }
+  fail = ""; events = [];
+  await edit("trim","Trimming");
+  assert.deepEqual(events,["busy","edit","ready","apply"]);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node"], input=checks, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify popup progress")
+    def test_dataset_tools_share_scoped_progress_footers(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        for name, end, kind in [
+            ("openCaptions", "function showTextPreview", "captions"),
+            ("openMasks", '$("open-audio").onclick', "masks"),
+            ("openTranscribe", "function openAutoSplit", "audio"),
+            ("openAutoSplit", "function audioSelectionHtml", "audio"),
+            ("openVideo", "let benchToken", "audio"),
+            ("openClipBench", "function datasetNameInvalid", "clip"),
+        ]:
+            dialog = html[html.index(f"function {name}("):html.index(end)]
+            self.assertIn(f'toolFeedbackHtml("{kind}", d.name,', dialog)
+            self.assertLess(dialog.index('class="modal-actions"' if name != "openClipBench" else 'id="bench-cancel"'), dialog.index("toolFeedbackHtml("))
+        helpers = html[html.index("function toolFeedbackHtml("):html.index("function pollTool(")]
+        checks = """
+const assert = require("node:assert/strict");
+const feedback = {dataset:{tool:"captions",dataset:"test"},textContent:"Ready"};
+const $ = () => feedback;
+const esc = value => value;
+"""
+        checks += helpers + """
+updateModalToolStatus("audio","test","Wrong tool");
+updateModalToolStatus("captions","other","Wrong dataset");
+assert.equal(feedback.textContent,"Ready");
+updateModalToolStatus("captions","test","Loading caption model…");
+assert.equal(feedback.textContent,"Loading caption model…");
+const markup = toolFeedbackHtml("audio","test","Ready");
+assert.ok(markup.includes('role="status" aria-live="polite"'));
+assert.ok(markup.includes('data-tool="audio"'));
+"""
+        result = subprocess.run(["node"], input=checks, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify video fitting")
+    def test_video_preview_fits_large_landscape_and_portrait_clips(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        helper = html[html.index("function fitVideoPreview("):html.index('$("pic-lightbox-video").onloadedmetadata')]
+        checks = """
+const assert = require("node:assert/strict");
+const video = {hidden:false,videoWidth:3840,videoHeight:2160,style:{}};
+const $ = () => video;
+const window = {innerWidth:1920,innerHeight:1080};
+"""
+        checks += helper + """
+fitVideoPreview();
+assert.ok(parseFloat(video.style.width) <= 1398);
+assert.ok(parseFloat(video.style.height) < 972);
+video.videoWidth = 1080; video.videoHeight = 3840;
+fitVideoPreview();
+assert.ok(parseFloat(video.style.height) <= 970);
+assert.ok(parseFloat(video.style.width) < 1920);
+window.innerWidth = 400; window.innerHeight = 600;
+fitVideoPreview();
+assert.ok(parseFloat(video.style.width) <= 350);
+assert.ok(parseFloat(video.style.height) <= 538);
+"""
+        result = subprocess.run(["node"], input=checks, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_clip_editor_blocks_dismissal_while_busy_and_stops_playback(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        self.assertIn('if ($("modal-card").dataset.busy === "true") return;', html)
+        self.assertIn('playing.onpause = null;', html)
+        self.assertIn('card.dataset.busy = "true"', html)
+        self.assertIn('delete card.dataset.busy', html)
+
+    def test_audio_toolbar_and_split_use_shared_dialog_and_selection(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        for name in ("open-fix-audio", "open-split", "open-transcribe"):
+            self.assertIn(f'id="{name}"', html)
+        self.assertIn('$("open-transcribe").textContent = "Transcribe all"', html)
+        self.assertIn('body.archive_sources = true', html)
+        self.assertIn('bindPaintSelection(host, "[data-audio-stem]"', html)
+        self.assertIn('id="bench-fix"', html)
+        self.assertNotIn('id="bench-denoise"', html)
+        dialog = html[html.index("function openFixAudio("):html.index('$("open-fix-audio").onclick')]
+        self.assertIn('toolFeedbackHtml("audio", d.name,', dialog)
+        self.assertLess(dialog.index('class="modal-actions"'), dialog.index('toolFeedbackHtml('))
+        self.assertNotIn('openFixAudio(shot.stem)', html)
+        self.assertNotIn('command("Fix audio...", "fix")', html)
+        self.assertIn('id="fix-review-audio" controls', html)
+        self.assertIn('id="fix-review-revert"', html)
+        self.assertIn('reviewPlayer.pause();', html)
+        self.assertIn('command("Revert To Original", "revert", !shot.can_revert)', html)
+        self.assertIn('$("bench-revert").disabled = !session.can_revert;', html)
+        self.assertIn('command("Edit", "trim")', html)
+        self.assertNotIn('command("Trim...", "trim")', html)
+        self.assertIn('.tool-feedback { border-top: 1px solid var(--line);', html)
+
+    def test_audio_and_video_thumbnails_use_widescreen_frames(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src" / "web" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('.pic.clip .frame { height: auto; aspect-ratio: 16 / 9; }', html)
+        self.assertNotIn('media-thumb', html)
+        self.assertIn('width="448" height="252"', html)
+        self.assertIn('d.preview_video', html)
+        self.assertIn('videoThumbnailUrl(d.name, shot.file)', html)
+        self.assertIn('data-video-expand', html)
+        self.assertIn('id="pic-lightbox-video" controls', html)
+        self.assertIn('data-extract="${i}">Extract audio</button>', html)
+        self.assertIn('await runAudio("extract", [shot.stem]);', html)
+
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to evaluate menu dismissal")
     def test_outside_menu_dismissal_runs_before_selection_handlers(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src" / "web" / "static" / "index.html").read_text(encoding="utf-8")
@@ -126,6 +545,9 @@ assert.equal(stopped, false);
         self.assertIn('Updates sd-scripts using git pull.', html)
         self.assertIn('Downloads the musubi-tuner trainer.', html)
         self.assertIn('Downloads the sd-scripts trainer.', html)
+        self.assertIn('Musubi not found. Browse to an existing trainer and Save, or choose Auto-Download.', html)
+        self.assertIn('sd-scripts not found. Browse to an existing trainer and Save, or choose Auto-Download.', html)
+        self.assertIn('if (missingTrainers.length) setToolStatus(', html)
         self.assertNotIn('First launch clones this', html)
         self.assertIn('el.closest("label.field")?.childNodes[0]?.textContent', html)
 
@@ -159,20 +581,16 @@ assert.equal(stopped, false);
         self.assertNotIn("caption-model-hint", html)
         self.assertIn('Max tokens <span class="field-help">(How long a caption may be.)</span>', html)
         self.assertNotIn('<p class="hint">How long a caption may be.</p>', html)
-        self.assertEqual(html.count('$("modal-card").classList.add("dataset-tool");'), 2)
+        self.assertEqual(html.count('$("modal-card").classList.add("dataset-tool");'), 5)
         self.assertIn('Background weight<strong class="field-value" id="mask-floor-label">', html)
         self.assertIn('.modal.dataset-tool .field-help { color: var(--muted); font-size: 11px; font-weight: 400; }', html)
 
-    def test_caption_and_mask_dialogs_keep_status_outside_and_stop_closes(self) -> None:
+    def test_caption_and_mask_dialogs_keep_global_status_and_explicit_stop(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src" / "web" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertNotIn('id="cap-status"', html)
         self.assertNotIn('id="mask-status"', html)
         for kind, prefix in (("captions", "cap"), ("masks", "mask")):
-            start = html.index(f'$("{prefix}-stop").onclick = async () => {{')
-            handler = html[start:html.index("\n  };", start)]
-            self.assertIn("closeModal();", handler)
-            self.assertIn(f"/api/datasets/jobs/{kind}/cancel", handler)
-            self.assertIn("allow_idle: true", handler)
+            self.assertIn(f'$("{prefix}-stop").onclick = () => stopDatasetTool("{kind}")', html)
         self.assertIn('setToolStatus(activity, "running")', html)
         self.assertIn('setToolStatus(activity, "error")', html)
         self.assertIn('class="activity-bar"', html)
@@ -250,6 +668,8 @@ const api = async path => path.endsWith("captions") ? caption : {state: "idle"};
         self.assertIn('$("status-panel").classList.add("compact")', html)
         self.assertIn('$("status-panel").classList.remove("compact")', html)
         self.assertIn('.status-panel.compact .run-card { display: none; }', html)
+        self.assertIn('inset: 0 0 var(--status-panel-height, 34px)', html)
+        self.assertIn('statusPanelObserver.observe($("status-panel"))', html)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to evaluate setting help")
     def test_setting_help_covers_visible_setting_names(self) -> None:

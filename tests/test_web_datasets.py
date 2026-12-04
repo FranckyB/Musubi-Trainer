@@ -29,6 +29,7 @@ from src.web.datasets import (
     edit_captions,
     read_media,
     list_datasets,
+    media_sources,
     preview_mask,
     remove_image,
     replace_captions,
@@ -36,7 +37,7 @@ from src.web.datasets import (
     summarize,
     write_caption,
 )
-from src.web.server import App, ToolJobs, TrainerServer
+from src.web.server import App, ToolJobs, TrainerServer, warn_missing_trainers, video_thumbnail
 
 
 def _rgb(path: Path, size: tuple[int, int] = (8, 4)) -> None:
@@ -45,6 +46,32 @@ def _rgb(path: Path, size: tuple[int, int] = (8, 4)) -> None:
 
 
 class DatasetApiTests(unittest.TestCase):
+    def test_video_thumbnail_cache_reuses_frames_and_invalidates_on_change(self) -> None:
+        import subprocess
+
+        video_thumbnail.cache_clear()
+        self.addCleanup(video_thumbnail.cache_clear)
+        with patch("src.dataset_audio.ffmpeg_executable", return_value="ffmpeg"), patch(
+            "src.web.server.subprocess.run",
+            return_value=subprocess.CompletedProcess([], 0, b"jpeg", b""),
+        ) as run:
+            self.assertEqual(video_thumbnail("/mock.mp4", 1, 10), b"jpeg")
+            self.assertEqual(video_thumbnail("/mock.mp4", 1, 10), b"jpeg")
+            self.assertEqual(run.call_count, 1)
+            video_thumbnail("/mock.mp4", 2, 10)
+            self.assertEqual(run.call_count, 2)
+
+    def test_launch_trainer_check_warns_without_installing(self) -> None:
+        with patch("src.web.server.trainer_status", return_value={
+            "musubi-main": {"configured": False, "label": "Musubi", "path": "/missing"},
+            "sd-scripts": {"configured": True, "label": "sd-scripts", "path": "/linked"},
+        }), patch("src.trainers_bootstrap.clone_backend_repo") as clone:
+            with self.assertLogs("src.web.server", level="WARNING") as captured:
+                warn_missing_trainers()
+            clone.assert_not_called()
+        self.assertEqual(len(captured.output), 1)
+        self.assertIn("Auto-Download", captured.output[0])
+
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -130,6 +157,27 @@ class DatasetApiTests(unittest.TestCase):
         self.assertFalse((self.root / "Ada" / "0001-masklabel.png").exists())
         self.assertTrue((self.root / "Ada" / "masks" / "0001.png").is_file())
         self.assertIsNotNone(preview_mask(self.root / "Ada", self.root / "Ada" / "0001.png"))
+
+    def test_media_library_preview_matches_first_dataset_item(self) -> None:
+        folder = self.root / "Clips"
+        folder.mkdir()
+        (folder / "first.mp4").write_bytes(b"video")
+        (folder / "audio.wav").write_bytes(b"RIFF")
+        video = summarize(folder)
+        self.assertEqual(video["preview_video"], "")
+        self.assertEqual(video["preview"], "audio")
+        (folder / "first.mp4").unlink()
+        audio = summarize(folder)
+        self.assertEqual(audio["preview"], "audio")
+        self.assertEqual(audio["preview_video"], "")
+
+    def test_video_and_audio_items_share_alphabetical_order(self) -> None:
+        folder = self.root / "Clips"
+        folder.mkdir()
+        (folder / "musubi.kind").write_text("video", encoding="utf-8")
+        for name in ("Zebra.mp4", "Beta_audio.wav", "alpha.mp4"):
+            (folder / name).write_bytes(b"media")
+        self.assertEqual([path.name for path in media_sources(folder)], ["alpha.mp4", "Beta_audio.wav", "Zebra.mp4"])
 
     def test_delete_dataset_removes_only_selected_folder(self) -> None:
         create_dataset(self.root, "Keep")
@@ -379,6 +427,26 @@ class DatasetApiTests(unittest.TestCase):
                 self.assertTrue(response.read().startswith(b"\x89PNG"))
         with urllib.request.urlopen(base) as response:
             self.assertIn(b'<link rel="icon" type="image/png" href="/mask-toggle.png">', response.read())
+
+    def test_media_supports_ranges_and_cached_video_thumbnails(self) -> None:
+        folder = self.root / "Video"
+        folder.mkdir()
+        (folder / "clip.mp4").write_bytes(b"0123456789")
+        server = TrainerServer(("127.0.0.1", 0), App(self.root, self.archives))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_address[1]}/media/Video"
+        for spec, expected in (("bytes=2-5", b"2345"), ("bytes=-3", b"789"), ("bytes=7-", b"789")):
+            request = urllib.request.Request(base + "/clip.mp4", headers={"Range": spec})
+            with urllib.request.urlopen(request) as response:
+                self.assertEqual(response.status, 206)
+                self.assertEqual(response.read(), expected)
+        with patch("src.web.server.video_thumbnail", return_value=b"jpeg") as thumbnail:
+            with urllib.request.urlopen(base + "/thumbnail/clip.mp4") as response:
+                self.assertEqual(response.headers["Content-Type"], "image/jpeg")
+                self.assertEqual(response.read(), b"jpeg")
+            thumbnail.assert_called_once()
 
     def test_archive_and_restore(self) -> None:
         create_dataset(self.root, "NewSet")

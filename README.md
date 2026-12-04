@@ -1,7 +1,7 @@
 # Musubi-Trainer
 
 Musubi-Trainer is a launcher for dataset management and queued LoRA jobs using Musubi-Tuner / sd-scripts.
-Those trainer checkouts are not vendored in this repository; first launch clones them into `Trainers/` when missing (or you can point Settings at existing folders).
+Those trainer checkouts are not vendored in this repository; link existing folders in Settings or explicitly choose Auto-Download to install them into `Trainers/`.
 
 The app is now job-first:
 
@@ -53,6 +53,31 @@ server errors include their traceback. Routine polling requests are not logged.
 
 1. Create or import datasets under `Datasets`.
 2. Edit captions from dataset cards:
+   Audio and video previews use 16:9 frames inside the dataset editor; library thumbnails keep their original layout.
+   Audio and video clips share one case-insensitive alphabetical list, rather than being grouped by format.
+   Audio/video library cards preview the first dataset item with a video frame or an audio waveform.
+   Video thumbnails use cached still frames rather than loading every video. Click a video thumbnail
+   in the editor to open a fitted full-size viewer with playback controls; click outside to close.
+   Audio/video toolbars offer Transcribe all (language and caption overwrite), Fix audio, and Auto-split.
+   Fix audio checks for music/noise, separates music when detected, denoises as needed, then normalizes;
+   originals remain backed up and captions are unchanged. The clip editor uses the same cleanup on its
+   working copy. Individual clips use Fix audio inside Edit, not a separate clip-menu command;
+   successful cleanup saves the clip and closes the window. Failures keep it open. Other edits are
+   saved with OK. The toolbar Fix audio dialog selects clips for batch cleanup, shows progress,
+   and stays open afterward with playback and Revert for each processed clip.
+   Revert is disabled when the current clip matches the saved original, even if its backup exists.
+   Captions, Masks, Transcribe, Auto-split, Extract audio, and the clip editor use the same
+   separated status footer. The bottom activity bar and shared logs remain available too.
+   While dataset tools are processing, outside-click and Escape cannot dismiss their dialogs;
+   use Stop to request cancellation and close. Failed cancellation keeps the dialog open.
+   The browser/mouse Back button returns from a dataset to the home page, and Forward reopens it.
+   Navigation is blocked while a processing dialog is active until you stop the tool.
+   Short clips are padded for separator inference and trimmed back to their original duration.
+   The clip editor cannot be dismissed while processing; closing it stops playback.
+   Auto-split starts with clip selection, supports optional cleanup, and moves successful sources to
+   `processed/` and short pieces to the same folder, with captions, outside training.
+   Clips with no usable output or cancelled/failed processing stay in place. Extract audio writes WAV
+   files in the dataset and moves source videos and their captions directly into `processed/`.
    - Double-click a dataset card to open the caption editor.
    - Right-click a dataset card and choose `Edit Dataset`.
 3. Caption text is auto-saved to matching `.txt` files (created automatically when missing).
@@ -64,6 +89,9 @@ server errors include their traceback. Routine polling requests are not logged.
    selected for moving outside training. Click or drag to adjust copies; Select all/none is below the list.
    Right-click an image to create or clear its mask. The Masks tool can generate masks for the
    dataset or clear all masks after confirmation. Single-image generation replaces its existing mask.
+   Generated masks appear automatically: only the selected image for single-image generation,
+   or all available masks during batch generation.
+   The mask visibility toggle sits beside Masks and matches the toolbar button height.
    The Caption and Masks dialogs omit the activity log; Stop requests cancellation and closes the
    dialog. A shared bottom status panel shows full training status on the front page and compact
    activity in datasets, even after dialogs close. Show logs expands the combined application and
@@ -169,7 +197,7 @@ Expected workspace layout under this repo:
 
 - Python 3.11 required on Windows (`Setup.bat`); Python 3.12 on Linux (`Setup.sh`)
 - Unified dependencies from `requirements.txt` (Trainer + Tuner helpers)
-- Kohya trainer checkouts under `Trainers/` (created automatically on first launch when missing):
+- Kohya trainer checkouts under `Trainers/` (installed only when you choose Auto-Download):
   - `Trainers/musubi-main` → [kohya-ss/musubi-tuner](https://github.com/kohya-ss/musubi-tuner)
   - `Trainers/sd-scripts` → [kohya-ss/sd-scripts](https://github.com/kohya-ss/sd-scripts)
 
@@ -222,11 +250,11 @@ On Linux:
 ## First-Time Setup
 
 1. Run `Setup.bat` / `Setup.sh`, then `Launch.bat` / `Launch.sh`.
-2. On first launch the web UI clones missing trainer checkouts into `Trainers/musubi-main` and `Trainers/sd-scripts` (same Auto Download flow the desktop Settings page used). Progress prints in the launch console.
+2. Missing trainers are reported without downloading anything. Open Settings → General to Browse to existing trainer folders and Save, or choose Auto-Download to clone into `Trainers/musubi-main` and `Trainers/sd-scripts`.
 3. Open Settings → Models and download or point at the model files you need (for example Klein Model / VAE / Text Encoder).
 4. Save Settings.
 
-If a checkout is still missing later, Settings → General shows **Auto Download** for that trainer (and **Update** once it is present). Use `--skip-trainer-bootstrap` on `python -m src.web` only when you intentionally want to skip the automatic clone.
+Settings → General shows **Auto-Download** for missing trainers and **Update** once linked or installed. The legacy `--skip-trainer-bootstrap` option remains accepted for compatibility; launch never downloads trainers.
 
 For MiniMax H3 specifically, you must set all four MiniMax paths in Settings:
 
@@ -292,7 +320,7 @@ Select one or more jobs in the queue and choose **EMA Merge Selected**. Jobs nee
 **Send to Comfy** on the queue toolbar sends all `.safetensors` LoRA files from selected jobs'
 output folders, including checkpoints and earlier merges. Choose **Copy** to retain originals or
 **Move** to remove them from job output (which also removes them from subsequent EMA/resume use).
-Both this tool and EMA's Send to Comfy option use `loras/<job name>/` under the configured ComfyUI
+Both this tool and EMA's Send to Comfy option use `loras/training/<job name>/` under the configured ComfyUI
 models folder. Existing destination files are not overwritten; running jobs cannot be transferred.
 
 **Reset Jobs** (before Delete jobs) confirms before clearing selected jobs' LoRAs, checkpoints,

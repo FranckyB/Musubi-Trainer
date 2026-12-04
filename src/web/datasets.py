@@ -24,7 +24,7 @@ from ..dataset_masks import (
     mask_path_for,
     training_images,
 )
-from ..dataset_audio import audio_files, discard_backup, has_backup, video_files
+from ..dataset_audio import audio_files, can_revert, discard_backup, has_backup, video_files
 from ..launcher_shared import (
     DATASET_NAME_PATTERN,
     JOB_SETTINGS_FILE_NAME,
@@ -181,9 +181,9 @@ def write_media(dataset: Path, media: str) -> str:
 def media_sources(dataset: Path) -> list[Path]:
     kind = read_media(dataset)
     if kind == "audio":
-        return audio_files(dataset)
+        return sorted(audio_files(dataset), key=lambda path: (path.name.casefold(), path.name))
     if kind == "video":
-        return video_files(dataset) + audio_files(dataset)
+        return sorted(video_files(dataset) + audio_files(dataset), key=lambda path: (path.name.casefold(), path.name))
     return training_images(dataset)
 
 
@@ -198,7 +198,10 @@ def summarize(dataset: Path) -> dict[str, object]:
     thumb = ""
     if media == "image" and images:
         thumb = f"/media/{quote(dataset.name)}/{quote(images[0].name)}"
-    wave = clips[0].stem if media == "audio" and clips else ""
+    sources = media_sources(dataset) if media != "image" else []
+    first = sources[0] if sources else None
+    wave = first.stem if first in clips else ""
+    preview_video = f"/media/{quote(dataset.name)}/{quote(first.name)}" if first in videos else ""
     return {
         "name": dataset.name,
         "media": media,
@@ -210,6 +213,7 @@ def summarize(dataset: Path) -> dict[str, object]:
         "preview_masks": preview,
         "thumb": thumb,
         "preview": wave,
+        "preview_video": preview_video,
     }
 
 
@@ -242,6 +246,7 @@ def _media_record(dataset: Path, item: Path) -> dict[str, object]:
         "file": item.name,
         "caption": _caption_text(item),
         "has_backup": has_backup(dataset, item),
+        "can_revert": can_revert(dataset, item),
         "playable": item.suffix.lower() in {".wav", ".mp3", ".ogg", ".flac", ".m4a", ".mp4", ".webm", ".mov"},
     }
 

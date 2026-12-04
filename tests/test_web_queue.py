@@ -364,7 +364,7 @@ class QueueActionTests(unittest.TestCase):
         self.assertEqual([Path(path).name for path in paths], expected)
         self.assertIn("--no_sort", command)
         self.assertEqual(command[command.index("--sigma_rel") + 1], "0.25")
-        self.assertTrue((comfy / "loras" / "AdaRun" / result["file"]).is_file())
+        self.assertTrue((comfy / "loras" / "training" / "AdaRun" / result["file"]).is_file())
         self.assertEqual(Path(command[command.index("--output_file") + 1]).name, result["file"])
 
     def test_merge_reports_missing_trainer_and_missing_output(self) -> None:
@@ -393,7 +393,7 @@ class QueueActionTests(unittest.TestCase):
         (output / "training.json").write_text("{}")
         comfy = Path(self._tmp.name) / "Comfy" / "models"
         result = self.queue.send_to_comfy("AdaRun", "copy", str(comfy))
-        dest = comfy / "loras" / "AdaRun"
+        dest = comfy / "loras" / "training" / "AdaRun"
         self.assertEqual(Path(result["destination"]), dest)
         self.assertCountEqual(result["files"], filenames)
         for filename in filenames:
@@ -446,7 +446,7 @@ class QueueActionTests(unittest.TestCase):
         with mock.patch("src.web.server.read_model_settings", return_value={"comfy_path": str(comfy)}):
             with urllib.request.urlopen(request) as response:
                 self.assertEqual(json.load(response)["files"], ["AdaRun.safetensors"])
-        self.assertEqual((comfy / "loras" / "AdaRun" / "AdaRun.safetensors").read_bytes(), b"final")
+        self.assertEqual((comfy / "loras" / "training" / "AdaRun" / "AdaRun.safetensors").read_bytes(), b"final")
 
     def test_merge_passes_all_desktop_profile_arguments_unchanged(self) -> None:
         from unittest import mock

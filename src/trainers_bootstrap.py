@@ -1,8 +1,8 @@
 """Clone and refresh Kohya trainer checkouts under ``Trainers/``.
 
 Desktop Settings had Auto Download / Update for Musubi Main and sd-scripts.
-The browser path uses the same clone/pull helpers so first launch can fetch
-missing checkouts without a manual git step.
+The browser path uses the same clone/pull helpers when the user explicitly
+chooses Auto-Download or Update in Settings.
 """
 from __future__ import annotations
 

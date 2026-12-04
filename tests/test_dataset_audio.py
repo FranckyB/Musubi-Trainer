@@ -18,6 +18,7 @@ from src.dataset_audio import (
     denoise_limit_db,
     fix_dataset,
     has_backup,
+    can_revert,
     phrase_segments,
     plan_for,
     probe_audio,
@@ -63,6 +64,83 @@ class PlanTests(unittest.TestCase):
 
 
 class RevertTests(unittest.TestCase):
+    def test_short_roformer_input_is_padded_then_output_trimmed(self) -> None:
+        import types
+        import soundfile as sf
+        import numpy as np
+
+        source = self.dataset / "short.wav"
+        sf.write(source, np.zeros(193158), 44100)
+        dest = self.dataset / "clean.wav"
+        config = types.SimpleNamespace(audio=types.SimpleNamespace(hop_length=512, sample_rate=44100),
+                                       inference=types.SimpleNamespace(dim_t=690))
+        runner = types.SimpleNamespace(is_roformer=True, override_model_segment_size=False, model_data_cfgdict=config)
+        def separate(path):
+            self.assertGreaterEqual(sf.info(path).frames, 352768)
+            output = Path(path).parent / "dry.wav"
+            shutil.copy2(path, output)
+            return [str(output)]
+        fake = mock.Mock(model_instance=runner)
+        fake.separate.side_effect = separate
+        module = types.ModuleType("audio_separator.separator")
+        module.Separator = mock.Mock(return_value=fake)
+        with mock.patch.dict(sys.modules, {"audio_separator.separator": module}):
+            dataset_audio.denoise_clip(source, dest, 12)
+        self.assertAlmostEqual(sf.info(dest).duration, sf.info(source).duration, places=4)
+
+    def test_extract_wav_specifies_muxer_for_partial_filename(self) -> None:
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg is not installed")
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "video audio [1].mkv"
+            dest = Path(folder) / "extracted.wav"
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                            "sine=frequency=440:duration=0.2", str(source)], check=True, capture_output=True)
+            dataset_audio.extract_wav(source, dest)
+            self.assertEqual(dest.read_bytes()[:4], b"RIFF")
+            self.assertFalse(dest.with_name(dest.name + ".partial").exists())
+
+    def test_split_moves_sources_and_short_pieces_with_captions(self) -> None:
+        source = self.dataset / "take.wav"
+        source.write_bytes(b"ORIGINAL")
+        source.with_suffix(".txt").write_text("original caption", encoding="utf-8")
+        def ffmpeg(arguments):
+            Path(arguments[-1]).write_bytes(b"CHUNK")
+        with mock.patch("src.dataset_audio._word_rows", return_value=[]), \
+             mock.patch("src.dataset_audio.phrase_segments", return_value=[(0, 5, "long"), (5, 5.5, "short")]), \
+             mock.patch("src.dataset_audio._ffmpeg", side_effect=ffmpeg):
+            result = dataset_audio.split_dataset(self.dataset, lambda line: None, lambda: False, archive_sources=True)
+        self.assertEqual(result["chunks"], 1)
+        self.assertEqual(result["errors"], 0)
+        self.assertFalse(source.exists())
+        self.assertTrue((self.dataset / "take_chunk_001.wav").exists())
+        self.assertEqual((self.dataset / "processed/take.txt").read_text(), "original caption")
+        self.assertEqual((self.dataset / "processed/take_chunk_002.txt").read_text(), "short")
+
+    def test_extract_moves_source_and_caption_to_processed(self) -> None:
+        video = self.dataset / "source.mp4"
+        video.write_bytes(b"video")
+        video.with_suffix(".txt").write_text("caption", encoding="utf-8")
+        def extract(source, dest):
+            dest.write_bytes(b"audio")
+        with mock.patch("src.dataset_audio.extract_wav", side_effect=extract):
+            result = apply_tool(self.dataset, lambda line: None, lambda: False, tool="extract")
+        self.assertEqual(result["errors"], 0)
+        self.assertFalse(video.exists())
+        self.assertEqual((self.dataset / "processed/source.mp4").read_bytes(), b"video")
+        self.assertEqual((self.dataset / "processed/source.txt").read_text(), "caption")
+        self.assertEqual((self.dataset / "source_audio.txt").read_text(), "caption")
+        self.assertTrue((self.dataset / "source_audio.wav").exists())
+
+    def test_fix_audio_can_leave_captions_unchanged(self) -> None:
+        clip = self.dataset / "clean.wav"
+        clip.write_bytes(b"audio")
+        with mock.patch("src.dataset_audio.probe_audio", return_value=_probe()), \
+             mock.patch("src.dataset_audio.transcribe_clip") as transcribe:
+            result = fix_dataset(self.dataset, lambda line: None, lambda: False, transcribe=False)
+        transcribe.assert_not_called()
+        self.assertEqual(result["errors"], 0)
+
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -115,6 +193,21 @@ class RevertTests(unittest.TestCase):
         self.assertTrue(has_backup(self.dataset, clip))
         revert_dataset(self.dataset, lambda _line: None, lambda: False)
         self.assertEqual(clip.read_bytes(), b"ORIGINAL")
+
+    def test_revert_requires_different_bytes_not_just_a_backup(self) -> None:
+        clip = self.dataset / "take.wav"
+        clip.write_bytes(b"ORIGINAL")
+        self.assertFalse(can_revert(self.dataset, clip))
+        dataset_audio.ensure_backup(self.dataset, clip)
+        self.assertTrue(has_backup(self.dataset, clip))
+        self.assertFalse(can_revert(self.dataset, clip))
+        clip.write_bytes(b"MODIFIED")
+        self.assertTrue(can_revert(self.dataset, clip))
+        revert_clip(self.dataset, clip)
+        self.assertTrue(has_backup(self.dataset, clip))
+        self.assertFalse(can_revert(self.dataset, clip))
+        clip.write_bytes(b"longer modified audio")
+        self.assertTrue(can_revert(self.dataset, clip))
 
     def test_a_failed_step_leaves_the_file_untouched(self) -> None:
         clip = self.dataset / "take.wav"

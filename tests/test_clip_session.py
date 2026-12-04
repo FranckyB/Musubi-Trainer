@@ -86,6 +86,22 @@ class ClipSessionTests(unittest.TestCase):
         self.assertNotEqual(working.read_bytes(), before)
         self.assertTrue(working.read_bytes().endswith(b"norm"))
 
+    def test_fix_uses_shared_cleanup_without_changing_dataset_until_commit(self) -> None:
+        opened = open_clip_session(self.dataset, "take")
+        self.session_id = str(opened["id"])
+        original = (self.dataset / "take.wav").read_bytes()
+        def clean(source, folder, stop):
+            produced = folder / "step-normalize.wav"
+            produced.write_bytes(source.read_bytes() + b"fixed")
+            return produced, ["normalize"]
+        with mock.patch("src.web.clip_session.dataset_audio.clean_audio", side_effect=clean):
+            result = edit_clip_session(self.session_id, "fix")
+        self.assertTrue(result["dirty"])
+        self.assertEqual((self.dataset / "take.wav").read_bytes(), original)
+        folder = self.root / "Temp/clip_sessions" / self.session_id
+        self.assertFalse((folder / "step-normalize.wav").exists())
+        self.assertTrue((folder / "working.wav").read_bytes().endswith(b"fixed"))
+
 
 if __name__ == "__main__":
     unittest.main()

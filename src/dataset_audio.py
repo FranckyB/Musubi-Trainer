@@ -189,6 +189,24 @@ def has_backup(dataset: Path, clip: Path) -> bool:
     return _original_file(folder, manifest).is_file()
 
 
+def can_revert(dataset: Path, clip: Path) -> bool:
+    found = _record_for(dataset, clip)
+    if not found or not clip.is_file():
+        return False
+    original = _original_file(*found)
+    if not original.is_file():
+        return False
+    if clip.stat().st_size != original.stat().st_size:
+        return True
+    with clip.open("rb") as current, original.open("rb") as saved:
+        while True:
+            chunk = current.read(1024 * 1024)
+            if chunk != saved.read(1024 * 1024):
+                return True
+            if not chunk:
+                return False
+
+
 def discard_backup(dataset: Path, clip: Path) -> None:
     found = _record_for(dataset, clip)
     if found:
@@ -411,11 +429,14 @@ def probe_audio(path: Path) -> dict[str, object]:
 def extract_wav(video: Path, dest: Path) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     temporary = dest.with_name(dest.name + ".partial")
-    _ffmpeg([
-        "-loglevel", "error", "-i", str(video),
-        "-vn", "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", str(temporary),
-    ])
-    os.replace(temporary, dest)
+    try:
+        _ffmpeg([
+            "-loglevel", "error", "-i", str(video),
+            "-vn", "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", "-f", "wav", str(temporary),
+        ])
+        os.replace(temporary, dest)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _separate_stem(source: Path, dest: Path, model: str, stem: str) -> None:
@@ -439,20 +460,39 @@ def _separate_stem(source: Path, dest: Path, model: str, stem: str) -> None:
             sample_rate=44100,
         )
         separator.load_model(model_filename=model)
+        separation_source = source
+        original_duration = None
+        runner = separator.model_instance
+        if getattr(runner, "is_roformer", False):
+            import soundfile as sf
+
+            info = sf.info(str(source))
+            config = runner.model_data_cfgdict
+            segment = runner.segment_size if runner.override_model_segment_size else config.inference.dim_t
+            minimum_duration = config.audio.hop_length * (segment - 1) / config.audio.sample_rate
+            if info.duration < minimum_duration:
+                original_duration = info.duration
+                separation_source = work / "padded-input.wav"
+                _ffmpeg([
+                    "-loglevel", "error", "-i", str(source), "-af",
+                    f"apad,atrim=duration={minimum_duration + 0.01:.9f}",
+                    "-ar", str(config.audio.sample_rate), "-c:a", "pcm_s16le", str(separation_source),
+                ])
         produced: list[Path] = []
-        for item in separator.separate(str(source)) or []:
+        for item in separator.separate(str(separation_source)) or []:
             path = Path(str(item))
             if not path.is_file():
                 path = work / str(item)
             if path.is_file():
                 produced.append(path)
         if not produced:
-            produced = [path for path in work.rglob("*.wav") if path.is_file()]
+            produced = [path for path in work.rglob("*.wav") if path.is_file() and path != separation_source]
         matches = [path for path in produced if stem.lower() in path.name.lower()]
         chosen = matches[-1] if matches else (produced[-1] if produced else None)
         if chosen is None:
             raise RuntimeError(f"No {stem} file was written for {source.name}.")
-        _ffmpeg(["-loglevel", "error", "-i", str(chosen), "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", str(dest)])
+        trim = ["-t", f"{original_duration:.9f}"] if original_duration is not None else []
+        _ffmpeg(["-loglevel", "error", "-i", str(chosen), *trim, "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", str(dest)])
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -589,40 +629,35 @@ def _repair(dataset: Path, clip: Path, stop: Stop) -> tuple[Path, list[str]]:
     folder, manifest = ensure_backup(dataset, clip)
     original = _original_file(folder, manifest)
     current = original if original.is_file() else clip
-    done: list[str] = []
     try:
-        probe = probe_audio(current)
-        if "separate" in plan_for(probe):
-            if stop():
-                return clip, []
-            step = folder / "step-separate.wav"
-            separate_vocals(current, step)
-            current = step
-            done.append("remove music")
-            probe = probe_audio(current)
-        if _needs_denoise(probe):
-            if stop():
-                return clip, []
-            step = folder / "step-denoise.wav"
-            denoise_clip(current, step, denoise_limit_db(probe))
-            current = step
-            done.append("denoise")
-            probe = probe_audio(current)
-        if _needs_normalize(probe):
-            if stop():
-                return clip, []
-            step = folder / "step-normalize.wav"
-            normalize_clip(current, step, probe)
-            current = step
-            done.append("normalize")
-        if stop():
-            return clip, []
-        if done:
+        current, done = clean_audio(current, folder, stop)
+        if done and not stop():
             return publish(dataset, clip, current), done
-        return clip, done
+        return clip, []
     finally:
         for name in ("step-separate.wav", "step-denoise.wav", "step-normalize.wav"):
             (folder / name).unlink(missing_ok=True)
+
+
+def clean_audio(current: Path, folder: Path, stop: Stop) -> tuple[Path, list[str]]:
+    done: list[str] = []
+    probe = probe_audio(current)
+    for tool in ("separate", "denoise", "normalize"):
+        if tool in plan_for(probe):
+            if stop():
+                return current, []
+            step = folder / f"step-{tool}.wav"
+            if tool == "separate":
+                separate_vocals(current, step)
+            elif tool == "denoise":
+                denoise_clip(current, step, denoise_limit_db(probe))
+            else:
+                normalize_clip(current, step, probe)
+            current = step
+            done.append("remove music" if tool == "separate" else tool)
+            if tool != "normalize":
+                probe = probe_audio(current)
+    return current, done
 
 
 def phrase_segments(
@@ -704,6 +739,22 @@ def _word_rows(path: Path, language: str) -> list[dict[str, object]]:
     return rows
 
 
+def archive_processed_clip(dataset: Path, clip: Path) -> None:
+    folder = dataset / "processed"
+    folder.mkdir(parents=True, exist_ok=True)
+    if folder.resolve().parent != dataset.resolve():
+        raise RuntimeError("Processed folder must stay inside the dataset.")
+    target = folder / clip.name
+    number = 1
+    while target.exists() or target.with_suffix(".txt").exists():
+        target = folder / f"{clip.stem}_{number}{clip.suffix}"
+        number += 1
+    caption = clip.with_suffix(".txt")
+    shutil.move(str(clip), str(target))
+    if caption.is_file():
+        shutil.move(str(caption), str(target.with_suffix(".txt")))
+
+
 def split_dataset(
     dataset: Path,
     log: Log,
@@ -716,7 +767,11 @@ def split_dataset(
     silence_trim: float = 1,
     discard_under: float = 1,
     progress: Progress | None = None,
+    archive_sources: bool = False,
+    cleanup: bool = False,
 ) -> dict[str, object]:
+    if not 0 < split_min <= split_max or silence_trim < 0 or discard_under < 0:
+        raise RuntimeError("Use positive minimum/maximum lengths, with minimum no greater than maximum.")
     targets = [path for path in audio_files(dataset) if _wanted(path, stems)]
     if not targets:
         raise RuntimeError("Nothing to split.")
@@ -732,12 +787,17 @@ def split_dataset(
             break
         line = ""
         try:
+            if cleanup:
+                clip, _steps = _repair(dataset, clip, stop)
+                if stop():
+                    stopped = True
+                    break
             segments = phrase_segments(
                 _word_rows(clip, language),
                 min_duration=split_min,
                 max_duration=split_max,
                 silence_trim=silence_trim,
-                discard_under=discard_under,
+                discard_under=0 if archive_sources else discard_under,
             )
             if not segments:
                 skipped += 1
@@ -745,14 +805,15 @@ def split_dataset(
             else:
                 made = 0
                 number = 1
+                rejected = []
                 for start, end, text in segments:
                     if stop():
                         stopped = True
                         break
-                    if (end - start) < 0.35 or not text:
+                    if (end - start) <= 0 or not text or (not archive_sources and end - start < 0.35):
                         continue
                     target = clip.with_name(f"{clip.stem}_chunk_{number:03d}.wav")
-                    while target.exists():
+                    while target.exists() or target.with_suffix(".txt").exists():
                         number += 1
                         target = clip.with_name(f"{clip.stem}_chunk_{number:03d}.wav")
                     _ffmpeg([
@@ -760,9 +821,16 @@ def split_dataset(
                         "-i", str(clip), "-vn", "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", str(target),
                     ])
                     target.with_suffix(".txt").write_text(text, encoding="utf-8")
-                    made += 1
-                    created += 1
+                    if archive_sources and end - start < max(0.35, discard_under):
+                        rejected.append(target)
+                    else:
+                        made += 1
+                        created += 1
                     number += 1
+                for target in rejected:
+                    archive_processed_clip(dataset, target)
+                if archive_sources and made and not stopped:
+                    archive_processed_clip(dataset, clip)
                 line = f"{clip.name}: {made} clips." if made else f"{clip.name}: no phrases to split."
                 if not made:
                     skipped += 1
@@ -854,6 +922,7 @@ def apply_tool(
                 written = dest.with_suffix(".txt")
                 if caption.is_file() and not written.is_file():
                     written.write_text(caption.read_text(encoding="utf-8"), encoding="utf-8")
+                archive_processed_clip(dataset, clip)
                 line = f"{clip.name}: {dest.name}"
                 changed += 1
             else:
@@ -906,7 +975,7 @@ def trim_clip(dataset: Path, clip: Path, start: float, end: float) -> str:
     return published.name
 
 
-def fix_one(dataset: Path, item: Path, language: str, stop: Stop) -> dict[str, object]:
+def fix_one(dataset: Path, item: Path, language: str, stop: Stop, *, transcribe: bool = True) -> dict[str, object]:
     steps: list[str] = []
     clip = item
     if item.suffix.lower() in VALID_VIDEO_EXTENSIONS:
@@ -925,7 +994,7 @@ def fix_one(dataset: Path, item: Path, language: str, stop: Stop) -> dict[str, o
     if stop() and not repaired:
         return {"changed": False, "transcribed": False, "stopped": True, "line": f"Stopped before {item.name}."}
     transcribed = False
-    if not stop() and _caption_empty(published):
+    if transcribe and not stop() and _caption_empty(published):
         transcribe_clip(published, language)
         transcribed = True
         steps.append("caption")
@@ -986,13 +1055,14 @@ def fix_dataset(
     language: str = "English",
     stems: set[str] | None = None,
     progress: Progress | None = None,
+    transcribe: bool = True,
 ) -> dict[str, object]:
     targets = fix_targets(dataset, stems)
     if not targets:
         raise RuntimeError("Nothing to fix.")
 
     def worker(item: Path) -> dict[str, object]:
-        return fix_one(dataset, item, language, stop)
+        return fix_one(dataset, item, language, stop, transcribe=transcribe)
 
     return _tally(dataset, targets, worker, log, stop, progress)
 
