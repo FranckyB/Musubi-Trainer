@@ -56,7 +56,7 @@
   .create-job { margin: 0 14px 10px; height: 34px; border: 0; border-radius: 3px; background: var(--blue); color: white; font-weight: 600; }
   .create-job:hover { background: var(--blue-2); }
   .queue { flex: 0 0 46%; display: flex; flex-direction: column; min-height: 180px; background: var(--bg-deep); border-top: 1px solid var(--line); }
-  .queue-tools { display: flex; gap: 8px; align-items: center; padding: 8px 14px; }
+  .queue-tools { display: flex; gap: 8px; align-items: center; padding: 8px 14px; flex-wrap: wrap; }
   .queue-tools .start { margin-left: auto; background: var(--green); color: white; border: 0; height: 28px; padding: 0 16px; border-radius: 4px; font-weight: 600; }
   .queue-tools .start.running { background: #8a4b32; }
   table { width: 100%; border-collapse: collapse; }
@@ -65,9 +65,23 @@
   .status.queued { color: #d6ba74; }
   .status.running { color: #8fceff; }
   .status.done { color: #8dcea2; }
+  .status.paused { color: #9aa1ab; }
   .queue-grip { flex: 0 0 7px; height: 7px; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: ns-resize; }
   .queue-grip:hover, .queue-grip.dragging { background: #2a4a72; }
   .queue-list { flex: 1 1 auto; min-height: 72px; overflow: auto; }
+  .queue-head { display: grid; grid-template-columns: 28px 28px 44px minmax(120px, 1.2fr) minmax(120px, 1fr) 88px 120px; gap: 8px; align-items: center; padding: 4px 14px; color: var(--muted); font-size: 12px; border-bottom: 1px solid #262a30; }
+  .queue-row { display: grid; grid-template-columns: 28px 28px 44px minmax(120px, 1.2fr) minmax(120px, 1fr) 88px 120px; gap: 8px; align-items: center; padding: 6px 14px; border-bottom: 1px solid #262a30; background: transparent; }
+  .queue-row.selected { background: #1a2a40; }
+  .queue-row.drag-over { background: #24344a; }
+  .queue-row.dragging { opacity: 0.55; }
+  .queue-drag { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: 0; color: var(--muted); cursor: grab; font-size: 16px; line-height: 1; padding: 0; }
+  .queue-drag:active { cursor: grabbing; }
+  .queue-thumb { width: 36px; height: 36px; background: #101216; border: 1px solid #2e343c; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  .queue-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .queue-thumb .blank { width: 100%; height: 100%; background: #2a2e34; }
+  .queue-row .row-actions { justify-content: flex-end; flex-wrap: wrap; }
+  .queue-row .del { color: #d98a8a; background: transparent; border: 0; height: 28px; width: 28px; padding: 0; }
+  .queue-row .del:hover { color: #ffb0b0; background: #3a2a2a; }
   .log { flex: 0 0 64px; min-height: 0; overflow: auto; margin: 0; padding: 6px 14px 10px; color: #b7c0c8; font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; }
   .editor-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); background: #20242a; position: sticky; top: 0; z-index: 2; }
   .tool-status { color: var(--muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -208,10 +222,26 @@
   .preset-line { color: var(--text); font-size: 13px; margin: 4px 0 0; }
   .banner { margin: 8px 0 0; padding: 8px 10px; background: #1c2836; border: 1px solid #2d4a6d; border-radius: 4px; color: #c5d8ee; }
   .banner.warn { background: #2a261c; border-color: #5c5130; color: #e6d7a8; }
-  .dset-row { display: grid; grid-template-columns: 1fr auto 88px auto; gap: 8px; align-items: center; padding: 4px 0; }
+  .dset-row { display: grid; grid-template-columns: 36px 1fr auto 88px auto; gap: 8px; align-items: center; padding: 4px 0; }
+  .dset-row .dset-thumb { width: 32px; height: 32px; background: #101216; border: 1px solid #2e343c; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  .dset-row .dset-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .dset-row .dset-thumb .blank { width: 100%; height: 100%; background: #2a2e34; }
+  .dset-add { position: relative; flex: 1; }
+  .dset-add-btn { width: 100%; height: 34px; display: flex; align-items: center; gap: 8px; text-align: left; background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; }
+  .dset-add-btn img, .dset-add-menu img { width: 24px; height: 24px; object-fit: cover; border-radius: 2px; background: #101216; flex: 0 0 auto; }
+  .dset-add-btn .blank, .dset-add-menu .blank { width: 24px; height: 24px; background: #2a2e34; border-radius: 2px; flex: 0 0 auto; }
+  .dset-add-menu { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 3; max-height: 220px; overflow: auto; background: #171a1f; border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow); }
+  .dset-add-menu button { display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; background: transparent; border: 0; border-bottom: 1px solid #2a2e34; padding: 6px 8px; color: inherit; }
+  .dset-add-menu button:hover, .dset-add-menu button.on { background: #24344a; }
   .preset-actions { display: flex; gap: 8px; align-items: center; }
   .preset-actions input { flex: 1; background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; height: 28px; padding: 0 8px; }
   .dset-row .field input { width: 100%; }
+  .job-menu { position: fixed; z-index: 9; min-width: 220px; background: #e8eaed; border: 1px solid #b8bec7; box-shadow: var(--shadow); padding: 4px 0; color: #111; }
+  .job-menu[hidden] { display: none; }
+  .job-menu button { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 0; padding: 6px 16px; color: #111; }
+  .job-menu button:hover:not(:disabled) { background: #c8d6ea; }
+  .job-menu button:disabled { color: #888; }
+  .job-menu hr { border: 0; border-top: 1px solid #b8bec7; margin: 4px 0; }
   .run-card { margin: 0 14px 8px; padding: 10px 12px; background: #1c2026; border: 1px solid var(--line); border-radius: 8px; }
   .run-head { display: flex; align-items: baseline; gap: 10px; }
   .run-head strong { font-size: 13px; }
@@ -263,15 +293,17 @@
       <div class="section-label">Queue</div>
       <div class="queue-tools">
         <button class="icon-btn" id="queue-refresh" type="button" title="Refresh queue">↻</button>
+        <button class="tool-btn" id="queue-select-all" type="button">Select all</button>
+        <button class="tool-btn" id="queue-hold-selected" type="button">Disable selected</button>
         <button class="tool-btn" id="archive-jobs" type="button">Archive jobs</button>
         <button class="tool-btn" id="restore-jobs" type="button">Restore jobs</button>
+        <button class="tool-btn" id="queue-delete-selected" type="button">Delete jobs</button>
+        <button class="tool-btn" id="ema-merge-selected" type="button">EMA Merge Selected</button>
         <button class="start" id="start" type="button">Start</button>
       </div>
       <div class="queue-list">
-        <table>
-          <thead><tr><th>LoRA name</th><th>Source dataset</th><th>Model</th><th>Masks</th><th>Status</th><th></th></tr></thead>
-          <tbody id="queue-body"></tbody>
-        </table>
+        <div class="queue-head"><span></span><span></span><span></span><span>LoRA Name</span><span>Source Dataset</span><span>Status</span><span></span></div>
+        <div id="queue-body"></div>
       </div>
       <div class="run-card" id="run-card">
         <div class="run-head"><strong id="run-name">No run yet</strong><span class="hint" id="run-note">Step, loss, speed, and time left show here while a job trains.</span></div>
@@ -307,6 +339,7 @@
 <div class="modal-back" id="modal" hidden><div class="modal" id="modal-card" role="dialog" aria-modal="true"></div></div>
 <div class="modal-back" id="picker" hidden><div class="modal sheet" id="picker-card" role="dialog" aria-modal="true"></div></div>
 <div class="clip-menu" id="clip-menu" hidden></div>
+<div class="job-menu" id="job-menu" hidden></div>
 <audio id="clip-preview" preload="none"></audio>
 <div class="toast" id="toast" hidden></div>
 <script>
@@ -395,6 +428,8 @@ let datasets = [];
 let archived = [];
 let selected = new Set();
 let jobs = [];
+let queueSelected = new Set();
+let queueDragName = "";
 let editorName = null;
 let clipPlayStem = "";
 let clipPlayTimer = 0;
@@ -483,9 +518,34 @@ function optimizePreset(model, images, memoryGb) {
   }
   return fit;
 }
+function enabledModelIds() {
+  const all = Object.keys(NAMES);
+  const configured = all.filter((id) => {
+    const paths = modelPaths[id] || {};
+    return Boolean(paths.dit || paths.clip || paths.vae || Object.keys(paths).length);
+  });
+  return configured.length ? configured : all;
+}
 function modelPicker(current) {
-  const groups = Object.keys(FAMILIES).map((name) => `<h3>${esc(name)}</h3>` + FAMILIES[name].map((id) => `<button type="button" class="model-opt ${id === current ? "on" : ""}" data-model="${id}">${esc(NAMES[id])}</button>`).join("")).join("");
-  return `<div class="model-pick"><button type="button" class="model-pick-btn" id="job-model-btn">${esc(NAMES[current] || current)}</button><div class="model-menu" id="job-model-menu" hidden>${groups}</div></div>`;
+  const ids = enabledModelIds();
+  const active = ids.includes(current) ? current : (ids[0] || current);
+  const options = ids.map((id) => `<button type="button" class="model-opt ${id === active ? "on" : ""}" data-model="${id}">${esc(NAMES[id] || id)}</button>`).join("");
+  return `<div class="model-pick"><button type="button" class="model-pick-btn" id="job-model-btn">${esc(NAMES[active] || active)}</button><div class="model-menu" id="job-model-menu" hidden>${options || `<p class="empty" style="padding:8px 14px">No enabled models.</p>`}</div></div>`;
+}
+function datasetThumbHtml(dataset, sizeClass = "dset-thumb") {
+  if (!dataset) return `<span class="${sizeClass}"><span class="blank"></span></span>`;
+  if (dataset.thumb) return `<span class="${sizeClass}"><img src="${esc(dataset.thumb)}" alt=""></span>`;
+  return `<span class="${sizeClass}"><span class="blank"></span></span>`;
+}
+function mediaCountLabel(dataset) {
+  if (!dataset) return "(0 Items)";
+  if (dataset.media === "audio") return `(${dataset.audio || 0} Audio Clip${(dataset.audio || 0) === 1 ? "" : "s"})`;
+  if (dataset.media === "video") return `(${dataset.videos || 0} Video${(dataset.videos || 0) === 1 ? "" : "s"})`;
+  return `(${dataset.images || 0} Image${(dataset.images || 0) === 1 ? "" : "s"})`;
+}
+function tinyThumb(dataset) {
+  if (dataset && dataset.thumb) return `<img src="${esc(dataset.thumb)}" alt="">`;
+  return `<span class="blank"></span>`;
 }
 function datasetByName(name) { return datasets.find((d) => d.name === name); }
 function isImageDataset(d) { return !d || !d.media || d.media === "image"; }
@@ -536,36 +596,71 @@ function renderCards() {
 async function loadJobs() {
   const data = await api("/api/jobs");
   jobs = data.jobs || [];
+  const known = new Set(jobs.map((job) => job.name));
+  [...queueSelected].forEach((name) => { if (!known.has(name)) queueSelected.delete(name); });
   renderQueue();
 }
 function renderQueue() {
   const body = $("queue-body");
   if (!jobs.length) {
-    body.innerHTML = `<tr><td colspan="6" class="empty">No jobs queued.</td></tr>`;
+    body.innerHTML = `<p class="empty">No jobs queued.</p>`;
     return;
   }
   body.innerHTML = jobs.map((job) => {
     const held = Boolean(job.hold);
-    const canStop = job.status === "running" || ["queued", "failed", "resume", "paused"].includes(job.status);
-    const merge = job.status === "done" ? `<button class="tool-btn" type="button" data-merge="${esc(job.name)}">Merge</button>` : "";
-    const hold = job.status === "done" ? "" : `<button class="tool-btn" type="button" data-hold="${esc(job.name)}" data-held="${held ? "1" : "0"}">${held ? "Release" : "Hold"}</button>`;
-    return `<tr>
-      <td>${esc(job.name)}</td><td>${esc((job.datasets || []).join(", "))}</td><td>${esc(NAMES[job.model] || job.model)}</td>
-      <td>${job.masked ? "on" : "off"}</td><td class="status ${esc(job.status)}">${esc(job.status)}</td>
-      <td class="row-actions">${hold}${canStop ? `<button class="tool-btn" type="button" data-stop-job="${esc(job.name)}">Stop</button>` : ""}${merge}<button class="tool-btn" type="button" data-delete-job="${esc(job.name)}">Delete</button></td>
-    </tr>`;
+    const checked = queueSelected.has(job.name);
+    const thumb = job.thumb
+      ? `<img src="${esc(job.thumb)}" alt="">`
+      : `<span class="blank"></span>`;
+    return `<div class="queue-row${checked ? " selected" : ""}" data-job="${esc(job.name)}" draggable="false">
+      <button class="queue-drag" type="button" data-drag="${esc(job.name)}" title="Drag to reorder" aria-label="Reorder">≡</button>
+      <label class="check" style="margin:0"><input type="checkbox" data-select-job="${esc(job.name)}" ${checked ? "checked" : ""}></label>
+      <div class="queue-thumb">${thumb}</div>
+      <strong>${esc(job.name)}</strong>
+      <span>${esc((job.datasets || []).join(", "))}</span>
+      <span class="status ${esc(job.status)}">${esc(String(job.status || "").toUpperCase())}${held && job.status !== "paused" ? " · hold" : ""}</span>
+      <div class="row-actions">
+        <button class="del" type="button" data-delete-job="${esc(job.name)}" title="Delete job">✕</button>
+      </div>
+    </div>`;
   }).join("");
+}
+function hideJobMenu() {
+  const menu = $("job-menu");
+  menu.hidden = true;
+  menu.innerHTML = "";
+}
+function showJobMenu(event, name) {
+  event.preventDefault();
+  queueSelected.clear();
+  queueSelected.add(name);
+  renderQueue();
+  const job = jobs.find((item) => item.name === name);
+  if (!job) return;
+  const menu = $("job-menu");
+  menu.innerHTML = `
+    <button type="button" data-job-action="ema" data-name="${esc(name)}">LoRA Post-Hoc EMA Merge</button>
+    <button type="button" data-job-action="hold" data-name="${esc(name)}" data-held="${job.hold ? "1" : "0"}" ${job.status === "done" ? "disabled" : ""}>${job.hold ? "Enable Job" : "Disable Job"}</button>
+    <button type="button" data-job-action="stop" data-name="${esc(name)}">Stop Job</button>
+    <hr>
+    <button type="button" data-job-action="archive" data-name="${esc(name)}">Archive Job</button>
+    <button type="button" data-job-action="delete" data-name="${esc(name)}">Delete Job</button>`;
+  menu.hidden = false;
+  const left = Math.min(event.clientX, window.innerWidth - 240);
+  const top = Math.min(event.clientY, window.innerHeight - 220);
+  menu.style.left = `${Math.max(8, left)}px`;
+  menu.style.top = `${Math.max(8, top)}px`;
 }
 async function openMerge(name) {
   const data = await api(`/api/jobs/loras?name=${encodeURIComponent(name)}`);
   const files = data.files || [];
   if (files.length < 2) { toast("This job needs at least two LoRA files to merge."); return; }
   const rows = files.map((file) => `<label class="check"><input type="checkbox" value="${esc(file)}" checked> ${esc(file)}</label>`).join("");
-  openModal(`<h2>Merge LoRAs</h2>
-    <p class="note">${esc(name)}. The merged file is written beside these checkpoints.</p>
+  openModal(`<h2>LoRA Post-Hoc EMA Merge</h2>
+    <p class="note">${esc(name)}. Post-Hoc EMA smooths checkpoints from the same run into one more stable LoRA.</p>
     <div class="choices">${rows}</div>
     <label class="field">Preset<select id="merge-preset"><option value="balanced">Balanced</option><option value="smooth">Smooth</option><option value="anti-overfit">Anti-overfit</option></select></label>
-    <label class="field">Mode<select id="merge-mode"><option value="beta">Beta</option><option value="beta2">Beta and beta2</option><option value="sigma_rel">Sigma</option></select></label>
+    <label class="field">Mode<select id="merge-mode"><option value="beta">BETA</option><option value="beta2">BETA + BETA2</option><option value="sigma_rel">SIGMA_REL</option></select></label>
     <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="primary" id="merge-run" type="button">Merge</button></div>`, "sheet");
   $("modal-close").onclick = closeModal;
   $("merge-run").onclick = async () => {
@@ -576,6 +671,48 @@ async function openMerge(name) {
       toast(`Wrote ${result.file}.`);
     } catch (error) { toast(error.message); }
   };
+}
+async function openEmaMergeSelected() {
+  const names = jobs.filter((job) => queueSelected.has(job.name)).map((job) => job.name);
+  if (!names.length) { toast("Select at least one job first."); return; }
+  if (names.length === 1) {
+    await openMerge(names[0]);
+    return;
+  }
+  openModal(`<h2>EMA Merge Selected</h2>
+    <p class="note">${names.length} jobs. Each job with at least two LoRA checkpoints is merged with the same preset and mode.</p>
+    <div class="choices">${names.map((name) => `<label class="check"><input type="checkbox" value="${esc(name)}" checked> ${esc(name)}</label>`).join("")}</div>
+    <label class="field">Preset<select id="merge-preset"><option value="balanced">Balanced</option><option value="smooth">Smooth</option><option value="anti-overfit">Anti-overfit</option></select></label>
+    <label class="field">Mode<select id="merge-mode"><option value="beta">BETA</option><option value="beta2">BETA + BETA2</option><option value="sigma_rel">SIGMA_REL</option></select></label>
+    <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="primary" id="merge-run" type="button">EMA Merge</button></div>`, "sheet");
+  $("modal-close").onclick = closeModal;
+  $("merge-run").onclick = async () => {
+    const chosen = [...document.querySelectorAll("#modal-card .choices input:checked")].map((box) => box.value);
+    if (!chosen.length) { toast("Select at least one job."); return; }
+    const preset = $("merge-preset").value;
+    const mode = $("merge-mode").value;
+    const wrote = [];
+    const skipped = [];
+    for (const name of chosen) {
+      try {
+        const data = await api(`/api/jobs/loras?name=${encodeURIComponent(name)}`);
+        const files = data.files || [];
+        if (files.length < 2) { skipped.push(`${name} (needs at least 2 LoRAs)`); continue; }
+        const result = await api("/api/jobs/merge", { method: "POST", body: { name, files, preset, mode } });
+        wrote.push(result.file);
+      } catch (error) {
+        skipped.push(`${name} (${error.message})`);
+      }
+    }
+    closeModal();
+    if (wrote.length) toast(`Wrote ${wrote.length} merge${wrote.length === 1 ? "" : "s"}.`);
+    if (skipped.length) log(`EMA merge skipped: ${skipped.join("; ")}`);
+  };
+}
+async function persistQueueOrder(names) {
+  const data = await api("/api/jobs/reorder", { method: "POST", body: { names } });
+  jobs = data.jobs || [];
+  renderQueue();
 }
 async function openRestoreJobs() {
   const data = await api("/api/job-archives");
@@ -1094,11 +1231,25 @@ async function openJob() {
   } catch (error) {
     gpuGb = 0;
   }
-  let model = "sdxl";
+  const enabled = enabledModelIds();
+  let model = enabled.includes("sdxl") ? "sdxl" : (enabled[0] || "sdxl");
   let multi = jobNames.length > 1;
   let network = "lora";
+  let addPick = "";
   const sections = { training: false, advanced: false, flags: false, datasets: true, specific: false, masks: false };
+  function addDatasetPicker(usedNames) {
+    const available = datasets.filter((item) => !usedNames.includes(item.name));
+    if (!available.length) {
+      return `<button class="dset-add-btn" id="job-add-btn-face" type="button" disabled>${tinyThumb(null)}<span>All datasets are in this job</span></button>`;
+    }
+    if (!addPick || !available.some((item) => item.name === addPick)) addPick = available[0].name;
+    const current = available.find((item) => item.name === addPick) || available[0];
+    return `<button class="dset-add-btn" id="job-add-btn-face" type="button">${tinyThumb(current)}<span>${esc(current.name)}</span></button>
+      <div class="dset-add-menu" id="job-add-menu" hidden>${available.map((item) => `<button type="button" class="${item.name === addPick ? "on" : ""}" data-add-pick="${esc(item.name)}">${tinyThumb(item)}<span>${esc(item.name)}</span><span class="hint">${esc(mediaCountLabel(item))}</span></button>`).join("")}</div>`;
+  }
   const draw = () => {
+    const availableIds = enabledModelIds();
+    if (!availableIds.includes(model) && availableIds.length) model = availableIds[0];
     const family = familyOf(model);
     const chosen = jobNames.map(datasetByName).filter(Boolean);
     const list = profilesFor(model);
@@ -1215,9 +1366,9 @@ async function openJob() {
       ${disclosure("flags", "Advanced flags", `${p.compile ? "compile" : "no compile"} · ${moss ? "no FP8" : p.fp8 ? "FP8" : "no FP8"}`, `<div>${flags}</div>`)}
       ${disclosure("datasets", "Datasets", `${items} images · repeats ${p.repeats}`, `<div class="stack">
         <label class="field">Repeats for every dataset<input id="repeats" value="${p.repeats}"></label>
-        ${chosen.map((d) => `<div class="dset-row"><span>${esc(d.name)}</span><span class="hint">${d.images} images</span><label class="field">Repeats<input class="ds-repeats" data-dataset="${esc(d.name)}" value="${p.repeats}"></label><button class="tool-btn" type="button" data-drop="${esc(d.name)}">Remove</button></div>`).join("")}
+        ${chosen.map((d) => `<div class="dset-row">${datasetThumbHtml(d)}<span><strong>${esc(d.name)}</strong> <span class="hint">${esc(mediaCountLabel(d))}</span></span><span></span><label class="field">Repeats<input class="ds-repeats" data-dataset="${esc(d.name)}" value="${p.repeats}"></label><button class="tool-btn" type="button" data-drop="${esc(d.name)}">✕</button></div>`).join("")}
         <div class="preset-actions">
-          <label class="field" style="flex:1">Add dataset<select id="job-add">${datasets.filter((item) => !jobNames.includes(item.name)).map((item) => `<option>${esc(item.name)}</option>`).join("") || `<option value="">All datasets are in this job</option>`}</select></label>
+          <div class="dset-add" id="job-add-wrap">${addDatasetPicker(jobNames)}</div>
           <button class="tool-btn" id="job-add-btn" type="button">Add</button>
         </div>
       </div>`)}
@@ -1321,10 +1472,23 @@ async function openJob() {
         draw();
       } catch (error) { toast(error.message); }
     };
+    const addFace = $("job-add-btn-face");
+    const addMenu = $("job-add-menu");
+    if (addFace && addMenu) {
+      addFace.onclick = () => { addMenu.hidden = !addMenu.hidden; };
+      addMenu.querySelectorAll("[data-add-pick]").forEach((button) => {
+        button.onclick = () => {
+          addPick = button.dataset.addPick;
+          addMenu.hidden = true;
+          draw();
+        };
+      });
+    }
     $("job-add-btn").onclick = () => {
-      const pick = $("job-add").value;
+      const pick = addPick;
       if (!pick || jobNames.includes(pick)) return;
       jobNames.push(pick);
+      addPick = "";
       if (jobNames.length > 1) multi = true;
       draw();
     };
@@ -2483,6 +2647,39 @@ $("queue-refresh").onclick = async () => {
   try { await loadJobs(); toast("Queue reread from Jobs/."); }
   catch (error) { toast(error.message); }
 };
+$("queue-select-all").onclick = () => {
+  if (queueSelected.size === jobs.length && jobs.length) {
+    queueSelected.clear();
+  } else {
+    jobs.forEach((job) => queueSelected.add(job.name));
+  }
+  renderQueue();
+};
+$("queue-hold-selected").onclick = async () => {
+  const names = [...queueSelected];
+  if (!names.length) { toast("Select at least one job."); return; }
+  try {
+    for (const name of names) {
+      const job = jobs.find((item) => item.name === name);
+      if (!job || job.status === "done") continue;
+      await api("/api/jobs/hold", { method: "POST", body: { name, hold: !job.hold } });
+    }
+    await loadJobs();
+  } catch (error) { toast(error.message); }
+};
+$("queue-delete-selected").onclick = async () => {
+  const names = [...queueSelected];
+  if (!names.length) { toast("Select at least one job."); return; }
+  if (!confirm(`Delete ${names.length} selected job${names.length === 1 ? "" : "s"}? Job folders are removed.`)) return;
+  try {
+    for (const name of names) {
+      await api("/api/jobs/delete", { method: "POST", body: { name } });
+      queueSelected.delete(name);
+    }
+    await loadJobs();
+  } catch (error) { toast(error.message); }
+};
+$("ema-merge-selected").onclick = () => openEmaMergeSelected().catch((error) => toast(error.message));
 $("archive-jobs").onclick = async () => {
   try {
     const result = await api("/api/jobs/archive", { method: "POST", body: {} });
@@ -2492,30 +2689,117 @@ $("archive-jobs").onclick = async () => {
 };
 $("restore-jobs").onclick = () => openRestoreJobs().catch((error) => toast(error.message));
 $("queue-body").addEventListener("click", async (event) => {
-  const hold = event.target.closest("[data-hold]");
-  const stop = event.target.closest("[data-stop-job]");
+  const select = event.target.closest("[data-select-job]");
   const remove = event.target.closest("[data-delete-job]");
-  const merge = event.target.closest("[data-merge]");
+  const drag = event.target.closest("[data-drag]");
+  if (drag) return;
   try {
-    if (hold) {
-      await api("/api/jobs/hold", { method: "POST", body: { name: hold.dataset.hold, hold: hold.dataset.held !== "1" } });
-      await loadJobs();
-      return;
-    }
-    if (stop) {
-      await api("/api/jobs/stop-one", { method: "POST", body: { name: stop.dataset.stopJob } });
-      await loadJobs();
+    if (select) {
+      const name = select.dataset.selectJob;
+      if (select.checked) queueSelected.add(name);
+      else queueSelected.delete(name);
+      const row = event.target.closest(".queue-row");
+      if (row) row.classList.toggle("selected", select.checked);
       return;
     }
     if (remove) {
       const name = remove.dataset.deleteJob;
       if (!confirm(`Delete ${name} from the queue? The job folder is removed.`)) return;
       await api("/api/jobs/delete", { method: "POST", body: { name } });
+      queueSelected.delete(name);
+      await loadJobs();
+    }
+  } catch (error) { toast(error.message); }
+});
+$("queue-body").addEventListener("contextmenu", (event) => {
+  const row = event.target.closest(".queue-row[data-job]");
+  if (!row) return;
+  showJobMenu(event, row.dataset.job);
+});
+$("queue-body").addEventListener("dragstart", (event) => {
+  const row = event.target.closest(".queue-row[data-job]");
+  if (!row || row.getAttribute("draggable") !== "true") { event.preventDefault(); return; }
+  queueDragName = row.dataset.job;
+  row.classList.add("dragging");
+  event.dataTransfer.effectAllowed = "move";
+  event.dataTransfer.setData("text/plain", queueDragName);
+});
+$("queue-body").addEventListener("dragover", (event) => {
+  const row = event.target.closest(".queue-row[data-job]");
+  if (!row || !queueDragName) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "move";
+  [...$("queue-body").querySelectorAll(".queue-row")].forEach((item) => item.classList.toggle("drag-over", item === row && item.dataset.job !== queueDragName));
+});
+$("queue-body").addEventListener("drop", async (event) => {
+  const row = event.target.closest(".queue-row[data-job]");
+  if (!row || !queueDragName) return;
+  event.preventDefault();
+  const target = row.dataset.job;
+  const names = jobs.map((job) => job.name);
+  const from = names.indexOf(queueDragName);
+  const to = names.indexOf(target);
+  if (from < 0 || to < 0 || from === to) return;
+  names.splice(to, 0, names.splice(from, 1)[0]);
+  try { await persistQueueOrder(names); }
+  catch (error) { toast(error.message); renderQueue(); }
+  finally { queueDragName = ""; }
+});
+$("queue-body").addEventListener("dragend", () => {
+  queueDragName = "";
+  [...$("queue-body").querySelectorAll(".queue-row")].forEach((item) => {
+    item.classList.remove("dragging", "drag-over");
+    item.setAttribute("draggable", "false");
+  });
+});
+$("queue-body").addEventListener("pointerdown", (event) => {
+  const handle = event.target.closest("[data-drag]");
+  const row = event.target.closest(".queue-row[data-job]");
+  if (!handle || !row) return;
+  row.setAttribute("draggable", "true");
+});
+$("queue-body").addEventListener("pointerup", () => {
+  if (queueDragName) return;
+  [...$("queue-body").querySelectorAll(".queue-row")].forEach((item) => item.setAttribute("draggable", "false"));
+});
+$("queue-body").addEventListener("pointercancel", () => {
+  if (queueDragName) return;
+  [...$("queue-body").querySelectorAll(".queue-row")].forEach((item) => item.setAttribute("draggable", "false"));
+});
+$("job-menu").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-job-action]");
+  if (!button) return;
+  const name = button.dataset.name;
+  const action = button.dataset.jobAction;
+  hideJobMenu();
+  try {
+    if (action === "ema") { await openMerge(name); return; }
+    if (action === "hold") {
+      await api("/api/jobs/hold", { method: "POST", body: { name, hold: button.dataset.held !== "1" } });
       await loadJobs();
       return;
     }
-    if (merge) await openMerge(merge.dataset.merge);
+    if (action === "stop") {
+      await api("/api/jobs/stop-one", { method: "POST", body: { name } });
+      await loadJobs();
+      return;
+    }
+    if (action === "archive") {
+      const result = await api("/api/jobs/archive", { method: "POST", body: {} });
+      await loadJobs();
+      if (result.archived && result.archived.length) log(`Archived ${result.archived.join(", ")}.`);
+      return;
+    }
+    if (action === "delete") {
+      if (!confirm(`Delete ${name} from the queue? The job folder is removed.`)) return;
+      await api("/api/jobs/delete", { method: "POST", body: { name } });
+      queueSelected.delete(name);
+      await loadJobs();
+    }
   } catch (error) { toast(error.message); }
+});
+document.addEventListener("click", (event) => {
+  if (!$("job-menu").hidden && !event.target.closest("#job-menu")) hideJobMenu();
 });
 $("start").onclick = async () => {
   try {

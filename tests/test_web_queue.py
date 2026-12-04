@@ -51,6 +51,16 @@ class QueueActionTests(unittest.TestCase):
         self.queue.delete_job("AdaRun")
         self.assertEqual(self.queue.list_jobs(), [])
 
+    def test_reorder_persists_queue_order(self) -> None:
+        self.queue.create_jobs([{"name": "BeaRun", "datasets": ["Ada"], "model": "moss-image"}])
+        names = [job["name"] for job in self.queue.list_jobs()]
+        self.assertEqual(names, ["AdaRun", "BeaRun"])
+        reordered = self.queue.reorder(["BeaRun", "AdaRun"])
+        self.assertEqual([job["name"] for job in reordered], ["BeaRun", "AdaRun"])
+        self.assertEqual([job["name"] for job in self.queue.list_jobs()], ["BeaRun", "AdaRun"])
+        with self.assertRaises(DatasetError):
+            self.queue.reorder(["AdaRun"])
+
     def test_merge_writes_beside_the_checkpoints(self) -> None:
         from unittest import mock
 
