@@ -2,7 +2,7 @@
 
 Fix checks each file and runs only the steps it needs, in order: extract a
 video's audio, lift a voice off a music bed, quiet a noisy pause, set loudness
-to -16 LUFS, then write a caption when the clip has none. A later Fix starts
+to -18 LUFS, then write a caption when the clip has none. A later Fix starts
 from the saved original, so a step is never applied twice.
 
 The original bytes and caption stay in the backup. Revert copies them back and
@@ -12,9 +12,11 @@ original.
 from __future__ import annotations
 
 import json
+import logging
 import array
 import ctypes
 import importlib.util
+import math
 import os
 import re
 import shutil
@@ -38,6 +40,9 @@ LANGUAGES = {
     "Italian": "it",
 }
 WHISPER_MODEL = "large-v3-turbo"
+NORMALIZE_FILTER = "loudnorm=I=-18:TP=-1.5:LRA=11"
+MINIMAX_CLIP_SECONDS = 5.2
+MINIMAX_TRAIN_SECONDS = 124 / 24
 # These filenames are in the audio-separator package Setup.sh installs. The
 # package downloads the weights. Nothing here is compiled.
 VOCAL_MODEL = "mel_band_roformer_kim_ft2_bleedless_unwa.ckpt"
@@ -47,6 +52,7 @@ DENOISE_STRONG_MODEL = "denoise_mel_band_roformer_aufr33_aggr_sdr_27.9768.ckpt"
 Log = Callable[[str], None]
 Stop = Callable[[], bool]
 Progress = Callable[[int, int, str], None]
+_logger = logging.getLogger(__name__)
 
 _WHISPER = None
 _WHISPER_DEVICE = ""
@@ -403,7 +409,7 @@ def probe_audio(path: Path) -> dict[str, object]:
     pauses = [float(item) for item in re.findall(r"silence_duration:\s*([0-9.]+)", silence.stderr or "")]
     loud = _run([
         ffmpeg_executable(), "-nostdin", "-hide_banner", "-i", str(path),
-        "-af", "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-",
+        "-af", f"{NORMALIZE_FILTER}:print_format=json", "-f", "null", "-",
     ])
     measured: dict[str, object] = {}
     match = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", loud.stderr or "", re.S)
@@ -516,11 +522,11 @@ def denoise_clip(source: Path, dest: Path, limit_db: float | None) -> None:
 
 def normalize_clip(source: Path, dest: Path, probe: dict[str, object]) -> None:
     measured = probe.get("loudnorm")
-    audio_filter = "loudnorm=I=-16:TP=-1.5:LRA=11"
+    audio_filter = NORMALIZE_FILTER
     if isinstance(measured, dict) and _optional_float(measured.get("input_i")) is not None:
         linear = "true" if str(measured.get("normalization_type") or "").lower() == "linear" else "false"
         audio_filter = (
-            "loudnorm=I=-16:TP=-1.5:LRA=11"
+            NORMALIZE_FILTER +
             f":measured_I={measured.get('input_i')}:measured_TP={measured.get('input_tp')}"
             f":measured_LRA={measured.get('input_lra')}:measured_thresh={measured.get('input_thresh')}"
             f":offset={measured.get('target_offset')}:linear={linear}"
@@ -584,6 +590,7 @@ def _whisper():
         except Exception as exc:
             if not _cuda_library_error(exc):
                 raise
+            _logger.warning("Whisper CUDA libraries unavailable; retrying on CPU (slower): %s", exc)
     _WHISPER_CPU = True
     _WHISPER = WhisperModel(
         WHISPER_MODEL,
@@ -599,6 +606,7 @@ def _drop_cuda_whisper(exc: BaseException) -> bool:
     global _WHISPER, _WHISPER_DEVICE, _WHISPER_CPU
     if _WHISPER_DEVICE != "cuda" or not _cuda_library_error(exc):
         return False
+    _logger.warning("Whisper CUDA libraries unavailable; retrying on CPU (slower): %s", exc)
     _WHISPER = None
     _WHISPER_DEVICE = ""
     _WHISPER_CPU = True
@@ -607,11 +615,14 @@ def _drop_cuda_whisper(exc: BaseException) -> bool:
 
 def _transcribe(path: Path, **kwargs):
     try:
-        return _whisper().transcribe(str(path), **kwargs)
+        segments, info = _whisper().transcribe(str(path), **kwargs)
+        # Inference runs while consuming the segments, not when transcribe returns.
+        return list(segments), info
     except Exception as exc:
         if not _drop_cuda_whisper(exc):
             raise
-        return _whisper().transcribe(str(path), **kwargs)
+        segments, info = _whisper().transcribe(str(path), **kwargs)
+        return list(segments), info
 
 
 def transcribe_clip(path: Path, language: str) -> None:
@@ -739,6 +750,81 @@ def _word_rows(path: Path, language: str) -> list[dict[str, object]]:
     return rows
 
 
+def minimax_segments(
+    words: list[dict[str, object]], duration: float, silence_trim: float,
+) -> list[tuple[float, float, str]]:
+    """Keep complete words within the training window, preferring sentence and pause boundaries."""
+    rows: list[tuple[str, float, float]] = []
+    for word in words:
+        text = str(word.get("word", "")).strip()
+        if not text:
+            continue
+        start, end = float(word["start"]), float(word["end"])
+        if not math.isfinite(start) or not math.isfinite(end) or not 0 <= start <= end <= duration:
+            raise RuntimeError(f"Invalid Whisper timestamps for {text!r}: {start}-{end} seconds.")
+        if rows and start < rows[-1][1]:
+            raise RuntimeError("Whisper word timestamps are out of order; cannot split safely.")
+        if end - start > MINIMAX_TRAIN_SECONDS:
+            raise RuntimeError(f"Word {text!r} exceeds the MiniMax training window; cannot cut it intact.")
+        rows.append((text, start, end))
+
+    # A zero-duration word has no reliable cut boundary; keep it with timed speech.
+    timed_rows: list[tuple[str, float, float]] = []
+    pending: list[tuple[str, float, float]] = []
+    zero_count = 0
+    for text, start, end in rows:
+        if start == end:
+            pending.append((text, start, end))
+            zero_count += 1
+            continue
+        if pending:
+            text = " ".join([word[0] for word in pending] + [text])
+            start = pending[0][1]
+            pending.clear()
+        timed_rows.append((text, start, end))
+    if pending:
+        if not timed_rows:
+            raise RuntimeError("Whisper returned only zero-duration words; no usable speech boundaries.")
+        text, start, end = timed_rows[-1]
+        timed_rows[-1] = (
+            " ".join([text] + [word[0] for word in pending]), start, max(end, pending[-1][2]),
+        )
+    if any(end - start > MINIMAX_TRAIN_SECONDS for _, start, end in timed_rows):
+        raise RuntimeError("Zero-duration Whisper words cannot fit with neighboring speech in the MiniMax window.")
+    if zero_count:
+        _logger.warning("Keeping %d zero-duration Whisper word(s) with neighboring speech.", zero_count)
+    rows = timed_rows
+
+    groups: list[list[tuple[str, float, float]]] = []
+    for word in rows:
+        if groups:
+            group = groups[-1]
+            previous = group[-1]
+            end = max(item[2] for item in group)
+            boundary = (
+                re.search(r'[.!?][\'")]*$', previous[0]) is not None
+                or (silence_trim > 0 and word[1] - end > silence_trim)
+                or max(end, word[2]) - group[0][1] > MINIMAX_TRAIN_SECONDS
+            )
+            if boundary and word[1] >= end:
+                groups.append([])
+            elif max(end, word[2]) - group[0][1] > MINIMAX_TRAIN_SECONDS:
+                raise RuntimeError("Overlapping Whisper words exceed the MiniMax window; cannot split safely.")
+        else:
+            groups.append([])
+        groups[-1].append(word)
+
+    segments: list[tuple[float, float, str]] = []
+    for index, group in enumerate(groups):
+        start = group[0][1]
+        word_end = max(word[2] for word in group)
+        next_start = groups[index + 1][0][1] if index + 1 < len(groups) else duration
+        end = min(word_end + 0.35, next_start, start + MINIMAX_TRAIN_SECONDS, duration)
+        text = re.sub(r"\s+", " ", " ".join(word[0] for word in group)).strip()
+        segments.append((start, end, text))
+    return segments
+
+
 def archive_processed_clip(dataset: Path, clip: Path) -> None:
     folder = dataset / "processed"
     folder.mkdir(parents=True, exist_ok=True)
@@ -769,6 +855,7 @@ def split_dataset(
     progress: Progress | None = None,
     archive_sources: bool = False,
     cleanup: bool = False,
+    minimax: bool = False,
 ) -> dict[str, object]:
     if not 0 < split_min <= split_max or silence_trim < 0 or discard_under < 0:
         raise RuntimeError("Use positive minimum/maximum lengths, with minimum no greater than maximum.")
@@ -792,13 +879,20 @@ def split_dataset(
                 if stop():
                     stopped = True
                     break
-            segments = phrase_segments(
-                _word_rows(clip, language),
-                min_duration=split_min,
-                max_duration=split_max,
-                silence_trim=silence_trim,
-                discard_under=0 if archive_sources else discard_under,
-            )
+            words = _word_rows(clip, language)
+            if minimax:
+                duration = _duration(clip)
+                if not math.isfinite(duration) or duration <= 0:
+                    raise RuntimeError(f"Could not determine audio duration for {clip.name}; ffprobe is required.")
+                segments = minimax_segments(words, duration, silence_trim)
+            else:
+                segments = phrase_segments(
+                    words,
+                    min_duration=split_min,
+                    max_duration=split_max,
+                    silence_trim=silence_trim,
+                    discard_under=0 if archive_sources else discard_under,
+                )
             if not segments:
                 skipped += 1
                 line = f"{clip.name}: no phrases to split."
@@ -810,18 +904,25 @@ def split_dataset(
                     if stop():
                         stopped = True
                         break
-                    if (end - start) <= 0 or not text or (not archive_sources and end - start < 0.35):
+                    if (end - start) <= 0 or (not minimax and (not text or (not archive_sources and end - start < 0.35))):
                         continue
                     target = clip.with_name(f"{clip.stem}_chunk_{number:03d}.wav")
                     while target.exists() or target.with_suffix(".txt").exists():
                         number += 1
                         target = clip.with_name(f"{clip.stem}_chunk_{number:03d}.wav")
-                    _ffmpeg([
-                        "-loglevel", "error", "-ss", f"{start:.3f}", "-to", f"{end:.3f}",
-                        "-i", str(clip), "-vn", "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", str(target),
-                    ])
+                    if minimax:
+                        _ffmpeg([
+                            "-loglevel", "error", "-ss", f"{start:.6f}", "-t", f"{end - start:.6f}", "-i", str(clip),
+                            "-vn", "-ac", "1", "-ar", "44100", "-af", "apad",
+                            "-t", f"{MINIMAX_CLIP_SECONDS:.3f}", "-c:a", "pcm_s16le", str(target),
+                        ])
+                    else:
+                        _ffmpeg([
+                            "-loglevel", "error", "-ss", f"{start:.3f}", "-to", f"{end:.3f}",
+                            "-i", str(clip), "-vn", "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", str(target),
+                        ])
                     target.with_suffix(".txt").write_text(text, encoding="utf-8")
-                    if archive_sources and end - start < max(0.35, discard_under):
+                    if not minimax and archive_sources and end - start < max(0.35, discard_under):
                         rejected.append(target)
                     else:
                         made += 1

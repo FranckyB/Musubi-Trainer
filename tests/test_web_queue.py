@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 import threading
+import tomllib
 import urllib.request
 
 REPO = Path(__file__).resolve().parents[1]
@@ -15,7 +16,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from src.web.datasets import DatasetError
-from src.web.train_queue import TrainQueue, _run_saved_job
+from src.web.train_queue import TrainQueue, _run_saved_job, prepare_job_folder
 
 
 class QueueActionTests(unittest.TestCase):
@@ -36,6 +37,129 @@ class QueueActionTests(unittest.TestCase):
         root = Path(self._tmp.name) / "musubi"
         (root / "src" / "musubi_tuner").mkdir(parents=True, exist_ok=True)
         return RuntimeConfig(root, Path(sys.executable), self.jobs, "klein-base-9b", None, None, None)
+
+    def test_minimax_forwards_both_configured_vaes(self) -> None:
+        from unittest import mock
+        from src import app_settings
+
+        calls = []
+
+        def fake_run(runtime, *, video_vae_path, audio_vae_path):
+            calls.append((video_vae_path, audio_vae_path))
+            return 0
+
+        settings = {app_settings.MODEL_PATHS_KEY: json.dumps({
+            "minimax-h3": {"video_vae": "/models/video.safetensors", "audio_vae": "/models/audio.safetensors"}
+        })}
+        job = self.queue._read("AdaRun")
+        job["model"] = "minimax-h3"
+        job["training_dir"] = str(self.jobs / "AdaRun")
+        with mock.patch("src.app_settings.load_settings", return_value=settings), mock.patch(
+            "src.runtime_config.runtime_config_for_model", return_value=self.merge_runtime()
+        ), mock.patch("src.train_dispatch.run_job_for_model", return_value=fake_run):
+            self.assertEqual(_run_saved_job(job, lambda _: None, lambda: False), 0)
+            self.assertEqual(calls, [(Path("/models/video.safetensors"), Path("/models/audio.safetensors"))])
+            settings[app_settings.MODEL_PATHS_KEY] = "{}"
+            with self.assertRaisesRegex(DatasetError, "MiniMax H3 model paths"):
+                _run_saved_job(job, lambda _: None, lambda: False)
+
+    def test_minimax_reports_standalone_audio_mixed_with_video(self) -> None:
+        folder = self.datasets / "Ada"
+        (folder / "video.mp4").touch()
+        (folder / "separate.wav").touch()
+        job = {"training_name": "VideoRun", "model": "minimax-h3", "datasets_json": json.dumps([{"name": "Ada"}])}
+        with self.assertRaisesRegex(DatasetError, "standalone audio clips"):
+            prepare_job_folder(self.jobs, self.datasets, job)
+        (folder / "separate.wav").rename(folder / "video.wav")
+        prepare_job_folder(self.jobs, self.datasets, job)
+        config = tomllib.loads((self.jobs / "VideoRun" / "dataset.toml").read_text(encoding="utf-8"))
+        self.assertEqual(config["datasets"][0]["video_directory"], str(folder))
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg and ffprobe required")
+    def test_minimax_audio_preparation_is_isolated_and_refreshes(self) -> None:
+        import wave
+
+        folder = self.datasets / "Audio"
+        folder.mkdir()
+        (folder / "musubi.kind").write_text("audio", encoding="utf-8")
+        (folder / "unrelated.mp4").touch()
+        clip = folder / "voice.wav"
+
+        def write_audio(seconds: float) -> None:
+            with wave.open(str(clip), "wb") as file:
+                file.setnchannels(1)
+                file.setsampwidth(2)
+                file.setframerate(8000)
+                file.writeframes(b"\0\x20" * int(8000 * seconds))
+
+        write_audio(5.5)
+        caption = folder / "voice.txt"
+        caption.write_text("first", encoding="utf-8")
+        job = {"training_name": "AudioRun", "model": "minimax-h3", "datasets_json": json.dumps([{"name": "Audio"}])}
+        prepare_job_folder(self.jobs, self.datasets, job)
+        config_path = self.jobs / "AudioRun" / "dataset.toml"
+        config = tomllib.loads(config_path.read_text(encoding="utf-8"))
+        entry = config["datasets"][0]
+        videos = Path(entry["video_directory"])
+        self.assertEqual(videos.parent, self.jobs / "AudioRun")
+        self.assertEqual(entry["target_frames"], [124])
+        self.assertEqual(config["general"]["batch_size"], 1)
+        video = next(videos.glob("*.mp4"))
+        text = video.with_suffix(".txt")
+        self.assertEqual(text.read_text(encoding="utf-8"), "first")
+        probe = subprocess.run(
+            [shutil.which("ffprobe"), "-v", "error", "-count_frames", "-show_entries",
+             "stream=codec_type,nb_read_frames", "-of", "json", str(video)],
+            capture_output=True, text=True, check=True,
+        )
+        streams = json.loads(probe.stdout)["streams"]
+        self.assertTrue(any(stream["codec_type"] == "audio" for stream in streams))
+        self.assertGreaterEqual(int(next(stream for stream in streams if stream["codec_type"] == "video")["nb_read_frames"]), 124)
+        from unittest import mock
+        from src import app_settings, train_minimax
+        from src.runtime_config import RuntimeConfig
+
+        weights = self.jobs / "weights.safetensors"
+        weights.touch()
+        runtime = RuntimeConfig(self.jobs, Path(sys.executable), self.jobs, "minimax-h3", weights, None, weights)
+        settings = {app_settings.MODEL_PATHS_KEY: json.dumps({
+            "minimax-h3": {"video_vae": str(weights), "audio_vae": str(weights)}
+        })}
+        job["training_dir"] = str(self.jobs / "AudioRun")
+        job["output_dir"] = str(self.jobs / "AudioRun" / "output")
+        with mock.patch("src.app_settings.load_settings", return_value=settings), mock.patch(
+            "src.runtime_config.runtime_config_for_model", return_value=runtime
+        ), mock.patch.object(train_minimax, "run_command") as launch:
+            self.assertEqual(_run_saved_job(job, lambda _: None, lambda: False), 0)
+        self.assertEqual(len(launch.call_args_list), 3)
+        args = tomllib.loads((self.jobs / "AudioRun" / "training_args.toml").read_text(encoding="utf-8"))
+        self.assertFalse(args["video_only"])
+        self.assertFalse(args["one_frame"])
+        self.assertEqual(args["audio_vae"], str(weights))
+        old_video_time = video.stat().st_mtime_ns
+        old_config_time = config_path.stat().st_mtime_ns
+        prepare_job_folder(self.jobs, self.datasets, job)
+        self.assertEqual(video.stat().st_mtime_ns, old_video_time)
+        self.assertEqual(config_path.stat().st_mtime_ns, old_config_time)
+        caption.write_text("changed", encoding="utf-8")
+        write_audio(6)
+        prepare_job_folder(self.jobs, self.datasets, job)
+        self.assertEqual(text.read_text(encoding="utf-8"), "changed")
+        self.assertNotEqual(video.stat().st_mtime_ns, old_video_time)
+        job["training_name"] = "OtherRun"
+        prepare_job_folder(self.jobs, self.datasets, job)
+        self.assertTrue((self.jobs / "OtherRun" / "minimax_audio_dataset_0").is_dir())
+        clip.rename(folder / "renamed.wav")
+        prepare_job_folder(self.jobs, self.datasets, job)
+        self.assertEqual(len(list((self.jobs / "OtherRun" / "minimax_audio_dataset_0").glob("*.mp4"))), 1)
+        self.assertTrue(video.is_file())
+        with wave.open(str(folder / "renamed.wav"), "wb") as file:
+            file.setnchannels(1)
+            file.setsampwidth(2)
+            file.setframerate(8000)
+            file.writeframes(b"\0\0" * 8000)
+        with self.assertRaisesRegex(DatasetError, "at least 5.17 seconds"):
+            prepare_job_folder(self.jobs, self.datasets, job)
 
     def test_job_thumbnail_survives_dataset_and_job_archiving_and_rename(self) -> None:
         from PIL import Image

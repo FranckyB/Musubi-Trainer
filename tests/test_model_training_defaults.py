@@ -13,6 +13,32 @@ from src.runtime_config import RuntimeConfig
 
 
 class ModelTrainingDefaultsTests(unittest.TestCase):
+    def test_minimax_video_and_image_training_use_expected_audio_policy(self) -> None:
+        for kind in ("image", "video"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                job = root / "job"
+                job.mkdir()
+                (job / "dataset.toml").write_text(f'[[datasets]]\n{kind}_directory = "."\n', encoding="utf-8")
+                weights = root / "weights.safetensors"
+                weights.touch()
+                runtime = RuntimeConfig(root, Path(sys.executable), root, "minimax-h3", weights, weights, weights)
+                with patch.object(train_minimax, "run_command") as launch:
+                    train_minimax.run_steps_for_model(
+                        runtime, "job", network_dim=8, network_alpha=8, network_type="lora", lokr_factor=-1,
+                        optimizer_type="adamw8bit", optimizer_args="", learning_rate="1e-4", train_steps=10,
+                        video_vae_path=weights, audio_vae_path=weights, logger=lambda _: None,
+                        do_cache_latents=True, do_cache_text=True, do_train=True,
+                        generate_training_args_only=True,
+                    )
+                config = tomllib.loads((job / "training_args.toml").read_text(encoding="utf-8"))
+                self.assertEqual(config["one_frame"], kind == "image")
+                self.assertEqual(config["video_only"], kind == "image")
+                self.assertEqual(len(launch.call_args_list), 2)
+                for call in launch.call_args_list:
+                    self.assertEqual("--one_frame" in call.args[0], kind == "image")
+                self.assertIn("--audio_vae", launch.call_args_list[0].args[0])
+
     def test_generated_configs_use_model_sampling_and_preserve_advanced_options(self) -> None:
         cases = [
             (train_flux2, "klein-9b", "flux2_shift", None, "none"),

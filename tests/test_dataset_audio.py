@@ -117,6 +117,98 @@ class RevertTests(unittest.TestCase):
         self.assertEqual((self.dataset / "processed/take.txt").read_text(), "original caption")
         self.assertEqual((self.dataset / "processed/take_chunk_002.txt").read_text(), "short")
 
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg and ffprobe required")
+    def test_minimax_split_outputs_word_aligned_clips_and_pads_after_cut(self) -> None:
+        import wave
+        import array
+        from src.web.train_queue import prepare_job_folder
+        import json
+
+        source = self.dataset / "take.wav"
+        with wave.open(str(source), "wb") as file:
+            file.setnchannels(1)
+            file.setsampwidth(2)
+            file.setframerate(8000)
+            file.writeframes(b"\0\x20" * (8000 * 11))
+        words = [
+            {"word": "first", "start": 0.1, "end": 0.5},
+            {"word": "middle", "start": 5.4, "end": 5.8},
+            {"word": "last", "start": 10.5, "end": 10.8},
+        ]
+        with mock.patch("src.dataset_audio._word_rows", return_value=words):
+            result = dataset_audio.split_dataset(self.dataset, lambda _: None, lambda: False, minimax=True, archive_sources=True)
+        self.assertEqual(result["errors"], 0)
+        self.assertEqual(result["chunks"], 3)
+        self.assertTrue((self.dataset / "processed/take.wav").exists())
+        chunks = sorted(self.dataset.glob("take_chunk_*.wav"))
+        self.assertEqual([path.with_suffix(".txt").read_text() for path in chunks], ["first", "middle", "last"])
+        for path in chunks:
+            with wave.open(str(path), "rb") as file:
+                self.assertEqual(file.getnframes(), 229320)
+                self.assertEqual(file.getframerate(), 44100)
+                samples = array.array("h", file.readframes(file.getnframes()))
+            self.assertGreater(max(samples[:4410]), 1000)
+            self.assertEqual(max(abs(value) for value in samples[44100:]), 0)
+        job = {"training_name": "MiniMax", "model": "minimax-h3", "datasets_json": json.dumps([{"name": "Voice"}])}
+        prepare_job_folder(self.root / "Jobs", self.root / "Datasets", job)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg and ffprobe required")
+    def test_minimax_split_skips_no_speech_and_keeps_source(self) -> None:
+        import wave
+        source = self.dataset / "short.wav"
+        with wave.open(str(source), "wb") as file:
+            file.setnchannels(1)
+            file.setsampwidth(2)
+            file.setframerate(8000)
+            file.writeframes(b"\0\x20" * 8000)
+        with mock.patch("src.dataset_audio._word_rows", return_value=[]):
+            result = dataset_audio.split_dataset(self.dataset, lambda _: None, lambda: False, minimax=True, archive_sources=True)
+        self.assertEqual(result["chunks"], 0)
+        self.assertEqual(result["skipped"], 1)
+        self.assertEqual(result["errors"], 0)
+        self.assertTrue(source.exists())
+        self.assertEqual(list(self.dataset.glob("short_chunk_*")), [])
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg and ffprobe required")
+    def test_minimax_preserves_audio_of_word_crossing_old_window_boundary(self) -> None:
+        import array
+        import wave
+
+        rate = 44100
+        samples = array.array("h", [0]) * (rate * 7)
+        for start, end, level in ((0.1, 0.5, 8192), (4.8, 5.2, 8192), (5.3, 5.8, -8192)):
+            left, right = round(start * rate), round(end * rate)
+            samples[left:right] = array.array("h", [level]) * (right - left)
+        source = self.dataset / "boundary.wav"
+        with wave.open(str(source), "wb") as file:
+            file.setnchannels(1)
+            file.setsampwidth(2)
+            file.setframerate(rate)
+            file.writeframes(samples.tobytes())
+        words = [
+            {"word": "First", "start": 0.1, "end": 0.5},
+            {"word": "complete", "start": 4.8, "end": 5.2},
+            {"word": "not", "start": 5.3, "end": 5.3},
+            {"word": "Next.", "start": 5.3, "end": 5.8},
+        ]
+        with mock.patch("src.dataset_audio._word_rows", return_value=words), \
+             self.assertLogs("src.dataset_audio", level="WARNING"):
+            result = dataset_audio.split_dataset(
+                self.dataset, lambda _: None, lambda: False, minimax=True, silence_trim=0)
+        self.assertEqual(result["errors"], 0)
+        self.assertEqual(result["chunks"], 2)
+        chunks = sorted(self.dataset.glob("boundary_chunk_*.wav"))
+        self.assertEqual([path.with_suffix(".txt").read_text() for path in chunks], ["First complete", "not Next."])
+        output = []
+        for path in chunks:
+            with wave.open(str(path), "rb") as file:
+                self.assertEqual(file.getnframes(), 229320)
+                output.append(array.array("h", file.readframes(file.getnframes())))
+        self.assertTrue(all(value == 8192 for value in output[0][round(4.71 * rate):round(5.09 * rate)]))
+        self.assertTrue(all(value == 0 for value in output[0][round(5.11 * rate):]))
+        self.assertTrue(all(value == -8192 for value in output[1][round(0.01 * rate):round(0.49 * rate)]))
+        self.assertTrue(all(value == 0 for value in output[1][rate:]))
+
     def test_extract_moves_source_and_caption_to_processed(self) -> None:
         video = self.dataset / "source.mp4"
         video.write_bytes(b"video")
@@ -278,6 +370,64 @@ class RevertTests(unittest.TestCase):
 
 
 class ProbeTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg and ffprobe required")
+    def test_normalization_targets_gentler_loudness(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "quiet.wav"
+            output = root / "normalized.wav"
+            subprocess.run(
+                ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                 "sine=frequency=440:duration=5:sample_rate=44100", "-af", "volume=0.25", str(source)],
+                check=True, capture_output=True,
+            )
+            measured = probe_audio(source)
+            self.assertIn("normalize", plan_for(measured))
+            dataset_audio.normalize_clip(source, output, measured)
+            result = probe_audio(output)
+            self.assertAlmostEqual(float(result["lufs"]), -18.0, delta=0.5)
+            self.assertLessEqual(float(result["true_peak"]), -1.4)
+            self.assertNotIn("normalize", plan_for(result))
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg and ffprobe required")
+    def test_normalization_limits_peaks_for_loud_and_transient_audio(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name, expression in (
+                ("loud", "0.9*sin(2*PI*440*t)"),
+                ("transient", "if(lt(mod(t,2),0.02),0.95,0.015)*sin(2*PI*440*t)"),
+            ):
+                with self.subTest(source=name):
+                    source = root / f"{name}.wav"
+                    output = root / f"{name}-normalized.wav"
+                    subprocess.run(
+                        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                         f"aevalsrc='{expression}':s=44100:d=6", str(source)],
+                        check=True, capture_output=True,
+                    )
+                    measured = probe_audio(source)
+                    self.assertIn("normalize", plan_for(measured))
+                    dataset_audio.normalize_clip(source, output, measured)
+                    result = probe_audio(output)
+                    self.assertLess(float(result["true_peak"]), 0.0)
+                    if name == "loud":
+                        self.assertNotIn("normalize", plan_for(result))
+
+    def test_fix_normalization_thresholds_remain_unchanged(self) -> None:
+        for lufs, expected in ((-20.1, True), (-20.0, False), (-18.0, False),
+                               (-12.0, False), (-11.9, True)):
+            with self.subTest(lufs=lufs):
+                self.assertEqual("normalize" in plan_for(_probe(lufs=lufs)), expected)
+        self.assertIn("normalize", plan_for(_probe(lufs=-18.0, true_peak=-0.9)))
+
+    def test_normalization_target_with_and_without_measurements(self) -> None:
+        for measured in ({}, {"input_i": "-24", "input_tp": "-5", "input_lra": "3",
+                               "input_thresh": "-34", "target_offset": "0", "normalization_type": "linear"}):
+            with self.subTest(measured=measured), mock.patch("src.dataset_audio._ffmpeg") as run:
+                dataset_audio.normalize_clip(Path("input.wav"), Path("output.wav"), {"loudnorm": measured})
+                audio_filter = run.call_args.args[0][run.call_args.args[0].index("-af") + 1]
+                self.assertTrue(audio_filter.startswith("loudnorm=I=-18:TP=-1.5:LRA=11"))
+
     def test_a_sine_wave_is_normalized_and_not_split_apart(self) -> None:
         if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
             self.skipTest("ffmpeg is not installed")
@@ -319,6 +469,77 @@ class ProbeTests(unittest.TestCase):
 
 
 class PhraseSplitTests(unittest.TestCase):
+    def test_minimax_keeps_zero_duration_words_with_neighboring_speech(self) -> None:
+        words = [
+            {"word": "I", "start": 503.4, "end": 503.76},
+            {"word": "not", "start": 503.76, "end": 503.76},
+            {"word": "really", "start": 503.76, "end": 503.76},
+            {"word": "sure.", "start": 503.8, "end": 504.2},
+            {"word": "End", "start": 505, "end": 505.5},
+            {"word": "now.", "start": 505.5, "end": 505.5},
+        ]
+        original = [dict(word) for word in words]
+        with self.assertLogs("src.dataset_audio", level="WARNING") as logs:
+            segments = dataset_audio.minimax_segments(words, 506, silence_trim=1)
+        self.assertEqual([text for _, _, text in segments], ["I not really sure.", "End now."])
+        self.assertEqual([start for start, _, _ in segments], [503.4, 505])
+        self.assertEqual(words, original)
+        self.assertIn("zero-duration", logs.output[0])
+
+    def test_minimax_zero_duration_word_at_limit_stays_with_following_word(self) -> None:
+        words = [
+            {"word": "First.", "start": 0, "end": 5.16},
+            {"word": "not", "start": 5.16, "end": 5.16},
+            {"word": "cut.", "start": 5.17, "end": 5.6},
+        ]
+        with self.assertLogs("src.dataset_audio", level="WARNING"):
+            segments = dataset_audio.minimax_segments(words, 7, silence_trim=1)
+        self.assertEqual([text for _, _, text in segments], ["First.", "not cut."])
+        self.assertEqual(segments[1][0], 5.16)
+        self.assertLessEqual(segments[0][1], segments[1][0])
+
+    def test_minimax_keeps_boundary_words_and_original_timestamps(self) -> None:
+        words = [
+            {"word": "First", "start": 0.0, "end": 1.0},
+            {"word": "boundary", "start": 4.8, "end": 5.16},
+            {"word": "next", "start": 5.17, "end": 5.5},
+            {"word": "last.", "start": 9.8, "end": 10.0},
+        ]
+        segments = dataset_audio.minimax_segments(words, 12, silence_trim=0)
+        self.assertEqual([text for _, _, text in segments], ["First boundary", "next last."])
+        self.assertEqual([start for start, _, _ in segments], [0.0, 5.17])
+        self.assertGreaterEqual(segments[0][1], 5.16)
+        self.assertLessEqual(segments[0][1], dataset_audio.MINIMAX_TRAIN_SECONDS)
+        self.assertLessEqual(segments[0][1], segments[1][0])
+        self.assertEqual(words[1]["start"], 4.8)
+
+    def test_minimax_prefers_sentence_and_pause_boundaries_without_short_clip_merging(self) -> None:
+        words = [
+            {"word": "Hello.", "start": 2.0, "end": 2.5},
+            {"word": "Next", "start": 2.6, "end": 3.0},
+            {"word": "phrase", "start": 3.1, "end": 3.5},
+            {"word": "After", "start": 5.0, "end": 5.5},
+            {"word": "pause.", "start": 5.6, "end": 6.0},
+        ]
+        segments = dataset_audio.minimax_segments(words, 8, silence_trim=1)
+        self.assertEqual(segments, [(2.0, 2.6, "Hello."), (2.6, 3.85, "Next phrase"),
+                                    (5.0, 6.35, "After pause.")])
+
+    def test_minimax_rejects_unusable_word_timestamps_instead_of_cutting_words(self) -> None:
+        for words in (
+            [{"word": "long", "start": 0, "end": 6}],
+            [{"word": "invalid", "start": float("nan"), "end": 1}],
+            [{"word": "outside", "start": 9, "end": 11}],
+            [{"word": "reversed", "start": 2, "end": 1}],
+            [{"word": "untimed", "start": 1, "end": 1}],
+            [{"word": "zero", "start": 0, "end": 0},
+             {"word": "distant", "start": 6, "end": 6.5}],
+            [{"word": "one", "start": 0, "end": 5},
+             {"word": "overlap", "start": 4.9, "end": 6}],
+        ):
+            with self.subTest(words=words), self.assertRaises(RuntimeError):
+                dataset_audio.minimax_segments(words, 10, silence_trim=1)
+
     def test_silence_starts_a_new_clip_and_short_ones_are_dropped(self) -> None:
         words = [
             {"word": "one", "start": 0.0, "end": 8.0},
@@ -378,3 +599,65 @@ class WhisperDeviceTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 transcribe_clip(wav, "English")
         self.assertEqual(devices, ["cuda"])
+
+    def test_lazy_cuda_library_failure_retries_captions_and_split_words_on_cpu(self) -> None:
+        wav = self._clip()
+        for words in (False, True):
+            with self.subTest(word_timestamps=words):
+                dataset_audio._WHISPER = None
+                dataset_audio._WHISPER_DEVICE = ""
+                dataset_audio._WHISPER_CPU = False
+                devices: list[str] = []
+                calls: list[dict[str, object]] = []
+
+                class FakeModel:
+                    def __init__(self, *_args, **kwargs):
+                        self.device = kwargs["device"]
+                        devices.append(self.device)
+
+                    def transcribe(self, *_args, **kwargs):
+                        calls.append(kwargs)
+
+                        def segments():
+                            if self.device == "cuda":
+                                yield mock.Mock(text="partial GPU result", words=[
+                                    mock.Mock(word="partial", start=0, end=1)])
+                                raise RuntimeError("Library libcublas.so.12 is not found or cannot be loaded")
+                            yield mock.Mock(text="hello there", words=[
+                                mock.Mock(word="hello", start=0.2, end=0.6)])
+
+                        return segments(), None
+
+                with mock.patch.object(dataset_audio, "_cuda", return_value=True), \
+                     mock.patch.object(dataset_audio, "_preload_cuda_libs"), \
+                     mock.patch.object(dataset_audio, "workspace_root", return_value=wav.parent), \
+                     mock.patch.dict(sys.modules, {"faster_whisper": mock.Mock(WhisperModel=FakeModel)}), \
+                     self.assertLogs("src.dataset_audio", level="WARNING") as logs:
+                    if words:
+                        self.assertEqual(dataset_audio._word_rows(wav, "English"),
+                                         [{"word": "hello", "start": 0.2, "end": 0.6}])
+                    else:
+                        transcribe_clip(wav, "English")
+                        self.assertEqual(wav.with_suffix(".txt").read_text(), "hello there")
+                self.assertIn("retrying on CPU", logs.output[0])
+                self.assertEqual(devices, ["cuda", "cpu"])
+                self.assertEqual(calls[0], calls[1])
+                self.assertEqual(calls[0].get("word_timestamps", False), words)
+                self.assertEqual(dataset_audio._WHISPER_DEVICE, "cpu")
+
+    def test_lazy_non_library_error_is_not_retried_and_keeps_caption(self) -> None:
+        wav = self._clip()
+        wav.with_suffix(".txt").write_text("original")
+
+        def segments():
+            yield mock.Mock(text="partial")
+            raise RuntimeError("CUDA out of memory")
+
+        model = mock.Mock()
+        model.transcribe.return_value = (segments(), None)
+        with mock.patch.object(dataset_audio, "_WHISPER", model), \
+             mock.patch.object(dataset_audio, "_WHISPER_DEVICE", "cuda"):
+            with self.assertRaisesRegex(RuntimeError, "CUDA out of memory"):
+                transcribe_clip(wav, "English")
+        model.transcribe.assert_called_once()
+        self.assertEqual(wav.with_suffix(".txt").read_text(), "original")
