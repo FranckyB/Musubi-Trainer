@@ -63,12 +63,22 @@ server errors include their traceback. Routine polling requests are not logged.
    Video thumbnails use cached still frames rather than loading every video. Click a video thumbnail
    in the editor to open a fitted full-size viewer with playback controls; click outside to close.
    Audio/video toolbars offer Transcribe all (language and caption overwrite), Fix audio, and Auto-split.
-   Fix audio checks for music/noise, separates music when detected, denoises as needed, then normalizes;
+   Select clips enables click-and-drag selection directly on clip card names/borders in the editor.
+   Waveforms still play, and captions and Edit remain available while selecting. Selected cards
+   use blue fill/frame, with Select all/none, a selected count, and Delete selected below the grid.
+   Delete selected asks once before removing the chosen files, captions, and saved originals;
+   unselected clips are kept. Failed deletions are reported by filename and remain selected for retry.
+   Transcription and Auto-split retry on CPU if Whisper's CUDA libraries cannot load;
+   the terminal logs a warning, and processing is slower.
+   Fix audio checks for music/noise, separates music when detected, denoises as needed, then normalizes
+   out-of-range loudness toward -18 LUFS with a -1.5 dB true-peak target;
    originals remain backed up and captions are unchanged. The clip editor uses the same cleanup on its
    working copy. Individual clips use Fix audio inside Edit, not a separate clip-menu command;
-   successful cleanup saves the clip and closes the window. Failures keep it open. Other edits are
-   saved with OK. The toolbar Fix audio dialog selects clips for batch cleanup, shows progress,
+   successful cleanup refreshes the waveform and playback in the same window for review.
+   Edits are saved with OK or discarded with Cancel. Failures keep the window open.
+   The toolbar Fix audio dialog selects clips for batch cleanup, shows progress,
    and stays open afterward with playback and Revert for each processed clip.
+   Closing or replacing the clip editor stops playback and its playhead updates.
    Revert is disabled when the current clip matches the saved original, even if its backup exists.
    Captions, Masks, Transcribe, Auto-split, Extract audio, and the clip editor use the same
    separated status footer. The bottom activity bar and shared logs remain available too.
@@ -80,6 +90,14 @@ server errors include their traceback. Routine polling requests are not logged.
    The clip editor cannot be dismissed while processing; closing it stops playback.
    Auto-split starts with clip selection, supports optional cleanup, and moves successful sources to
    `processed/` and short pieces to the same folder, with captions, outside training.
+   The MiniMax compatible toggle cuts at complete-word boundaries, preferring sentence endings
+   and pauses longer than one second. Long phrases split between words. Speech stays within the
+   124-frame training window; each source excerpt is cut using Whisper's timestamps before
+   padding its ending with silence to exactly 5.2 seconds. Source excerpts do not overlap,
+   and no-speech clips are skipped. Zero-duration Whisper words stay with neighboring timed
+   speech, with a terminal warning, rather than being dropped or shifting later timestamps.
+   Invalid timings or words too long to fit are reported rather
+   than silently cut. Normal split length, pause and short-piece settings are ignored.
    Clips with no usable output or cancelled/failed processing stay in place. Extract audio writes WAV
    files in the dataset and moves source videos and their captions directly into `processed/`.
    - Double-click a dataset card to open the caption editor.
@@ -268,7 +286,7 @@ For MiniMax H3 specifically, you must set all four MiniMax paths in Settings:
 - MiniMax H3 Audio VAE
 - Qwen3-VL 32B MiniMax-H3 Text Encoder
 
-MiniMax audio-only dataset preparation also requires `ffmpeg` to be available in PATH.
+MiniMax audio-only dataset preparation also requires `ffmpeg` and `ffprobe` in PATH.
 
 ## MiniMax H3 Notes
 
@@ -279,13 +297,15 @@ Current launcher behavior:
 - Video datasets are used directly.
 - Image datasets are trained through MiniMax's image-compatible path.
 - Audio-only datasets are converted into synthetic black-frame `.mp4` files inside the job folder so MiniMax can ingest them.
-- Editing a MiniMax job re-syncs those synthetic `.mp4` files: stale ones are removed, new audio clips are converted, and changed clips are refreshed.
+- Before a web job runs, its synthetic videos are synchronized within that job folder: stale ones are removed, new audio clips are converted, and changed clips and captions are refreshed.
 
 Important limits and expectations:
 
 - MiniMax jobs are generated with `batch_size = 1`.
 - Audio-only MiniMax jobs currently use `target_frames = [124]` with `frame_extraction = "head"`.
 - At 24 fps, that means each training sample uses about the first `5.17s` of audio/video from a clip, not the full source duration.
+- Audio clips must be at least 124/24 seconds long. MiniMax's trainer applies both video and audio loss to these black-frame videos; this is not native audio-only training and can influence visual output.
+- Put standalone audio clips in an audio dataset. Video datasets may have same-stem audio sidecars, but standalone audio mixed with videos must be moved to a separate dataset.
 - Very long clips are therefore not especially useful for MiniMax in the current launcher flow; shorter clips around that range are a better fit.
 - MiniMax H3 has a high VRAM footprint. Even on a `32 GB` GPU, `512x512` with LoRA rank `32` may still run out of memory.
 

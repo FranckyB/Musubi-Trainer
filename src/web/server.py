@@ -390,6 +390,7 @@ class ToolJobs:
                         progress=progress,
                         archive_sources=body.get("archive_sources") is True,
                         cleanup=body.get("cleanup") is True,
+                        minimax=body.get("minimax") is True,
                     )
                     message = f"{counts['chunks']} clips, {counts['skipped']} skipped, {counts['errors']} errors."
                     if counts["error"]:

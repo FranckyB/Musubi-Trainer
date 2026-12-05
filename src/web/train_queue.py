@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import array
+import hashlib
 import logging
 import re
 import shutil
@@ -28,7 +29,7 @@ from ..launcher_shared import (
     is_valid_folder_name,
 )
 from .train_view import parse_progress_line
-from .datasets import DatasetError
+from .datasets import DatasetError, read_media
 
 Runner = Callable[[dict[str, str], Callable[[str], None], Callable[[], bool]], int]
 P = ParamSpec("P")
@@ -1290,7 +1291,7 @@ def prepare_job_folder(jobs_root: Path, datasets_root: Path, job: dict[str, str]
             continue
         dataset_name = str(entry.get("name") or "").strip()
         repeats = max(1, _int(entry.get("num_repeats"), 1))
-        kind, media_dir = _media_dir(jobs_root, datasets_root, dataset_name, model, audio_mode, index)
+        kind, media_dir = _media_dir(job_dir, datasets_root, dataset_name, model, audio_mode, index)
         cache_dir = job_dir / "cache" if index == 0 else job_dir / f"cache_{dataset_name}"
         cache_dir.mkdir(parents=True, exist_ok=True)
         lines.append("[[datasets]]")
@@ -1309,12 +1310,15 @@ def prepare_job_folder(jobs_root: Path, datasets_root: Path, job: dict[str, str]
         elif kind == "video":
             lines += ["target_frames = [124]", 'frame_extraction = "head"']
         lines.append("")
-    (job_dir / "dataset.toml").write_text("\n".join(lines), encoding="utf-8")
+    config_path = job_dir / "dataset.toml"
+    config = "\n".join(lines)
+    if not config_path.is_file() or config_path.read_text(encoding="utf-8") != config:
+        config_path.write_text(config, encoding="utf-8")
     return output_dir
 
 
 def _media_dir(
-    jobs_root: Path,
+    job_dir: Path,
     datasets_root: Path,
     dataset_name: str,
     model: str,
@@ -1330,12 +1334,23 @@ def _media_dir(
         videos = dataset_video_files(datasets_root, dataset_name)
         images = dataset_image_files(datasets_root, dataset_name)
         audio = dataset_audio_files(datasets_root, dataset_name)
-        if videos:
-            return "video", videos[0].parent
-        if audio and not images:
-            folder = jobs_root / ("video_dataset" if index == 0 else f"video_dataset_{dataset_name}")
+        if read_media(datasets_root / dataset_name) == "audio":
+            if not audio:
+                raise DatasetError(f"{dataset_name} has no audio clips for MiniMax.")
+            folder = job_dir / f"minimax_audio_dataset_{index}"
             _minimax_videos_from_audio(dataset_name, audio, folder)
             return "video", folder
+        if videos:
+            video_stems = {video.stem for video in videos}
+            if any(clip.stem not in video_stems for clip in audio):
+                raise DatasetError(f"{dataset_name} contains standalone audio clips alongside videos. Move them to a separate audio dataset for MiniMax training.")
+            return "video", videos[0].parent
+        if audio and not images:
+            folder = job_dir / f"minimax_audio_dataset_{index}"
+            _minimax_videos_from_audio(dataset_name, audio, folder)
+            return "video", folder
+        if audio:
+            raise DatasetError(f"{dataset_name} contains both images and audio clips. Move the clips to a separate audio dataset for MiniMax training.")
         if not images:
             raise DatasetError(f"{dataset_name} has no video, audio, or images for MiniMax.")
         return "image", images[0].parent
@@ -1347,29 +1362,70 @@ def _media_dir(
 
 def _minimax_videos_from_audio(dataset_name: str, audio_files: list[Path], folder: Path) -> None:
     ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
-        raise DatasetError("ffmpeg is required to turn MiniMax audio clips into videos.")
+    ffprobe = shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        raise DatasetError("ffmpeg and ffprobe are required to prepare MiniMax audio clips.")
     folder.mkdir(parents=True, exist_ok=True)
+    manifest_path = folder / ".sources.json"
+    if manifest_path.exists():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if not isinstance(manifest, dict):
+                raise ValueError("expected an object")
+        except (OSError, ValueError) as exc:
+            raise DatasetError(f"Could not read MiniMax audio manifest {manifest_path}: {exc}") from exc
+    else:
+        manifest = {}
+    desired = {}
     for audio in audio_files:
-        video = folder / f"{audio.stem}.mp4"
+        stem = hashlib.sha256(audio.name.encode("utf-8")).hexdigest()
+        video = folder / f"{stem}.mp4"
+        output_caption = folder / f"{stem}.txt"
         caption = audio.with_suffix(".txt")
+        stat = audio.stat()
+        signature = {"source": str(audio.resolve()), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+        desired[stem] = signature
+        probe = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio)],
+            capture_output=True, text=True, check=False,
+        )
+        if probe.returncode != 0:
+            raise DatasetError(f"Could not inspect {dataset_name}/{audio.name}: {(probe.stderr or 'ffprobe failed').strip()}")
+        try:
+            duration = float(probe.stdout.strip())
+        except ValueError as exc:
+            raise DatasetError(f"Could not determine the duration of {dataset_name}/{audio.name}.") from exc
+        if not duration >= 124 / 24:
+            raise DatasetError(f"{dataset_name}/{audio.name} must be at least 5.17 seconds for MiniMax's 124-frame training window.")
         if caption.is_file():
-            shutil.copyfile(caption, folder / f"{audio.stem}.txt")
-        if video.is_file():
+            if not output_caption.is_file() or caption.read_bytes() != output_caption.read_bytes():
+                shutil.copyfile(caption, output_caption)
+        elif output_caption.exists():
+            output_caption.unlink()
+        if video.is_file() and manifest.get(stem) == signature:
             continue
+        temporary = folder / f"{stem}.tmp"
         completed = subprocess.run(
             [
                 ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
                 "-f", "lavfi", "-i", "color=c=black:s=512x512:r=24",
                 "-i", str(audio), "-shortest",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
-                "-movflags", "+faststart", str(video),
+                "-movflags", "+faststart", "-f", "mp4", str(temporary),
             ],
             capture_output=True, text=True, check=False,
         )
         if completed.returncode != 0:
+            temporary.unlink(missing_ok=True)
             detail = (completed.stderr or completed.stdout or "ffmpeg failed").strip()
             raise DatasetError(f"Could not convert {dataset_name}/{audio.name}: {detail}")
+        temporary.replace(video)
+        manifest[stem] = signature
+        manifest_path.write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
+    for candidate in folder.iterdir():
+        if candidate.suffix in {".mp4", ".txt"} and re.fullmatch(r"[0-9a-f]{64}", candidate.stem) and candidate.stem not in desired:
+            candidate.unlink()
+    manifest_path.write_text(json.dumps(desired, sort_keys=True), encoding="utf-8")
 
 
 def _run_saved_job(job: dict[str, str], logger: Callable[[str], None], cancel: Callable[[], bool]) -> int:
@@ -1452,6 +1508,16 @@ def _run_saved_job(job: dict[str, str], logger: Callable[[str], None], cancel: C
         kwargs["max_data_loader_n_workers"] = workers
     if model_name == "moss-image":
         kwargs.update(_moss_run_job_kwargs(job))
+    if model_name == "minimax-h3":
+        try:
+            paths = json.loads(settings.get(app_settings.MODEL_PATHS_KEY, "{}") or "{}")["minimax-h3"]
+            for component in ("video_vae", "audio_vae"):
+                value = paths.get(component, "").strip()
+                if not value:
+                    raise ValueError(f"{component.replace('_', ' ')} is not configured")
+                kwargs[f"{component}_path"] = Path(value).expanduser()
+        except (json.JSONDecodeError, KeyError, TypeError, AttributeError, ValueError) as exc:
+            raise DatasetError(f"MiniMax H3 model paths are invalid: {exc}") from exc
     if model_name == "krea2":
         prompts = (job.get("krea2_sample_prompts") or "").strip()
         if prompts:

@@ -164,6 +164,10 @@
   .editor-body { flex: 1; min-height: 0; overflow: auto; background: #16181c; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; padding: 16px; align-items: start; }
   .pic { background: #1c2026; border: 1px solid #2e343c; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+  .pic.clip.selected { background: #213750; border-color: #3c608b; }
+  .clip-selection-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); background: #16181c; }
+  .clip-selection-tools[hidden] { display: none; }
+  .grid.clip-selecting .clip .meta { cursor: pointer; }
   .pic .frame { height: 300px; background: #101216; }
   .pic.clip .frame { height: auto; aspect-ratio: 16 / 9; }
   .pic:not(.clip) .frame { padding: 5px; }
@@ -692,6 +696,7 @@
       <button class="tool-btn" id="open-transcribe" type="button" hidden>Transcribe</button>
       <button class="tool-btn" id="open-split" type="button" hidden>Auto-split</button>
       <button class="tool-btn" id="open-fix-audio" type="button" hidden>Fix audio</button>
+      <button class="tool-btn" id="open-delete-clips" type="button" aria-pressed="false" hidden>Select clips</button>
       <button class="tool-btn" id="open-audio" type="button" hidden>Auto-split</button>
       <button class="tool-btn" id="open-masks" type="button">Masks</button>
       <button class="mask-toggle" id="show-all-masks" type="button" aria-pressed="false" aria-label="Show masks" title="Show masks">
@@ -701,6 +706,12 @@
       <button class="tool-btn" id="open-dupes" type="button">Duplicates</button>
     </div>
     <div class="editor-body"><div class="grid" id="grid"></div></div>
+    <div class="clip-selection-tools" id="clip-selection-tools" hidden>
+      <button class="tool-btn" id="clip-select-all" type="button">Select all</button>
+      <span class="hint" id="clip-selection-count" role="status" aria-live="polite">0 selected</span>
+      <button class="primary danger" id="clip-delete-selected" type="button" disabled>Delete selected</button>
+      <span class="hint">Click or drag across card names/borders to select. Waveforms still play; captions and Edit remain available.</span>
+    </div>
   </section>
   <footer class="status-panel" id="status-panel">
     <div class="run-card" id="run-card">
@@ -825,6 +836,8 @@ let queueSelected = new Set();
 let queueSelectionAnchor = "";
 let queueDragName = "";
 let editorName = null;
+let clipSelectionActive = false;
+const clipSelected = new Set();
 let clipPlayStem = "";
 let clipPlayTimer = 0;
 let lightboxStem = "";
@@ -957,6 +970,7 @@ function syncEditorTools(d) {
   $("open-transcribe").textContent = "Transcribe all";
   $("open-split").hidden = image;
   $("open-fix-audio").hidden = image;
+  $("open-delete-clips").hidden = image;
 }
 function statusClass(text) {
   if (text === "Ready") return "status-ready";
@@ -1515,6 +1529,7 @@ function renderEditor() {
     </article>`;
   }).join("") || `<p class="empty">${empty}</p>`;
   if (!image) paintClipWaves();
+  refreshClipSelection();
 }
 
 async function reloadEditor() {
@@ -1608,6 +1623,10 @@ function toggleImageLightbox(index) {
 async function openEditor(name, navigate = true) {
   if (modalIsProcessing()) return;
   if (navigate && history.state?.dataset !== name) history.pushState({ dataset: name }, "");
+  if (editorName !== name) {
+    clipSelected.clear();
+    clipSelectionActive = false;
+  }
   $("status-panel").classList.add("compact");
   editorName = name;
   $("view-library").hidden = true;
@@ -2075,6 +2094,7 @@ function attachSettingHelp(card) {
   };
 }
 function openModal(html, kind) {
+  if ($("modal-card")._clipBenchCleanup) $("modal-card")._clipBenchCleanup();
   const playing = $("bench-audio");
   if (playing) playing.pause();
   if ($("modal-card")._datasetPickerCleanup) $("modal-card")._datasetPickerCleanup();
@@ -2091,6 +2111,7 @@ function openModal(html, kind) {
 function closeModal() {
   if ($("modal-card").dataset.processing === "true") return;
   if ($("modal-card").dataset.busy === "true") return;
+  if ($("modal-card")._clipBenchCleanup) $("modal-card")._clipBenchCleanup();
   if ($("modal-card")._datasetPickerCleanup) $("modal-card")._datasetPickerCleanup();
   const reviewPlayer = $("fix-review-audio");
   if (reviewPlayer) {
@@ -2751,6 +2772,7 @@ async function openJob(existingName = "") {
           <label class="multi ${multi || editing ? "off" : ""}"><input id="job-multi" type="checkbox" ${multi ? "checked" : ""} ${editing ? "disabled" : ""}> Create 1 job per dataset</label>
         </div>
         <p class="job-help">${!jobNames.length ? "No datasets added yet." : multi ? `${chosen.length} jobs, one per dataset: ${esc(jobNames.join(", "))}.` : `One job using ${esc(jobNames.join(", "))}.`}</p>
+        ${family === "MiniMax" ? `<p class="job-help">Audio clips use black-frame videos and train video and audio together, not a pure audio-only LoRA. Clips must be at least 5.17 seconds; only the first 124 frames (about 5.17 seconds) are used.</p>` : ""}
       </section>
       <section class="job-card">
         <div class="preset-row">
@@ -3170,6 +3192,13 @@ function audioBody(task, stems) {
     body.discard_under = Number($("split-discard") && $("split-discard").value) || 0;
     body.archive_sources = true;
     body.cleanup = Boolean($("split-cleanup")?.checked);
+    body.minimax = Boolean($("split-minimax")?.checked);
+    if (body.minimax) {
+      body.split_min = 5.2;
+      body.split_max = 5.2;
+      body.silence_trim = 1;
+      body.discard_under = 0;
+    }
   }
   return body;
 }
@@ -3239,11 +3268,13 @@ function openAutoSplit(stem) {
   openModal(`<h2>Auto-Split</h2>
     <p class="note">Choose clips, then split speech at sentence pauses. Sources and short pieces move to processed/. Nothing is deleted.</p>
     ${stem ? "" : audioSelectionHtml(clips)}
+    <label class="check"><input id="split-minimax" type="checkbox"> MiniMax compatible (5.2 seconds)</label>
+    <p class="hint">Keeps complete words, preferring sentence and pause boundaries. Each source clip is cut using its transcription timestamps, then padded with silence to 5.2 seconds. Long phrases split between words; clips without speech are skipped.</p>
     <div class="form-grid two">
     <label class="field">Language<select id="audio-language">${languages}</select></label>
     <label class="field">Pause between phrases (seconds)<input id="split-silence" type="number" min="0" step="0.1" value="1"></label>
-    <label class="field">Target minimum (seconds)<input id="split-min" type="number" min="1" step="0.5" value="15"></label>
-    <label class="field">Target maximum (seconds)<input id="split-max" type="number" min="1" step="0.5" value="25"></label>
+    <label class="field">Target minimum (seconds)<input id="split-min" type="number" min="1" step="0.5" value="5"></label>
+    <label class="field">Target maximum (seconds)<input id="split-max" type="number" min="1" step="0.5" value="10"></label>
     </div>
     <label class="field">Move pieces shorter than (seconds)<input id="split-discard" type="number" min="0" step="0.1" value="1"></label>
     <label class="check"><input id="split-cleanup" type="checkbox"> Fix audio before splitting</label>
@@ -3252,13 +3283,23 @@ function openAutoSplit(stem) {
     ${toolFeedbackHtml("audio", d.name, "Choose clips and split options, then click Split to begin.")}`, "sheet");
   $("modal-close").onclick = closeModal;
   $("modal-card").classList.add("dataset-tool");
+  let splitSettingsBeforeMinimax = null;
+  $("split-minimax").onchange = () => {
+    const enabled = $("split-minimax").checked;
+    const values = { "split-silence": "1", "split-min": "5.2", "split-max": "5.2", "split-discard": "0" };
+    if (enabled) splitSettingsBeforeMinimax = Object.fromEntries(Object.keys(values).map((id) => [id, $(id).value]));
+    Object.keys(values).forEach((id) => {
+      $(id).value = enabled ? values[id] : splitSettingsBeforeMinimax[id];
+      $(id).disabled = enabled;
+    });
+  };
   const selectedClips = stem ? () => [stem] : bindAudioSelection();
   $("audio-stop").onclick = () => stopDatasetTool("audio");
   $("audio-run").onclick = async () => {
     try {
       const stems = selectedClips();
       if (!stems.length) { toast("Select clips first."); return; }
-      if (Number($("split-min").value) > Number($("split-max").value)) { toast("Minimum must not exceed maximum."); return; }
+      if (!$("split-minimax").checked && Number($("split-min").value) > Number($("split-max").value)) { toast("Minimum must not exceed maximum."); return; }
       await runAudio("split", stems);
     }
     catch (error) { toast(error.message); }
@@ -3371,6 +3412,107 @@ function openFixAudio() {
     await process("fix", stems);
   };
 }
+function refreshClipSelection() {
+  const d = datasetByName(editorName);
+  const active = Boolean(d && !isImageDataset(d) && clipSelectionActive);
+  const files = new Set((d?.shots || []).map((shot) => shot.file));
+  for (const file of clipSelected) if (!files.has(file)) clipSelected.delete(file);
+  $("clip-selection-tools").hidden = !active;
+  $("open-delete-clips").textContent = active ? "Done selecting" : "Select clips";
+  $("open-delete-clips").setAttribute("aria-pressed", String(active));
+  $("grid").classList.toggle("clip-selecting", active);
+  document.querySelectorAll("#grid .clip[data-shot]").forEach((row) => {
+    const shot = d?.shots[Number(row.dataset.shot)];
+    const selected = Boolean(active && shot && clipSelected.has(shot.file));
+    row.classList.toggle("selected", selected);
+    row.tabIndex = active ? 0 : -1;
+    row.setAttribute("aria-label", `${shot?.file || "Clip"}${selected ? ", selected" : ""}`);
+  });
+  $("clip-selection-count").textContent = `${clipSelected.size} selected`;
+  $("clip-select-all").textContent = files.size && clipSelected.size === files.size ? "Select none" : "Select all";
+  $("clip-delete-selected").disabled = !clipSelected.size;
+}
+function selectGridClip(row, on) {
+  const shot = datasetByName(editorName)?.shots[Number(row.dataset.shot)];
+  if (!shot) return;
+  if (on) clipSelected.add(shot.file);
+  else clipSelected.delete(shot.file);
+}
+function clipSelectionIgnored(event) {
+  return !clipSelectionActive || Boolean(event.target.closest("button, textarea, .frame"));
+}
+bindPaintSelection($("grid"), ".clip[data-shot]",
+  (row) => clipSelected.has(datasetByName(editorName)?.shots[Number(row.dataset.shot)]?.file),
+  selectGridClip, refreshClipSelection, clipSelectionIgnored);
+$("grid").addEventListener("keydown", (event) => {
+  if (!clipSelectionActive || !event.target.matches(".clip[data-shot]") || ![" ", "Enter"].includes(event.key)) return;
+  event.preventDefault();
+  const row = event.target;
+  const shot = datasetByName(editorName)?.shots[Number(row.dataset.shot)];
+  selectGridClip(row, !clipSelected.has(shot?.file));
+  refreshClipSelection();
+});
+$("open-delete-clips").onclick = () => {
+  clipSelectionActive = !clipSelectionActive;
+  refreshClipSelection();
+};
+$("clip-select-all").onclick = () => {
+  const shots = datasetByName(editorName)?.shots || [];
+  const all = shots.length && shots.every((shot) => clipSelected.has(shot.file));
+  clipSelected.clear();
+  if (!all) shots.forEach((shot) => clipSelected.add(shot.file));
+  refreshClipSelection();
+};
+$("clip-delete-selected").onclick = async () => {
+  const d = datasetByName(editorName);
+  const chosen = (d?.shots || []).filter((shot) => clipSelected.has(shot.file));
+  if (!chosen.length || isImageDataset(d)) return;
+  if (!await confirmAction("Delete selected clips", `Permanently delete ${chosen.length} selected clip${chosen.length === 1 ? "" : "s"} from ${d.name}, including their captions and saved originals? This cannot be undone.`, "Delete")) return;
+  openModal(`<h2>Deleting clips</h2><p class="tool-feedback" id="clip-delete-status" role="status" aria-live="polite"></p><div class="modal-actions"><button class="tool-btn" id="modal-close" type="button" disabled>Close</button></div>`, "compact");
+  const card = $("modal-card");
+  const feedback = $("clip-delete-status");
+  card.dataset.busy = "true";
+  $("modal-close").onclick = closeModal;
+  clearTimeout(clipPlayTimer);
+  clipPlayTimer = 0;
+  stopClipPreview();
+  let deleted = 0;
+  const errors = [];
+  try {
+    for (const shot of chosen) {
+      feedback.textContent = `Deleting ${deleted + errors.length + 1} of ${chosen.length}: ${shot.file}`;
+      try {
+        const key = `${d.name}/${shot.stem}`;
+        clearTimeout(captionTimers.get(key));
+        captionTimers.delete(key);
+        await api(`/api/datasets/${encodeURIComponent(d.name)}/images/${encodeURIComponent(shot.stem)}`, { method: "DELETE" });
+        deleted += 1;
+        clipSelected.delete(shot.file);
+        waveCache.delete(`${d.name}/${shot.stem}`);
+      } catch (error) {
+        errors.push(`${shot.file}: ${error.message}`);
+        log(`Delete clip failed: ${shot.file}: ${error.message}`);
+      }
+    }
+    await loadShelf();
+    if (editorName === d.name) await reloadEditor();
+    const message = `Deleted ${deleted} of ${chosen.length} clips.${errors.length ? ` ${errors.length} failed: ${errors.join("; ")}` : ""}`;
+    feedback.textContent = message;
+    toast(message);
+    if (!errors.length) {
+      delete card.dataset.busy;
+      closeModal();
+    }
+  } catch (error) {
+    feedback.textContent = `Deleted ${deleted} clips. Could not refresh the dataset: ${error.message}`;
+    toast(feedback.textContent);
+  } finally {
+    delete card.dataset.busy;
+    const close = $("modal-close");
+    if (close) close.disabled = false;
+    refreshClipSelection();
+  }
+};
 $("open-fix-audio").onclick = () => openFixAudio();
 $("open-split").onclick = () => openAutoSplit();
 function openVideo(shot) {
@@ -3426,9 +3568,10 @@ async function openClipBench(shot) {
       </div>
     </div>
     <audio id="bench-audio" preload="auto"></audio>
-    ${toolFeedbackHtml("clip", d.name, "Trim changes are saved with OK. Fix audio saves and closes automatically.")}`, "bench");
+    ${toolFeedbackHtml("clip", d.name, "Play to review edits, then click OK to save or Cancel to discard.")}`, "bench");
   const canvas = $("bench-wave");
   const audio = $("bench-audio");
+  const currentBench = () => $("bench-audio") === audio;
   let duration = Number(session.duration) || 0;
   let peaks = session.peaks || [];
   let start = 0;
@@ -3437,6 +3580,7 @@ async function openClipBench(shot) {
   let drag = "";
   const gap = 0.1;
   const paint = () => {
+    if (!currentBench()) return;
     drawWave(canvas, peaks);
     const context = canvas.getContext("2d");
     const width = canvas.width;
@@ -3520,21 +3664,13 @@ async function openClipBench(shot) {
   const edit = async (tool, label) => {
     try {
       const next = await busy(label, async () => {
-        const edited = await api(`/api/clip-sessions/${session.id}/edit`, {
+        return await api(`/api/clip-sessions/${session.id}/edit`, {
           method: "POST",
           body: { tool, start, end },
         });
-        if (tool === "fix") await api(`/api/clip-sessions/${session.id}/commit`, { method: "POST" });
-        return edited;
       });
-      if (tool === "fix") {
-        waveCache.delete(`${d.name}/${shot.stem}`);
-        closeModal();
-        await reloadEditor();
-        return;
-      }
       applySession(next);
-      updateModalToolStatus("clip", d.name, "Trim complete. Play to review, then click OK to save or Cancel to discard.");
+      updateModalToolStatus("clip", d.name, `${tool === "fix" ? "Audio cleanup" : "Trim"} complete. Play to review, then click OK to save or Cancel to discard.`);
     } catch (error) {
       updateModalToolStatus("clip", d.name, error.message);
       toast(error.message);
@@ -3596,9 +3732,21 @@ async function openClipBench(shot) {
     cancelAnimationFrame(playFrame);
     playFrame = 0;
   };
+  const card = $("modal-card");
+  card._clipBenchCleanup = () => {
+    wantPlay = false;
+    playGeneration += 1;
+    stopTracking();
+    audio.onplay = null;
+    audio.onpause = null;
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+    delete card._clipBenchCleanup;
+  };
   const trackPlayhead = () => {
     playFrame = 0;
-    if (!wantPlay) return;
+    if (!currentBench() || !wantPlay) return;
     const time = Number.isFinite(audio.currentTime) ? audio.currentTime : playhead;
     playhead = time;
     if (audio.ended || time >= end - 0.03) {
@@ -3613,12 +3761,13 @@ async function openClipBench(shot) {
     playFrame = requestAnimationFrame(trackPlayhead);
   };
   audio.onplay = () => {
-    if (!wantPlay) return;
+    if (!currentBench() || !wantPlay) return;
     stopTracking();
     playFrame = requestAnimationFrame(trackPlayhead);
     paint();
   };
   audio.onpause = () => {
+    if (!currentBench()) return;
     if (wantPlay && !audio.ended && (audio.currentTime || 0) < end - 0.03) {
       audio.play().catch(() => {});
       return;
@@ -3653,11 +3802,12 @@ async function openClipBench(shot) {
       if (Math.abs((audio.currentTime || 0) - from) > 0.05) audio.currentTime = from;
       await audio.play();
     } catch (error) {
-      if (generation === playGeneration) {
+      if (currentBench() && generation === playGeneration) {
         wantPlay = false;
         toast(error.message);
       }
     }
+    if (!currentBench()) return;
     if (generation !== playGeneration) {
       wantPlay = false;
       audio.pause();
@@ -3924,6 +4074,13 @@ $("clip-preview").addEventListener("ended", stopClipPreview);
 $("grid").addEventListener("click", async (event) => {
   const d = datasetByName(editorName);
   if (!d || !d.shots) return;
+  const selectionRow = event.target.closest(".clip[data-shot]");
+  if (selectionRow && !clipSelectionIgnored(event)) {
+    const shot = d.shots[Number(selectionRow.dataset.shot)];
+    selectGridClip(selectionRow, !clipSelected.has(shot?.file));
+    refreshClipSelection();
+    return;
+  }
   const videoExpand = event.target.closest("[data-video-expand]");
   if (videoExpand) {
     const shot = d.shots[Number(videoExpand.dataset.videoExpand)];

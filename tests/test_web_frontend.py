@@ -29,6 +29,56 @@ class _Scripts(HTMLParser):
 
 
 class WebFrontendTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify split controls")
+    def test_minimax_toggle_restores_split_settings_and_submits_mode(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        body = html[html.index("function audioBody("):html.index("async function runAudio(")]
+        dialog = html[html.index("function openAutoSplit("):html.index("function audioSelectionHtml(")]
+        script = """
+const assert = require("node:assert/strict");
+const controls = Object.fromEntries(["split-minimax", "split-min", "split-max", "split-silence", "split-discard",
+  "split-cleanup", "audio-language", "audio-run", "audio-stop", "modal-close", "modal-card"].map(id => [id, {}]));
+Object.assign(controls["modal-card"], {classList:{add(){}}});
+for (const [id, value] of Object.entries({"split-min":"4", "split-max":"9", "split-silence":"0.8",
+    "split-discard":"2", "audio-language":"English"})) controls[id].value=value;
+const $ = id => controls[id];
+const editorName = "Voice";
+const datasetByName = () => ({name:"Voice",shots:[{stem:"one",file:"one.wav"}]});
+const AUDIO_LANGUAGES = ["English"], esc = value => value, isVideoShot = () => false;
+const openModal = () => {}, closeModal = () => {}, toolFeedbackHtml = () => "", toast = () => {};
+const stopDatasetTool = () => {};
+""" + body + dialog + """
+let submitted;
+const runAudio = async (task, stems) => {submitted = audioBody(task, stems);};
+(async () => {
+  openAutoSplit("one");
+  controls["split-minimax"].checked = true;
+  controls["split-minimax"].onchange();
+  assert.equal(controls["split-min"].value, "5.2");
+  assert.equal(controls["split-max"].value, "5.2");
+  assert.equal(controls["split-discard"].disabled, true);
+  await controls["audio-run"].onclick();
+  assert.equal(submitted.minimax, true);
+  assert.equal(submitted.split_min, 5.2);
+  assert.equal(submitted.silence_trim, 1);
+  controls["split-minimax"].checked = false;
+  controls["split-minimax"].onchange();
+  assert.equal(controls["split-min"].value, "4");
+  assert.equal(controls["split-max"].value, "9");
+  assert.equal(controls["split-discard"].value, "2");
+  assert.equal(controls["split-discard"].disabled, false);
+  await controls["audio-run"].onclick();
+  assert.equal(submitted.minimax, false);
+  assert.equal(submitted.split_min, 4);
+})().catch(error => {console.error(error); process.exitCode = 1;});
+"""
+        subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+    def test_minimax_audio_limit_is_explained(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        self.assertIn("train video and audio together, not a pure audio-only LoRA", html)
+        self.assertIn("Clips must be at least 5.17 seconds", html)
+
     def test_krea2_preview_controls_hidden_but_settings_preserved(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
         job = html[html.index("async function openJob("):html.index("function audioBody(")]
@@ -219,6 +269,8 @@ const toast = message => errors.push(message);
         checks = """
 const assert = require("node:assert/strict");
 let editorName = null, processing = false, notices = [];
+const clipSelected = new Set();
+let clipSelectionActive = false;
 const elements = Object.fromEntries(["status-panel","view-editor","view-library","editor-title","grid"].map(id =>
   [id,{hidden:false,classList:{add(){},remove(){}}}]));
 const $ = id => elements[id];
@@ -271,7 +323,7 @@ const history = {
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify audio completion")
     def test_batch_fix_audio_stays_open_for_playback_and_selected_revert(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
-        dialog = html[html.index("function openFixAudio("):html.index('$("open-fix-audio").onclick')]
+        dialog = html[html.index("function openFixAudio("):html.index("function refreshClipSelection(")]
         poll = html[html.index("function pollTool("):html.index("async function restoreToolActivity(")]
         run = html[html.index("async function runAudio("):html.index("function openTranscribe(")]
         checks = """
@@ -366,14 +418,14 @@ const clearInterval = () => {};
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify clip cleanup completion")
-    def test_clip_fix_saves_before_closing_and_keeps_failures_open(self) -> None:
+    def test_clip_fix_refreshes_working_copy_for_review_and_keeps_failures_open(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
         edit = html[html.index("  const edit = async (tool, label) =>"):html.index("  const at = (event) =>")]
         checks = """
 const assert = require("node:assert/strict");
 const session = {id:"test"}, d = {name:"test"}, shot = {stem:"clip"};
 const start = 0, end = 1;
-let events = [], fail = "";
+let events = [], fail = "", message = "", applied;
 const busy = async (label, work) => {
   events.push("busy");
   try { return await work(); } finally { events.push("ready"); }
@@ -382,20 +434,23 @@ const api = async path => {
   const action = path.split("/").pop();
   events.push(action);
   if (action === fail) throw Error("failed");
-  return {};
+  return {media:"/cleaned.wav",peaks:[0.2],duration:1};
 };
 const waveCache = {delete(){ events.push("invalidate"); }};
 const closeModal = () => events.push("close");
 const reloadEditor = async () => events.push("reload");
-const applySession = () => events.push("apply");
+const applySession = next => { applied=next; events.push("apply"); };
 const toast = () => events.push("error");
-const updateModalToolStatus = () => {};
+const updateModalToolStatus = (_kind,_dataset,text) => { message=text; };
 """
         checks += edit + """
 (async () => {
   await edit("fix","Fixing");
-  assert.deepEqual(events,["busy","edit","commit","ready","invalidate","close","reload"]);
-  for (fail of ["edit","commit"]) {
+  assert.deepEqual(events,["busy","edit","ready","apply"]);
+  assert.equal(applied.media,"/cleaned.wav");
+  assert.deepEqual(applied.peaks,[0.2]);
+  assert.match(message,/Audio cleanup complete.*Play to review.*OK to save.*Cancel to discard/);
+  for (fail of ["edit"]) {
     events = [];
     await edit("fix","Fixing");
     assert.ok(!events.includes("close"));
@@ -404,10 +459,104 @@ const updateModalToolStatus = () => {};
   fail = ""; events = [];
   await edit("trim","Trimming");
   assert.deepEqual(events,["busy","edit","ready","apply"]);
+  assert.match(message,/Trim complete/);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
         result = subprocess.run(["node"], input=checks, text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify bulk clip deletion")
+    def test_bulk_clip_delete_uses_shared_selection_and_one_confirmation(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        dialog = html[html.index("function refreshClipSelection("):html.index('$("open-fix-audio").onclick')]
+        click = html[html.index('$("grid").addEventListener("click", async (event) =>'):html.index("function readCaptionForm(")]
+        script = r"""
+const assert=require("node:assert/strict");
+let elements={}, confirmation=true, confirmed=[], requests=[], messages=[], failed="", painted;
+let playbackTimer, played=0, clipPlayStem="";
+const listeners={};
+const setTimeout=callback=>{playbackTimer=callback;return 1;}, clearTimeout=()=>{};
+let shelf=0,reloaded=0,closed=0;
+const editorName="Voice & audio";
+let clipSelectionActive=false,clipPlayTimer=0;
+const clipSelected=new Set();
+const dataset={name:editorName,media:"audio",shots:[
+  {stem:"one & two",file:"one & two.wav"},{stem:"three",file:"three.wav"},{stem:"keep",file:"keep.wav"},
+]};
+const $=id=>elements[id]||null, datasetByName=()=>dataset, isImageDataset=d=>d.media==="image";
+const esc=String, captionTimers=new Map(), waveCache=new Map();
+const makeNode=()=>({disabled:false,dataset:{},textContent:"",classList:{toggle(){}},setAttribute(){},
+  addEventListener(type,handler){listeners[type]=handler;}});
+elements=Object.fromEntries(["grid","open-delete-clips","clip-selection-tools","clip-select-all",
+  "clip-selection-count","clip-delete-selected","modal-card","modal-close"].map(id=>[id,makeNode()]));
+const rows=dataset.shots.map((shot,index)=>Object.assign(makeNode(),{dataset:{shot:String(index)}}));
+const document={querySelectorAll:()=>rows,querySelector:()=>({})};
+const playClip=()=>{played++;};
+const openModal=html=>{
+  for(const match of html.matchAll(/id="([^"]+)"/g)) elements[match[1]]=makeNode();
+};
+const bindPaintSelection=(host,selector,isSelected,select,refresh)=>{painted={isSelected,select,refresh};};
+const closeModal=()=>{closed++;}, stopClipPreview=()=>{};
+const confirmAction=async(title,message)=>{confirmed.push(message);return confirmation;};
+const api=async(path,options)=>{
+  requests.push({path,options});
+  if(decodeURIComponent(path.split("/").pop())===failed) throw Error("permission denied");
+};
+const loadShelf=async()=>{shelf++;}, reloadEditor=async()=>{reloaded++;};
+const toast=message=>messages.push(message), log=message=>messages.push(message);
+""" + dialog + click + r"""
+(async()=>{
+  $("open-delete-clips").onclick();
+  assert.equal($("clip-selection-tools").hidden,false);
+  assert.equal($("clip-delete-selected").disabled,true);
+  assert.equal(clipSelectionIgnored({target:{closest:()=>({})}}),true,"playback and editing controls stay separate");
+  assert.equal(clipSelectionIgnored({target:{closest:()=>null}}),false,"card names/borders select");
+  await listeners.click({target:{closest:selector=>selector===".clip[data-shot]" ? rows[0] : null}});
+  assert.equal(clipSelected.has("one & two.wav"),true);
+  await listeners.click({target:{closest:selector=>{
+    if(selector===".clip[data-shot]" || selector===".clip") return rows[0];
+    if(selector==="button, textarea, .frame") return {};
+    return null;
+  }}});
+  assert.equal(clipSelected.size,1,"playback must not alter selection");
+  playbackTimer();
+  assert.equal(played,1,"waveform still plays while selecting");
+  painted.select(rows[1],true); painted.refresh();
+  assert.equal($("clip-selection-count").textContent,"2 selected");
+  confirmation=false;
+  await $("clip-delete-selected").onclick();
+  assert.equal(confirmed.length,1);
+  assert.equal(requests.length,0);
+  confirmation=true; confirmed=[];
+  await $("clip-delete-selected").onclick();
+  assert.equal(confirmed.length,1);
+  assert.match(confirmed[0],/2 selected clips.*captions and saved originals/);
+  assert.deepEqual(requests.map(({path})=>decodeURIComponent(path.split("/").pop())),["one & two","three"]);
+  assert.ok(requests.every(({options})=>options.method==="DELETE"));
+  assert.equal(shelf,1); assert.equal(reloaded,1); assert.equal(closed,1);
+  assert.equal(clipSelected.size,0);
+  assert.equal($("modal-card").dataset.busy,undefined);
+  requests=[];confirmed=[];failed="three";
+  $("clip-select-all").onclick();
+  assert.equal($("clip-selection-count").textContent,"3 selected");
+  $("clip-select-all").onclick();
+  assert.equal($("clip-selection-count").textContent,"0 selected");
+  $("clip-select-all").onclick();
+  await $("clip-delete-selected").onclick();
+  assert.equal(confirmed.length,1);assert.equal(requests.length,3);
+  assert.equal(closed,1);
+  assert.match($("clip-delete-status").textContent,/Deleted 2 of 3.*three.wav: permission denied/);
+  assert.deepEqual([...clipSelected],["three.wav"]);
+  assert.equal($("clip-delete-selected").disabled,false);
+  assert.equal($("modal-close").disabled,false);
+  assert.equal($("modal-card").dataset.busy,undefined);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        result = subprocess.run(["node"], input=script, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('id="open-delete-clips"', html)
+        self.assertIn('.clip-selection-tools[hidden] { display: none; }', html)
+        self.assertIn('$("open-delete-clips").hidden = image;', html)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify popup progress")
     def test_dataset_tools_share_scoped_progress_footers(self) -> None:
@@ -476,12 +625,118 @@ assert.ok(parseFloat(video.style.height) <= 538);
         self.assertIn('card.dataset.busy = "true"', html)
         self.assertIn('delete card.dataset.busy', html)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify playback cleanup")
+    def test_clip_playback_callbacks_stop_when_modal_closes_or_is_replaced(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        modal = html[html.index("function openModal("):html.index("function renderSettings(")]
+        bench = html[html.index("let benchToken ="):html.index("function datasetNameInvalid(")]
+        script = r"""
+const assert = require("node:assert/strict");
+const nodes = new Map(), frames = new Map();
+let frameId = 0, paints = 0, pendingPlay = null;
+const requests = [];
+const $ = id => nodes.get(id) || null;
+const context = {fillRect(){},strokeRect(){}};
+const makeNode = () => ({
+  dataset:{}, classList:{add(){},remove(){}}, textContent:"", value:"", disabled:false,
+  setAttribute(){},removeAttribute(){},querySelectorAll(){return []},addEventListener(){},
+  width:900,height:140,getContext:()=>context,
+});
+const card = makeNode();
+let childIds = [];
+Object.defineProperty(card,"innerHTML",{set(html){
+  childIds.forEach(id=>nodes.delete(id));
+  childIds = [...html.matchAll(/id="([^"]+)"/g)].map(match=>match[1]);
+  childIds.forEach(id=>nodes.set(id,makeNode()));
+  const audio = $("bench-audio");
+  if (audio) Object.assign(audio,{
+    paused:true,ended:false,currentTime:0,load(){},
+    pause(){this.paused=true; if(this.onpause)this.onpause();},
+    play(){this.paused=false; if(this.onplay)this.onplay(); return pendingPlay || Promise.resolve();},
+  });
+}});
+nodes.set("modal-card",card); nodes.set("modal",{hidden:true});
+const document = {activeElement:null};
+const editorName="Voice", datasetByName=()=>({name:"Voice"}), isVideoShot=()=>false;
+const esc=String, clock=value=>String(value), closeNest=()=>{}, attachSettingHelp=()=>{};
+const toolFeedbackHtml=()=>"", updateModalToolStatus=()=>{}, drawWave=()=>{paints++;};
+const waveCache=new Map(), reloadEditor=async()=>{};
+const toast=message=>{throw Error(message);};
+const api=async(path,options)=>{
+  requests.push({path,options});
+  return path.endsWith("/edit")
+    ? {id:"session",duration:4,peaks:[0.2],media:"/cleaned.wav",can_revert:true}
+    : {id:"session",duration:5,peaks:[0.5],media:"/audio.wav",can_revert:false};
+};
+const requestAnimationFrame=callback=>{const id=++frameId;frames.set(id,callback);return id;};
+const cancelAnimationFrame=id=>frames.delete(id);
+const performance={now:()=>1000};
+""" + modal + bench + r"""
+(async()=>{
+  for (const keep of [false,true]) {
+    requests.length=0;
+    await openClipBench({stem:"one",file:"one.wav"});
+    const audio=$("bench-audio");
+    const before=paints;
+    await $("bench-fix").onclick();
+    assert.equal($("bench-audio"),audio);
+    assert.equal($("modal").hidden,false);
+    assert.equal(audio.src,"/cleaned.wav");
+    assert.equal($("bench-duration").textContent,"Duration: 4");
+    assert.equal($("bench-revert").disabled,false);
+    assert.ok(paints>before);
+    assert.ok(!requests.some(({path})=>path.endsWith("/commit")));
+    await $("bench-play").onclick();
+    assert.equal(audio.paused,false);
+    await $(keep ? "bench-ok" : "bench-cancel").onclick();
+    assert.ok(requests.at(-1).path.endsWith(keep ? "/commit" : "/discard"));
+    assert.equal($("modal").hidden,true);
+    assert.equal(frames.size,0);
+  }
+  for (const replace of [false,true]) {
+    await openClipBench({stem:"one",file:"one.wav"});
+    const audio=$("bench-audio");
+    await $("bench-play").onclick();
+    assert.ok(frames.size);
+    const queued=[...frames.values()][0], latePause=audio.onpause;
+    if(replace) openModal('<h2>Auto-Split</h2><span id="new-dialog">Ready</span>',"sheet");
+    else closeModal();
+    assert.equal(frames.size,0);
+    assert.equal(audio.onplay,null);
+    assert.equal(audio.onpause,null);
+    assert.equal(audio.paused,true);
+    assert.equal(card._clipBenchCleanup,undefined);
+    const before=paints;
+    queued(); latePause();
+    assert.equal(paints,before);
+    assert.equal(frames.size,0);
+  }
+  let resolvePlay;
+  pendingPlay=new Promise(resolve=>{resolvePlay=resolve;});
+  await openClipBench({stem:"two",file:"two.wav"});
+  const play=$("bench-play").onclick();
+  closeModal();
+  const before=paints;
+  resolvePlay(); await play;
+  assert.equal(paints,before);
+  assert.equal(frames.size,0);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        result = subprocess.run(["node"], input=script, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_audio_toolbar_and_split_use_shared_dialog_and_selection(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
         for name in ("open-fix-audio", "open-split", "open-transcribe"):
             self.assertIn(f'id="{name}"', html)
         self.assertIn('$("open-transcribe").textContent = "Transcribe all"', html)
         self.assertIn('body.archive_sources = true', html)
+        self.assertIn('id="split-minimax"', html)
+        self.assertIn('body.minimax = Boolean($("split-minimax")?.checked)', html)
+        self.assertIn('"split-min": "5.2", "split-max": "5.2"', html)
+        self.assertIn('splitSettingsBeforeMinimax[id]', html)
+        self.assertIn('Keeps complete words, preferring sentence and pause boundaries.', html)
+        self.assertNotIn('Uses fixed overlapping windows', html)
         self.assertIn('bindPaintSelection(host, "[data-audio-stem]"', html)
         self.assertIn('id="bench-fix"', html)
         self.assertNotIn('id="bench-denoise"', html)

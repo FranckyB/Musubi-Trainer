@@ -46,6 +46,25 @@ def _rgb(path: Path, size: tuple[int, int] = (8, 4)) -> None:
 
 
 class DatasetApiTests(unittest.TestCase):
+    def test_auto_split_passes_minimax_mode_to_worker(self) -> None:
+        audio = self.root / "Ada" / "voice.wav"
+        audio.touch()
+        jobs = ToolJobs(self.root)
+        done = threading.Event()
+
+        def fake_split(*args, **kwargs):
+            self.assertTrue(kwargs["minimax"])
+            done.set()
+            return {"chunks": 1, "skipped": 0, "errors": 0, "error": "", "stopped": False}
+
+        with patch("src.dataset_audio.split_dataset", side_effect=fake_split):
+            jobs.start_audio("Ada", "split", {"stems": ["voice"], "minimax": True})
+            self.assertTrue(done.wait(5))
+            deadline = time.monotonic() + 5
+            while jobs.snapshot("audio")["state"] == "running" and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(jobs.snapshot("audio")["state"], "done")
+
     def test_video_thumbnail_cache_reuses_frames_and_invalidates_on_change(self) -> None:
         import subprocess
 
@@ -370,6 +389,26 @@ class DatasetApiTests(unittest.TestCase):
         self.assertFalse((self.root / "Ada" / "0001.png").exists())
         self.assertFalse((self.root / "Ada" / "0001-masklabel.png").exists())
         self.assertEqual(summarize(self.root / "Ada")["images"], 0)
+
+    def test_removing_selected_clips_keeps_other_clips_and_discards_selected_backups(self) -> None:
+        from src.dataset_audio import ensure_backup, has_backup
+
+        folder = self.root / "Voice"
+        folder.mkdir()
+        clips = [folder / f"clip_{index}.wav" for index in range(3)]
+        with patch("src.dataset_audio.workspace_root", return_value=self.root.parent):
+            for clip in clips:
+                clip.write_bytes(b"audio")
+                clip.with_suffix(".txt").write_text(clip.stem)
+                ensure_backup(folder, clip)
+            for clip in clips[:2]:
+                remove_image(self.root, "Voice", clip.stem)
+                self.assertFalse(clip.exists())
+                self.assertFalse(clip.with_suffix(".txt").exists())
+                self.assertFalse(has_backup(folder, clip))
+            self.assertEqual(clips[2].read_bytes(), b"audio")
+            self.assertEqual(clips[2].with_suffix(".txt").read_text(), clips[2].stem)
+            self.assertTrue(has_backup(folder, clips[2]))
 
     def test_existing_media_stems_support_spaces_unicode_and_glob_characters(self) -> None:
         stem = "A photo [1].part？"
