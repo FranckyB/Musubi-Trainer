@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import array
 import logging
 import re
 import shutil
@@ -10,6 +11,9 @@ import threading
 from functools import wraps
 from pathlib import Path
 from typing import Callable, Concatenate, ParamSpec, TypeVar
+from urllib.parse import quote
+
+from PIL import Image, ImageDraw, ImageOps
 
 from ..dataset_masks import reset_masked_choice, set_masked_choice
 from ..launcher_shared import (
@@ -31,6 +35,8 @@ P = ParamSpec("P")
 R = TypeVar("R")
 _CHECKPOINT_STEP = re.compile(r"step0*(\d+)", re.IGNORECASE)
 _ELEMENT_STEP = re.compile(r"^(?P<base>.+?)(?:-resume)?-step\d{8}(?:-state)?(?:\.safetensors)?$", re.IGNORECASE)
+_JOB_THUMBNAIL = "thumbnail.png"
+_logger = logging.getLogger(__name__)
 
 
 def _element_base(path: Path) -> str | None:
@@ -148,6 +154,7 @@ class TrainQueue:
         self._progress: dict[str, object] | None = None
         self._loss: list[float] = []
         self._error = ""
+        self._legacy_thumbnail_attempts: set[str] = set()
 
     def list_jobs(self) -> list[dict[str, object]]:
         order = self._order()
@@ -178,6 +185,7 @@ class TrainQueue:
                 raise DatasetError("A job must be an object.")
             job = self._job_from_spec(spec)
             self._write(job)
+            self._save_thumbnail(job)
             created.append(self._view(job))
         return created
 
@@ -191,8 +199,12 @@ class TrainQueue:
         self._ensure_not_running(name)
         current = self._read(name)
         requested_name = _text(spec.get("name"))
+        if not is_valid_folder_name(requested_name):
+            raise DatasetError("Job name must be a valid folder name.")
         if requested_name != name:
-            raise DatasetError("Job names cannot be changed while editing.")
+            for folder in self.jobs_root.iterdir():
+                if folder.name != name and folder.name.casefold() == requested_name.casefold():
+                    raise DatasetError("A job folder with this name already exists.", 409)
         if self._status_after_edit({**current, "hold": "0"}) == "resume" and (
             _text(spec.get("model")) != current.get("model")
             or _text(spec.get("network"), "lora") != current.get("network_type", "lora")
@@ -200,15 +212,192 @@ class TrainQueue:
             raise DatasetError("Model and network cannot be changed for a resumable job.")
         fields = self._job_from_spec(spec, existing_name=name)
         updated = {**current, **fields}
-        for key in ("id", "job_name", "training_name", "training_dir", "output_dir", "hold"):
-            if key in current:
-                updated[key] = current[key]
+        if "hold" in current:
+            updated["hold"] = current["hold"]
+        if requested_name == name:
+            for key in ("id", "job_name", "training_name", "training_dir", "output_dir"):
+                if key in current:
+                    updated[key] = current[key]
         if "ltx_gemma_load_in_4bit" not in spec and "ltx_gemma_load_in_4bit" in current:
             updated["ltx_gemma_load_in_4bit"] = current["ltx_gemma_load_in_4bit"]
         updated["status"] = current.get("status", "queued")
-        updated["status"] = self._status_after_edit(updated)
-        self._write(updated)
+        if requested_name == name:
+            updated["status"] = self._status_after_edit(updated)
+            self._write(updated)
+        else:
+            self._rename_job(name, requested_name, current, updated)
+        if current.get("datasets_json") != updated.get("datasets_json"):
+            self._save_thumbnail(updated, replace=True)
+        else:
+            self._save_thumbnail(updated)
         return self._view(updated)
+
+    def _save_thumbnail(
+        self, job: dict[str, str], *, replace: bool = False,
+        job_folder: Path | None = None, archived_datasets: Path | None = None,
+    ) -> None:
+        from .datasets import media_sources
+        from ..dataset_audio import ffmpeg_executable
+        from ..launcher_shared import VALID_IMAGE_EXTENSIONS, VALID_VIDEO_EXTENSIONS
+
+        name = job["training_name"]
+        target = (job_folder or self.jobs_root / name) / _JOB_THUMBNAIL
+        if target.is_file() and not replace:
+            return
+        try:
+            entries = json.loads(job.get("datasets_json") or "[]")
+            for entry in entries:
+                dataset_name = _text(entry.get("name")) if isinstance(entry, dict) else _text(entry)
+                if not DATASET_NAME_PATTERN.fullmatch(dataset_name):
+                    continue
+                dataset = self.datasets_root / dataset_name
+                if not dataset.is_dir() and archived_datasets is not None:
+                    dataset = archived_datasets / dataset_name
+                if not dataset.is_dir():
+                    continue
+                sources = media_sources(dataset)
+                if not sources:
+                    continue
+                source = sources[0]
+                if source.suffix.lower() in VALID_IMAGE_EXTENSIONS:
+                    with Image.open(source) as image:
+                        preview = ImageOps.exif_transpose(image).convert("RGB")
+                        preview.thumbnail((256, 256))
+                elif source.suffix.lower() in VALID_VIDEO_EXTENSIONS:
+                    from io import BytesIO
+                    from .server import video_thumbnail
+                    stat = source.stat()
+                    with Image.open(BytesIO(video_thumbnail(str(source), stat.st_mtime_ns, stat.st_size))) as image:
+                        preview = image.convert("RGB")
+                        preview.thumbnail((256, 256))
+                else:
+                    result = subprocess.run(
+                        [ffmpeg_executable(), "-nostdin", "-loglevel", "error", "-i", str(source),
+                         "-t", "30", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
+                        capture_output=True, timeout=30, check=False,
+                    )
+                    if result.returncode:
+                        raise RuntimeError(result.stderr.decode(errors="replace")[-500:] or "Could not read audio.")
+                    samples = array.array("h")
+                    samples.frombytes(result.stdout[:len(result.stdout) // 2 * 2])
+                    width = max(1, (len(samples) + 255) // 256)
+                    preview = Image.new("RGB", (256, 144), "#161b22")
+                    draw = ImageDraw.Draw(preview)
+                    for x in range(256):
+                        chunk = samples[x * width:(x + 1) * width]
+                        peak = max((abs(value) for value in chunk), default=0) / 32768
+                        height = min(70, max(1, round(peak * 70)))
+                        draw.line((x, 72 - height, x, 72 + height), fill="#6ba6ff")
+                temporary = target.with_name(f"{target.name}.partial")
+                try:
+                    preview.save(temporary, format="PNG")
+                    temporary.replace(target)
+                finally:
+                    temporary.unlink(missing_ok=True)
+                return
+            if replace:
+                target.unlink(missing_ok=True)
+        except (OSError, ValueError, RuntimeError, DatasetError, subprocess.SubprocessError) as exc:
+            _logger.warning("Could not save thumbnail for job %s: %s", name, exc)
+
+    @_locked
+    def snapshot_dataset_thumbnails(self, names: list[str], archives_root: Path) -> None:
+        wanted = set(names)
+        for job in self.list_jobs():
+            if wanted.intersection(job["datasets"]):
+                self._save_thumbnail(self._read(str(job["name"])))
+        for root in job_archive_dirs(archives_root):
+            if not root.is_dir():
+                continue
+            for folder in root.iterdir():
+                settings = folder / JOB_SETTINGS_FILE_NAME
+                if not folder.is_dir() or folder.is_symlink() or not settings.is_file():
+                    continue
+                try:
+                    raw = json.loads(settings.read_text(encoding="utf-8"))
+                    entries = json.loads(raw.get("datasets_json") or "[]")
+                    dataset_names = {_text(item.get("name")) if isinstance(item, dict) else _text(item) for item in entries}
+                    if wanted.intersection(dataset_names):
+                        self._save_thumbnail(raw, job_folder=folder)
+                except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+                    _logger.warning("Could not inspect archived job %s for a thumbnail: %s", folder.name, exc)
+
+    def job_thumbnail(self, name: str) -> Path:
+        self._read(name)
+        folder = self._training_dir(name)
+        path = folder / _JOB_THUMBNAIL
+        if path.is_symlink() or not path.is_file():
+            raise DatasetError("Job thumbnail not found.", 404)
+        return path
+
+    @_locked
+    def restore_legacy_thumbnails(self, archives_root: Path) -> None:
+        from .datasets import dataset_archive_dir
+        archived = dataset_archive_dir(archives_root)
+        if not archived.is_dir():
+            return
+        for job in self.list_jobs():
+            name = str(job["name"])
+            if name in self._legacy_thumbnail_attempts or (self.jobs_root / name / _JOB_THUMBNAIL).is_file():
+                continue
+            missing = [dataset for dataset in job["datasets"] if not (self.datasets_root / dataset).is_dir()]
+            if any((archived / dataset).is_dir() for dataset in missing):
+                self._legacy_thumbnail_attempts.add(name)
+                self._save_thumbnail(self._read(name), archived_datasets=archived)
+
+    def _rename_job(self, name: str, new_name: str, current: dict[str, str], updated: dict[str, str]) -> None:
+        source = self._training_dir(name)
+        output = self._maintenance_output_dir(current, source, name)
+        destination = self.jobs_root / new_name
+        order = [str(job["name"]) for job in self.list_jobs()]
+        original_order = self._order()
+        settings = (source / JOB_SETTINGS_FILE_NAME).read_bytes()
+        renames: list[tuple[str, str]] = []
+        if output.is_dir():
+            names = {item.name.casefold() for item in output.iterdir()}
+            targets: set[str] = set()
+            for item in output.iterdir():
+                base = _element_base(item)
+                if not base:
+                    continue
+                if base.casefold() == name.casefold():
+                    target_base = new_name
+                elif base.casefold() == f"{name}_Klein".casefold():
+                    target_base = f"{new_name}_Klein"
+                else:
+                    continue
+                new_item = _renamed_element_name(item.name, base, target_base)
+                if new_item == item.name:
+                    continue
+                if (item.is_symlink() or new_item.casefold() in targets
+                        or (new_item.casefold() in names and new_item.casefold() != item.name.casefold())):
+                    raise DatasetError(f"Cannot rename job output {item.name}: target exists or source is a link.")
+                renames.append((item.name, new_item))
+                targets.add(new_item.casefold())
+        moved: list[tuple[str, str]] = []
+        try:
+            source.rename(destination)
+            for old, new in renames:
+                (destination / "output" / old).rename(destination / "output" / new)
+                moved.append((old, new))
+            updated.update(
+                id=new_name, job_name=new_name, training_name=new_name,
+                training_dir=str(destination), output_dir=str(destination / "output"),
+            )
+            updated["status"] = self._status_after_edit(updated)
+            self._write(updated)
+            self._save_order([new_name if item == name else item for item in order])
+        except Exception as exc:
+            try:
+                if destination.exists() and not source.exists():
+                    for old, new in reversed(moved):
+                        (destination / "output" / new).rename(destination / "output" / old)
+                    (destination / JOB_SETTINGS_FILE_NAME).write_bytes(settings)
+                    destination.rename(source)
+                self._save_order(original_order)
+            except OSError as rollback_error:
+                raise DatasetError(f"Job rename failed: {exc}. Rollback also failed: {rollback_error}") from exc
+            raise DatasetError(f"Could not rename job: {exc}") from exc
 
     def _status_after_edit(self, job: dict[str, str]) -> str:
         name = job.get("training_name") or job.get("job_name") or ""
@@ -273,6 +462,11 @@ class TrainQueue:
             hold="0",
         )
         self._write(duplicate)
+        original_thumbnail = self.jobs_root / name / _JOB_THUMBNAIL
+        if original_thumbnail.is_file() and not original_thumbnail.is_symlink():
+            shutil.copy2(original_thumbnail, self.jobs_root / duplicate_name / _JOB_THUMBNAIL)
+        else:
+            self._save_thumbnail(duplicate)
         order = self._order()
         if duplicate_name in order:
             order.remove(duplicate_name)
@@ -462,6 +656,7 @@ class TrainQueue:
             source = self.jobs_root / name
             if not source.is_dir():
                 raise DatasetError(f"{name} is not in the queue.", 404)
+            self._save_thumbnail(self._read(name))
             shutil.move(str(source), str(destination / name))
             moved.append(name)
         self._save_order([str(job["name"]) for job in self.list_jobs()])
@@ -551,6 +746,8 @@ class TrainQueue:
                 raise DatasetError(f"{name} is already in the queue.")
             self.jobs_root.mkdir(parents=True, exist_ok=True)
             shutil.move(str(source), str(target))
+            from .datasets import dataset_archive_dir
+            self._save_thumbnail(self._read(name), archived_datasets=dataset_archive_dir(archives_root))
             restored.append(name)
         self._save_order([str(job["name"]) for job in self.list_jobs()])
         return restored
@@ -853,7 +1050,8 @@ class TrainQueue:
         name = _text(spec.get("name"))
         if not is_valid_folder_name(name):
             raise DatasetError("Job name must use letters, numbers, _ and -.")
-        name = self._unused_name(name, excluding=existing_name)
+        if existing_name is None:
+            name = self._unused_name(name)
         raw_datasets = spec.get("datasets")
         if not isinstance(raw_datasets, list) or not raw_datasets:
             raise DatasetError("Choose at least one dataset.")
@@ -940,10 +1138,10 @@ class TrainQueue:
             job["masked_loss"] = _flag(masked)
         return job
 
-    def _unused_name(self, name: str, *, excluding: str | None = None) -> str:
+    def _unused_name(self, name: str) -> str:
         candidate = name
         number = 2
-        while candidate != excluding and (self.jobs_root / candidate).exists():
+        while (self.jobs_root / candidate).exists():
             candidate = f"{name}_{number}"
             number += 1
         return candidate
@@ -1008,7 +1206,9 @@ class TrainQueue:
         if status != "running" and self._has_name_mismatch(raw):
             status = "broken"
         thumb = ""
-        if names:
+        if name and (self.jobs_root / name / _JOB_THUMBNAIL).is_file():
+            thumb = f"/api/jobs/{quote(name, safe='')}/thumbnail"
+        if not thumb and names:
             from .datasets import summarize
 
             folder = self.datasets_root / names[0]

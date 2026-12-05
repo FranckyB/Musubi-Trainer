@@ -654,11 +654,15 @@ class TrainerHandler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True})
             return
         if method == "GET" and parts == ["api", "jobs"]:
+            app.queue.restore_legacy_thumbnails(app.archives_root)
             self._json(200, {"jobs": app.queue.list_jobs()})
             return
         if method == "GET" and parts == ["api", "jobs", "ema-checkpoints"]:
             query = parse_qs(urlparse(self.path).query)
             self._json(200, {"files": app.queue.ema_checkpoint_files((query.get("name") or [""])[0])})
+            return
+        if method == "GET" and len(parts) == 4 and parts[:2] == ["api", "jobs"] and parts[3] == "thumbnail":
+            self._file(app.queue.job_thumbnail(parts[2]), "image/png")
             return
         if method == "GET" and len(parts) == 3 and parts[:2] == ["api", "jobs"]:
             self._json(200, {"settings": app.queue.job_settings(parts[2])})
@@ -825,6 +829,7 @@ class TrainerHandler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True})
             return
         if method == "DELETE" and len(parts) == 3 and parts[:2] == ["api", "datasets"]:
+            app.queue.snapshot_dataset_thumbnails([parts[2]], app.archives_root)
             delete_dataset(app.datasets_root, parts[2])
             self._json(200, {"deleted": parts[2]})
             return
@@ -879,6 +884,7 @@ class TrainerHandler(BaseHTTPRequestHandler):
         if method == "POST" and parts == ["api", "datasets", "archive"]:
             body = self._body()
             names = _names(body.get("names"))
+            app.queue.snapshot_dataset_thumbnails(names, app.archives_root)
             self._json(200, {"archived": archive_datasets(app.datasets_root, dataset_archive_dir(app.archives_root), names)})
             return
         if method == "POST" and parts == ["api", "datasets", "restore"]:

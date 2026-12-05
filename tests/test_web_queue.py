@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -34,6 +36,117 @@ class QueueActionTests(unittest.TestCase):
         root = Path(self._tmp.name) / "musubi"
         (root / "src" / "musubi_tuner").mkdir(parents=True, exist_ok=True)
         return RuntimeConfig(root, Path(sys.executable), self.jobs, "klein-base-9b", None, None, None)
+
+    def test_job_thumbnail_survives_dataset_and_job_archiving_and_rename(self) -> None:
+        from PIL import Image
+        image = self.datasets / "Ada" / "portrait.png"
+        Image.new("RGB", (500, 300), "red").save(image)
+        self.queue.snapshot_dataset_thumbnails(["Ada"], self.archives)
+        saved = self.queue.job_thumbnail("AdaRun")
+        with Image.open(saved) as thumb:
+            self.assertEqual(thumb.size, (256, 154))
+        self.assertEqual(self.queue.list_jobs()[0]["thumb"], "/api/jobs/AdaRun/thumbnail")
+        self.queue.archive_finished(self.archives, ["AdaRun"])
+        shutil_path = self.archives / "Datasets" / "Ada"
+        shutil_path.parent.mkdir(parents=True)
+        (self.datasets / "Ada").rename(shutil_path)
+        self.queue.restore_jobs(self.archives, ["AdaRun"])
+        self.assertTrue(self.queue.job_thumbnail("AdaRun").is_file())
+        with self.assertRaises(DatasetError):
+            self.queue.edit_job("AdaRun", {"name": "AdaRun", "datasets": ["Ada"], "model": "sdxl"})
+        (self.datasets / "New").mkdir()
+        Image.new("RGB", (80, 80), "blue").save(self.datasets / "New" / "blue.png")
+        self.queue.edit_job("AdaRun", {"name": "Renamed", "datasets": ["New"], "model": "sdxl"})
+        with Image.open(self.queue.job_thumbnail("Renamed")) as thumb:
+            self.assertEqual(thumb.getpixel((0, 0)), (0, 0, 255))
+        self.assertEqual(self.queue.list_jobs()[0]["thumb"], "/api/jobs/Renamed/thumbnail")
+
+    def test_restore_legacy_job_recovers_thumbnail_from_archived_dataset(self) -> None:
+        from PIL import Image
+        Image.new("RGB", (40, 30), "green").save(self.datasets / "Ada" / "portrait.png")
+        self.queue.archive_finished(self.archives, ["AdaRun"])
+        (self.archives / "Jobs" / "AdaRun" / "thumbnail.png").unlink()
+        archived_dataset = self.archives / "Datasets" / "Ada"
+        archived_dataset.parent.mkdir(parents=True)
+        (self.datasets / "Ada").rename(archived_dataset)
+        self.queue.restore_jobs(self.archives, ["AdaRun"])
+        self.assertTrue(self.queue.job_thumbnail("AdaRun").is_file())
+
+    def test_existing_restored_job_recovers_legacy_archived_thumbnail(self) -> None:
+        from PIL import Image
+        Image.new("RGB", (40, 30), "green").save(self.datasets / "Ada" / "portrait.png")
+        archived_dataset = self.archives / "Datasets" / "Ada"
+        archived_dataset.parent.mkdir(parents=True)
+        (self.datasets / "Ada").rename(archived_dataset)
+        self.assertFalse((self.jobs / "AdaRun" / "thumbnail.png").exists())
+        self.queue.restore_legacy_thumbnails(self.archives)
+        self.assertTrue(self.queue.job_thumbnail("AdaRun").is_file())
+
+    def test_snapshot_existing_archived_jobs_before_dataset_disappears(self) -> None:
+        from PIL import Image
+        Image.new("RGB", (40, 30), "green").save(self.datasets / "Ada" / "portrait.png")
+        self.queue.archive_finished(self.archives, ["AdaRun"])
+        thumbnail = self.archives / "Jobs" / "AdaRun" / "thumbnail.png"
+        thumbnail.unlink()
+        self.queue.snapshot_dataset_thumbnails(["Ada"], self.archives)
+        self.assertTrue(thumbnail.is_file())
+
+    def test_audio_thumbnail_and_image_snapshot_on_job_creation(self) -> None:
+        import math
+        import struct
+        import wave
+        from PIL import Image
+        Image.new("RGB", (20, 20), "red").save(self.datasets / "Ada" / "portrait.png")
+        self.queue.create_jobs([{"name": "Image", "datasets": ["Ada"], "model": "sdxl"}])
+        self.assertTrue(self.queue.job_thumbnail("Image").is_file())
+        audio = self.datasets / "Audio"
+        audio.mkdir()
+        (audio / "musubi.kind").write_text("audio", encoding="utf-8")
+        with wave.open(str(audio / "clip.wav"), "wb") as file:
+            file.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+            file.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(i / 10))) for i in range(8000)))
+        self.queue.create_jobs([{"name": "Audio", "datasets": ["Audio"], "model": "sdxl"}])
+        with Image.open(self.queue.job_thumbnail("Audio")) as thumb:
+            self.assertEqual(thumb.size, (256, 144))
+            self.assertNotEqual(thumb.getpixel((40, 72)), thumb.getpixel((40, 0)))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is required for video thumbnails")
+    def test_video_job_thumbnail_uses_first_frame(self) -> None:
+        from PIL import Image
+        folder = self.datasets / "Video"
+        folder.mkdir()
+        (folder / "musubi.kind").write_text("video", encoding="utf-8")
+        subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=64x48:r=1",
+             "-t", "1", "-threads", "1", str(folder / "clip.mp4")],
+            check=True, capture_output=True,
+        )
+        self.queue.create_jobs([{"name": "Video", "datasets": ["Video"], "model": "sdxl"}])
+        with Image.open(self.queue.job_thumbnail("Video")) as thumb:
+            red, green, blue = thumb.getpixel((10, 10))
+            self.assertGreater(red, 200)
+            self.assertLess(green + blue, 50)
+
+    def test_dataset_archive_route_preserves_legacy_job_thumbnail(self) -> None:
+        from PIL import Image
+        from src.web.server import App, TrainerServer
+        Image.new("RGB", (40, 30), "red").save(self.datasets / "Ada" / "portrait.png")
+        server = TrainerServer(("127.0.0.1", 0), App(self.datasets, self.archives))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        request = urllib.request.Request(
+            base + "/api/datasets/archive", method="POST",
+            data=json.dumps({"names": ["Ada"]}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request) as response:
+            self.assertEqual(json.load(response)["archived"], ["Ada"])
+        self.assertFalse((self.datasets / "Ada").exists())
+        with urllib.request.urlopen(base + "/api/jobs/AdaRun/thumbnail") as response:
+            self.assertTrue(response.read().startswith(b"\x89PNG"))
 
     def test_training_uses_empty_caption_default_and_full_output(self) -> None:
         from unittest import mock
@@ -136,8 +249,92 @@ class QueueActionTests(unittest.TestCase):
         self.assertEqual(stored["learning_rate"], "0.0002")
         self.assertEqual(stored["train_steps"], "2000")
         self.assertEqual(json.loads(stored["datasets_json"])[0]["num_repeats"], 3)
+
+    def test_edit_rename_preserves_order_progress_and_output_files(self) -> None:
+        self.queue.create_jobs([{"name": "BeaRun", "datasets": ["Ada"], "model": "sdxl"}])
+        folder = self.jobs / "AdaRun"
+        output = folder / "output"
+        output.mkdir()
+        (output / "AdaRun-step00000500.safetensors").write_bytes(b"weights")
+        (output / "AdaRun-step00000500-state").mkdir()
+        (output / "AdaRun_Klein.safetensors").write_bytes(b"final")
+        (folder / "progress.json").write_text('{"completed_step": 500}', encoding="utf-8")
+        (folder / "cache").mkdir()
+        (folder / "cache" / "data").write_bytes(b"cache")
+        job = self.queue._read("AdaRun")
+        job["desktop_only_option"] = "keep"
+        job["hold"] = "1"
+        self.queue._write(job)
+        result = self.queue.edit_job("AdaRun", {
+            "name": "New Name", "datasets": ["Ada"], "model": "sdxl", "steps": 1000,
+        })
+        renamed = self.jobs / "New Name"
+        self.assertFalse(folder.exists())
+        self.assertEqual(result["name"], "New Name")
+        self.assertEqual(result["status"], "paused")
+        stored = self.queue._read("New Name")
+        self.assertEqual([stored[key] for key in ("id", "job_name", "training_name")], ["New Name"] * 3)
+        self.assertEqual(stored["training_dir"], str(renamed))
+        self.assertEqual(stored["output_dir"], str(renamed / "output"))
+        self.assertEqual(stored["desktop_only_option"], "keep")
+        self.assertEqual((renamed / "cache" / "data").read_bytes(), b"cache")
+        self.assertEqual((renamed / "output" / "New Name-step00000500.safetensors").read_bytes(), b"weights")
+        self.assertTrue((renamed / "output" / "New Name-step00000500-state").is_dir())
+        self.assertTrue((renamed / "output" / "New Name_Klein.safetensors").is_file())
+        self.assertEqual([job["name"] for job in self.queue.list_jobs()], ["New Name", "BeaRun"])
+        self.queue.hold("New Name", False)
+        self.assertEqual(self.queue.job_settings("New Name")["status"], "resume")
+
+    def test_edit_rename_rejects_duplicate_and_unsafe_paths(self) -> None:
+        self.queue.create_jobs([{"name": "Other", "datasets": ["Ada"], "model": "sdxl"}])
+        spec = {"name": "other", "datasets": ["Ada"], "model": "sdxl"}
         with self.assertRaises(DatasetError):
-            self.queue.edit_job("AdaRun", {"name": "Other", "datasets": ["Ada"], "model": "sdxl"})
+            self.queue.edit_job("AdaRun", spec)
+        with self.assertRaises(DatasetError):
+            self.queue.edit_job("AdaRun", {**spec, "name": ""})
+        self.queue._state = "running"
+        self.queue._name = "AdaRun"
+        with self.assertRaises(DatasetError):
+            self.queue.edit_job("AdaRun", {**spec, "name": "NewName"})
+        self.queue._state = "idle"
+        self.queue._name = ""
+        job = self.queue._read("AdaRun")
+        job["output_dir"] = str(self.jobs / "Other")
+        self.queue._write(job)
+        with self.assertRaises(DatasetError):
+            self.queue.edit_job("AdaRun", {**spec, "name": "NewName"})
+        self.assertTrue((self.jobs / "AdaRun").is_dir())
+
+    def test_edit_rename_handles_case_only_changes_and_checkpoint_conflicts(self) -> None:
+        output = self.jobs / "AdaRun" / "output"
+        output.mkdir()
+        (output / "AdaRun.safetensors").write_bytes(b"old")
+        (output / "NewName.safetensors").write_bytes(b"other")
+        spec = {"name": "NewName", "datasets": ["Ada"], "model": "sdxl"}
+        with self.assertRaises(DatasetError):
+            self.queue.edit_job("AdaRun", spec)
+        self.assertEqual((output / "AdaRun.safetensors").read_bytes(), b"old")
+        self.assertEqual((output / "NewName.safetensors").read_bytes(), b"other")
+        result = self.queue.edit_job("AdaRun", {**spec, "name": "adarun"})
+        self.assertEqual(result["name"], "adarun")
+        self.assertEqual((self.jobs / "adarun" / "output" / "adarun.safetensors").read_bytes(), b"old")
+
+    def test_edit_rename_rolls_back_on_settings_write_failure(self) -> None:
+        from unittest import mock
+        order = self.queue._order()
+        from src.launcher_shared import JOB_SETTINGS_FILE_NAME
+        settings = self.jobs / "AdaRun" / JOB_SETTINGS_FILE_NAME
+        original = settings.read_bytes()
+        output = settings.parent / "output"
+        output.mkdir()
+        (output / "AdaRun-step00000010.safetensors").write_bytes(b"checkpoint")
+        with mock.patch.object(self.queue, "_write", side_effect=OSError("disk error")):
+            with self.assertRaisesRegex(DatasetError, "disk error"):
+                self.queue.edit_job("AdaRun", {"name": "NewName", "datasets": ["Ada"], "model": "sdxl"})
+        self.assertFalse((self.jobs / "NewName").exists())
+        self.assertEqual(settings.read_bytes(), original)
+        self.assertEqual((output / "AdaRun-step00000010.safetensors").read_bytes(), b"checkpoint")
+        self.assertEqual(self.queue._order(), order)
 
     def test_edit_recalculates_done_and_resume_from_progress(self) -> None:
         folder = self.jobs / "AdaRun"
@@ -281,6 +478,12 @@ class QueueActionTests(unittest.TestCase):
 
         settings = request("/api/jobs/AdaRun")["settings"]
         self.assertEqual(settings["job_name"], "AdaRun")
+        from PIL import Image
+        Image.new("RGB", (50, 50), "red").save(self.datasets / "Ada" / "preview.png")
+        self.queue.snapshot_dataset_thumbnails(["Ada"], self.archives)
+        with urllib.request.urlopen(base + "/api/jobs/AdaRun/thumbnail") as response:
+            self.assertEqual(response.headers.get_content_type(), "image/png")
+            self.assertTrue(response.read().startswith(b"\x89PNG"))
         edited = request("/api/jobs/AdaRun", "PUT", {
             "name": "AdaRun",
             "datasets": ["Ada"],
@@ -291,6 +494,12 @@ class QueueActionTests(unittest.TestCase):
         self.assertEqual(self.queue._read("AdaRun")["learning_rate"], "0.0003")
         duplicated = request("/api/jobs/duplicate", "POST", {"name": "AdaRun"})
         self.assertEqual(duplicated["job"]["name"], "AdaRun_copy")
+        renamed = request("/api/jobs/AdaRun", "PUT", {
+            "name": "Renamed", "datasets": ["Ada"], "model": "sdxl",
+        })
+        self.assertEqual(renamed["job"]["name"], "Renamed")
+        self.assertEqual(request("/api/jobs/Renamed")["settings"]["job_name"], "Renamed")
+        self.assertFalse((self.jobs / "AdaRun").exists())
 
     def test_merge_writes_beside_the_checkpoints(self) -> None:
         from unittest import mock

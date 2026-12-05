@@ -29,6 +29,69 @@ class _Scripts(HTMLParser):
 
 
 class WebFrontendTests(unittest.TestCase):
+    def test_krea2_preview_controls_hidden_but_settings_preserved(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        job = html[html.index("async function openJob("):html.index("function audioBody(")]
+        self.assertNotIn('"Preview generation"', job)
+        self.assertNotIn('>Turbo sampling<', job)
+        self.assertIn('form = draftFromPreset(storedProfile, true)', job)
+        self.assertEqual(job.count('krea2_sample_prompts: form.prompts || ""'), 2)
+        self.assertEqual(job.count('krea2_turbo_mode: form.turbo || "raw"'), 2)
+
+    def test_job_and_settings_use_readable_form_text(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        self.assertIn(".modal.job .field, .modal.job .hint, .modal.job .note, .modal.job .job-help,", html)
+        self.assertIn(".modal.settings .field, .modal.settings .hint, .modal.settings .comp-row { font-size: 13px; }", html)
+        self.assertNotIn(".modal.job .job-name-row .multi { font-size: 11px; }", html)
+
+    def test_job_editor_accepts_no_initial_selection_but_requires_dataset_to_save(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        job = html[html.index("async function openJob("):html.index("function audioBody(")]
+        self.assertNotIn("Select one or more datasets first.", job)
+        self.assertIn("No datasets added yet.", job)
+        self.assertIn("No datasets available", job)
+        self.assertIn("Add a dataset to estimate epochs.", job)
+        self.assertIn("Add at least one dataset before saving.", job)
+        self.assertLess(job.index("if (!jobNames.length || missingDatasets.length)"), job.index('toast("LoRA name is required.")'))
+
+    def test_dataset_card_names_truncate_with_full_name_on_hover(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        css = html[html.index("  .card-meta strong {"):html.index("  .card-meta span")]
+        self.assertIn("overflow: hidden", css)
+        self.assertIn("text-overflow: ellipsis", css)
+        self.assertIn("white-space: nowrap", css)
+        self.assertIn('<strong title="${esc(d.name)}">${esc(d.name)}</strong>', html)
+
+    def test_dataset_picker_floats_above_frame_and_cleans_up(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        menu_css = html[html.index("  .dset-add-menu {"):html.index("  .dset-add-menu button")]
+        self.assertIn("position: fixed", menu_css)
+        self.assertIn("max-height: 220px", menu_css)
+        self.assertIn("overflow: auto", menu_css)
+        self.assertIn('aria-expanded="false" aria-controls="job-add-menu"', html)
+        self.assertIn('face.setAttribute("aria-expanded", "true")', html)
+        self.assertIn('face.setAttribute("aria-expanded", "false")', html)
+        self.assertIn('if ($("modal-card")._datasetPickerCleanup)', html)
+
+    def test_missing_datasets_are_editable_and_context_menus_are_separated(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        job = html[html.index("async function openJob("):html.index("function audioBody(")]
+        self.assertNotIn("Restore the missing datasets before editing", job)
+        self.assertIn("Missing dataset — remove or restore before saving", job)
+        self.assertIn("const missingDatasets = jobNames.filter", job)
+        self.assertIn("if (!jobNames.length || missingDatasets.length)", job)
+        dataset_menu = html[html.index("function showDatasetMenu("):html.index("function showJobMenu(")]
+        self.assertRegex(dataset_menu, r'data-dataset-action="open"[\s\S]*?<hr>[\s\S]*?data-dataset-action="archive"[\s\S]*?<hr>[\s\S]*?data-dataset-action="delete"')
+        job_menu = html[html.index("function showJobMenu("):html.index("function bindPaintSelection(")]
+        self.assertRegex(job_menu, r'data-job-action="archive"[\s\S]*?<hr>[\s\S]*?data-job-action="delete"')
+        self.assertIn('if (action === "archive") await archiveDatasets([name]);', html)
+
+    def test_job_editor_allows_rename_but_multi_job_name_remains_disabled(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        self.assertIn('${multi ? "disabled" : ""} placeholder="${multi ? "Named from each dataset" : ""}', html)
+        self.assertNotIn('${multi || editing ? "disabled" : ""}', html)
+        self.assertIn('if (!multi && !$("job-name").value.trim())', html)
+        self.assertIn('encodeURIComponent(existingName)', html)
     def test_mask_toggle_matches_toolbar_size_and_sits_beside_masks(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
         self.assertIn('.mask-toggle { width: 28px; height: 28px; flex: 0 0 28px;', html)

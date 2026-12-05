@@ -65,7 +65,7 @@
   .thumb svg, .thumb img { width: 100%; height: 100%; display: block; object-fit: contain; background: #101216; }
   .thumb.image-thumb > img { border: 1px solid var(--image-frame); }
   .card-meta { padding: 12px 12px 10px; }
-  .card-meta strong { display: block; font-size: 15px; font-weight: 650; line-height: 1.3; }
+  .card-meta strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 650; line-height: 1.3; }
   .card-meta span { color: var(--muted); font-size: 13px; line-height: 1.35; }
   .edit-btn { width: 100%; height: 30px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: #22262c; font-size: 13px; }
   .edit-btn:hover { background: #3a424c; }
@@ -393,7 +393,7 @@
   .disc .body[hidden] { display: none; }
   .disc .body .dset-row strong { color: var(--text); }
   .modal.job {
-    width: min(920px, 100%);
+    width: min(1040px, 100%);
     background: var(--panel);
     color: #ffffff;
   }
@@ -479,7 +479,7 @@
   .modal.job h2 { margin: 0 0 8px; font-size: 18px; }
   .modal.job .job-card { padding: 8px 10px; margin-top: 6px; }
   .modal.job .job-cols { gap: 6px 16px; }
-  .modal.job .job-help { font-size: 11px; margin-top: 4px; }
+  .modal.job .job-help { margin-top: 4px; }
   .modal.job .disc { margin-top: 6px; }
   .modal.job .disc > button { min-height: 28px; padding: 4px 10px; }
   .modal.job .disc .body { padding: 6px 10px 8px; }
@@ -491,15 +491,18 @@
     .modal.job .job-est { flex-basis: 100%; }
   }
   @media (min-width: 720px) {
-    .modal.job .job-cols > .field { display: grid; grid-template-columns: 140px minmax(0, 1fr); align-items: center; gap: 8px; }
+    .modal.job .job-cols > .field { display: grid; grid-template-columns: 165px minmax(0, 1fr); align-items: center; gap: 8px; }
     .modal.job .job-cols > .field > input,
     .modal.job .job-cols > .field > select { min-width: 0; }
     .modal.job .preset-select-field { display: grid; grid-template-columns: 60px minmax(0, 1fr); align-items: center; }
     .modal.job .job-model-field { flex-direction: row; align-items: center; gap: 8px; }
     .modal.job .job-model-field select { min-width: 0; }
     .modal.job .job-name-field { display: grid; grid-template-columns: 70px minmax(0, 1fr); align-items: center; max-width: none; }
-    .modal.job .job-name-row .multi { font-size: 11px; }
   }
+  .modal.settings { width: min(1040px, 100%); }
+  .modal.job .field, .modal.job .hint, .modal.job .note, .modal.job .job-help,
+  .modal.job .check, .modal.job .multi,
+  .modal.settings .field, .modal.settings .hint, .modal.settings .comp-row { font-size: 13px; }
   .modal.settings .tabs button.on { color: #ffffff; border-bottom-color: var(--blue); }
   .modal.settings input[type="checkbox"] { accent-color: var(--blue); }
   .modal.settings .block {
@@ -530,7 +533,7 @@
     .modal.settings .comp-row > span:first-child { grid-column: 1 / -1; }
   }
   .setting-help-label { align-self: flex-start; justify-self: start; text-decoration: underline dotted #8493a5; text-underline-offset: 3px; cursor: help; }
-  .setting-help-popup { position: fixed; z-index: 30; width: max-content; max-width: min(320px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; padding: 10px 12px; background: #171d26; border: 1px solid #53667c; border-radius: 6px; box-shadow: 0 8px 24px #0009; color: #e7edf5; font-size: 12px; line-height: 1.45; white-space: normal; pointer-events: none; }
+  .setting-help-popup { position: fixed; z-index: 30; width: max-content; max-width: min(320px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; padding: 10px 12px; background: #171d26; border: 1px solid #53667c; border-radius: 6px; box-shadow: 0 8px 24px #0009; color: #e7edf5; font-size: 13px; line-height: 1.45; white-space: normal; pointer-events: none; }
   .setting-help-popup strong { display: block; color: #aacafa; margin-bottom: 4px; }
   .modal.settings .field input:focus,
   .modal.settings .field select:focus,
@@ -548,10 +551,11 @@
   .dset-add-btn { width: 100%; height: 34px; display: flex; align-items: center; gap: 8px; text-align: left; background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); }
   .dset-add-btn img, .dset-add-menu img { width: 24px; height: 24px; object-fit: cover; border-radius: 2px; background: #101216; flex: 0 0 auto; }
   .dset-add-btn .blank, .dset-add-menu .blank { width: 24px; height: 24px; background: #2a2e34; border-radius: 2px; flex: 0 0 auto; }
-  .dset-add-menu { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 3; max-height: 220px; overflow: auto; background: #171a1f; border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow); }
+  .dset-add-menu { position: fixed; z-index: 4; max-height: 220px; overflow: auto; background: #171a1f; border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow); }
   .dset-add-menu button { display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; background: transparent; border: 0; border-bottom: 1px solid #2a2e34; padding: 6px 8px; color: inherit; }
   .dset-add-menu button:hover, .dset-add-menu button.on { background: #24344a; }
   .preset-actions { display: flex; gap: 8px; align-items: center; }
+  .dset-add + #job-add-btn { align-self: flex-start; margin-top: 3px; }
   .preset-actions input { flex: 1; background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; height: 28px; padding: 0 8px; color: var(--text); }
   @media (max-width: 640px) {
     .preset-row { flex-wrap: wrap; }
@@ -982,7 +986,7 @@ function renderCards() {
         <span class="sr" style="position:absolute;left:-999px">${esc(d.name)}</span>
       </button>
       <div class="card-meta">
-        <div data-select="${esc(d.name)}"><strong>${esc(d.name)}</strong><span>${countLabel(d)}</span></div>
+        <div data-select="${esc(d.name)}"><strong title="${esc(d.name)}">${esc(d.name)}</strong><span>${countLabel(d)}</span></div>
       </div>
       <button class="edit-btn" type="button" data-edit="${esc(d.name)}">Edit</button>
     </article>`;
@@ -1127,6 +1131,8 @@ function showDatasetMenu(event, name) {
   const menu = $("dataset-menu");
   menu.innerHTML = `<button type="button" data-dataset-action="open" data-name="${esc(name)}">Open Dataset</button>
     <hr>
+    <button type="button" data-dataset-action="archive" data-name="${esc(name)}">Archive dataset</button>
+    <hr>
     <button type="button" data-dataset-action="delete" data-name="${esc(name)}">Delete dataset</button>`;
   placeMenu(menu, event);
 }
@@ -1152,6 +1158,7 @@ function showJobMenu(event, name) {
     <button type="button" data-job-action="stop" data-name="${esc(name)}">Stop Job</button>
     <hr>
     <button type="button" data-job-action="archive" data-name="${esc(name)}">Archive Job</button>
+    <hr>
     <button type="button" data-job-action="delete" data-name="${esc(name)}">Delete Job</button>`;
   placeMenu(menu, event);
 }
@@ -2070,6 +2077,7 @@ function attachSettingHelp(card) {
 function openModal(html, kind) {
   const playing = $("bench-audio");
   if (playing) playing.pause();
+  if ($("modal-card")._datasetPickerCleanup) $("modal-card")._datasetPickerCleanup();
   closeNest();
   $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings", "ema", "restore", "dataset-tool", "duplicates");
   $("modal-card").removeAttribute("aria-labelledby");
@@ -2083,6 +2091,7 @@ function openModal(html, kind) {
 function closeModal() {
   if ($("modal-card").dataset.processing === "true") return;
   if ($("modal-card").dataset.busy === "true") return;
+  if ($("modal-card")._datasetPickerCleanup) $("modal-card")._datasetPickerCleanup();
   const reviewPlayer = $("fix-review-audio");
   if (reviewPlayer) {
     reviewPlayer.pause();
@@ -2357,6 +2366,53 @@ function presetFromSaved(record) {
   built.textLr = values.sd_text_encoder_lr || "";
   return built;
 }
+function bindDatasetPicker(card, face, menu) {
+  const hide = () => {
+    menu.hidden = true;
+    face.setAttribute("aria-expanded", "false");
+  };
+  const outside = (event) => {
+    if (!face.contains(event.target) && !menu.contains(event.target)) hide();
+  };
+  const escape = (event) => {
+    if (event.key === "Escape" && !menu.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      hide();
+      face.focus();
+    }
+  };
+  face.onclick = () => {
+    if (!menu.hidden) { hide(); return; }
+    menu.hidden = false;
+    face.setAttribute("aria-expanded", "true");
+    const anchor = face.getBoundingClientRect();
+    const bounds = card.getBoundingClientRect();
+    const top = Math.max(8, bounds.top + 8);
+    const bottom = Math.min(window.innerHeight - 8, bounds.bottom - 8);
+    const above = Math.max(0, anchor.top - top - 4);
+    const below = Math.max(0, bottom - anchor.bottom - 4);
+    const desired = Math.min(220, menu.scrollHeight + 2);
+    const openAbove = below < desired && above > below;
+    const height = Math.min(desired, openAbove ? above : below);
+    menu.style.left = `${anchor.left}px`;
+    menu.style.width = `${anchor.width}px`;
+    menu.style.maxHeight = `${height}px`;
+    menu.style.top = `${openAbove ? anchor.top - height - 4 : anchor.bottom + 4}px`;
+  };
+  card.addEventListener("scroll", hide);
+  window.addEventListener("resize", hide);
+  window.addEventListener("keydown", escape, true);
+  document.addEventListener("pointerdown", outside, true);
+  card._datasetPickerCleanup = () => {
+    hide();
+    card.removeEventListener("scroll", hide);
+    window.removeEventListener("resize", hide);
+    window.removeEventListener("keydown", escape, true);
+    document.removeEventListener("pointerdown", outside, true);
+    delete card._datasetPickerCleanup;
+  };
+}
 async function openJob(existingName = "") {
   const editing = Boolean(existingName);
   if (editing && jobs.some((job) => job.name === existingName && job.status === "running")) {
@@ -2371,23 +2427,25 @@ async function openJob(existingName = "") {
       toast(error.message);
       return;
     }
+  } else {
+    try {
+      await loadShelf();
+    } catch (error) {
+      toast(`Could not load datasets: ${error.message}`);
+      return;
+    }
   }
   let names = [...selected];
   if (editing) {
     try {
       const saved = JSON.parse(existingSettings.datasets_json || "[]");
       names = saved.map((item) => typeof item === "string" ? item : item.name);
-      const missing = names.filter((name) => !datasets.some((item) => item.name === name));
-      if (missing.length) {
-        toast(`Restore the missing datasets before editing: ${missing.join(", ")}.`);
-        return;
-      }
+      if (!names.length && existingSettings.dataset_name) names = [existingSettings.dataset_name];
     } catch (error) {
       toast(`Could not read datasets for ${existingName}: ${error.message}`);
       return;
     }
   }
-  if (!names.length) { toast(editing ? "This job has no available source datasets." : "Select one or more datasets first."); return; }
   try {
     applyModelSettings(await api("/api/model-settings"));
   } catch (error) {
@@ -2519,12 +2577,6 @@ async function openJob(existingName = "") {
     take("ltxMode", "LTX mode");
     take("ltxTarget", "LoRA target preset");
     take("firstFrame", "First-frame conditioning p");
-    take("prompts", "Sample prompts");
-    take("everyEpochs", "Every N epochs");
-    take("guidance", "Guidance scale");
-    take("turbo", "Turbo sampling");
-    take("turboPath", "Turbo LoRA path");
-    take("turboMult", "Turbo LoRA multiplier");
     take("unet", "U-Net LR override");
     take("textLr", "Text Encoder LR override");
     takeBox("compile", "Torch Compile");
@@ -2534,8 +2586,6 @@ async function openJob(existingName = "") {
     takeBox("tf32", "Allow TF32");
     takeBox("cudnn", "cuDNN");
     takeBox("gemma", "Gemma load in 4-bit");
-    takeBox("sampleFirst", "Sample at first");
-    takeBox("turboCache", "Cache Turbo DiT");
     if (hasBox("Use mask")) maskedChoice = readBox("Use mask");
     $("modal-card").querySelectorAll(".ds-repeats").forEach((input) => {
       dsRepeats[input.dataset.dataset] = Number(input.value) || form.repeats;
@@ -2553,7 +2603,6 @@ async function openJob(existingName = "") {
   }
   function specificSummary(family, f) {
     if (family === "LTX") return f.ltxMode;
-    if (family === "Krea2") return f.prompts ? "sample prompts configured" : "optional training previews";
     return "";
   }
   function refreshSummaries(family, f, moss, scripts, swap, items, covered, supported) {
@@ -2574,7 +2623,10 @@ async function openJob(existingName = "") {
     if (line) line.textContent = trainingSummary(f);
     const est = card.querySelector(".job-est");
     if (est) {
-      if (multi) {
+      if (!jobNames.length) {
+        est.textContent = "Add a dataset to estimate epochs.";
+        est.title = "";
+      } else if (multi) {
         const chosen = jobNames.map(datasetByName).filter(Boolean);
         est.textContent = `${chosen.length} jobs · ${f.steps} steps each`;
         est.title = chosen.map((d) => `${d.name} ≈ ${epochs(d.images, f.steps, f.repeats, f.batch, f.accum || 1).epochs.toFixed(1)} epochs`).join(" · ");
@@ -2590,11 +2642,11 @@ async function openJob(existingName = "") {
   function addDatasetPicker(usedNames) {
     const available = datasets.filter((item) => !usedNames.includes(item.name));
     if (!available.length) {
-      return `<button class="dset-add-btn" id="job-add-btn-face" type="button" disabled>${tinyThumb(null)}<span>All datasets are in this job</span></button>`;
+      return `<button class="dset-add-btn" id="job-add-btn-face" type="button" disabled>${tinyThumb(null)}<span>${datasets.length ? "All datasets are in this job" : "No datasets available"}</span></button>`;
     }
     if (!addPick || !available.some((item) => item.name === addPick)) addPick = available[0].name;
     const current = available.find((item) => item.name === addPick) || available[0];
-    return `<button class="dset-add-btn" id="job-add-btn-face" type="button">${tinyThumb(current)}<span>${esc(current.name)}</span></button>
+    return `<button class="dset-add-btn" id="job-add-btn-face" type="button" aria-expanded="false" aria-controls="job-add-menu">${tinyThumb(current)}<span>${esc(current.name)}</span></button>
       <div class="dset-add-menu" id="job-add-menu" hidden>${available.map((item) => `<button type="button" class="${item.name === addPick ? "on" : ""}" data-add-pick="${esc(item.name)}">${tinyThumb(item)}<span>${esc(item.name)}</span><span class="hint">${esc(mediaCountLabel(item))}</span></button>`).join("")}</div>`;
   }
 
@@ -2616,7 +2668,7 @@ async function openJob(existingName = "") {
     const availableIds = enabledModelIds();
     if (!editing && !availableIds.includes(model) && availableIds.length) model = availableIds[0];
     const family = familyOf(model);
-    const chosen = jobNames.map(datasetByName).filter(Boolean);
+    const chosen = jobNames.map((name) => datasetByName(name) || { name, missing: true, images: 0, masks: 0 });
     const list = profilesFor(model);
     const savedNames = savedPresets.filter((item) => item.family === family).map((item) => item.name);
     const optionNames = [...list.map((item) => item.name)];
@@ -2657,17 +2709,6 @@ async function openJob(existingName = "") {
           <label class="field">First-frame conditioning p<input value="${esc(f.firstFrame || "0.5")}"></label>
           <label class="check"><input type="checkbox" ${f.gemma === false ? "" : "checked"}> Gemma load in 4-bit</label>
         </div>`)
-      : family === "Krea2"
-      ? disclosure("specific", "Preview generation", f.prompts ? "sample prompts configured" : "optional training previews", `<div class="job-cols">
-          <label class="field">Sample prompts<input value="${esc(f.prompts || "")}" placeholder="prompts.txt"></label>
-          <label class="field">Every N epochs<input value="${esc(f.everyEpochs || "")}" placeholder="blank skips sampling"></label>
-          <label class="check"><input type="checkbox" ${f.sampleFirst ? "checked" : ""}> Sample at first</label>
-          <label class="field">Guidance scale<input value="${esc(f.guidance || "1.0")}"></label>
-          <label class="field">Turbo sampling<select>${optionsWithCurrent(["raw", "turbo_dit", "turbo_lora"], f.turbo || "raw")}</select></label>
-          <label class="check"><input type="checkbox" ${f.turboCache ? "checked" : ""}> Cache Turbo DiT in CPU RAM</label>
-          <label class="field">Turbo LoRA path<input value="${esc(f.turboPath || "")}" placeholder="turbo lora .safetensors"></label>
-          <label class="field">Turbo LoRA multiplier<input value="${esc(f.turboMult || "1.0")}"></label>
-        </div>`)
       : "";
     const flags = moss
       ? `<label class="check"><input type="checkbox" ${f.compile ? "checked" : ""}> Enable Torch Compile</label>
@@ -2706,10 +2747,10 @@ async function openJob(existingName = "") {
         </div>
         <p class="job-help">Dim is the rank. Alpha scales it. (Default) uses the recommended starting settings; saved presets keep their own values.</p>
         <div class="job-name-row">
-          <label class="field job-name-field">LoRA name<input id="job-name" value="${esc(multi ? "" : (jobName || datasetJobName(jobNames[0], model)))}" ${multi || editing ? "disabled" : ""} placeholder="${multi ? "Named from each dataset" : ""}"></label>
+          <label class="field job-name-field">LoRA name<input id="job-name" value="${esc(multi ? "" : (jobName || datasetJobName(jobNames[0], model)))}" ${multi ? "disabled" : ""} placeholder="${multi ? "Named from each dataset" : ""}"></label>
           <label class="multi ${multi || editing ? "off" : ""}"><input id="job-multi" type="checkbox" ${multi ? "checked" : ""} ${editing ? "disabled" : ""}> Create 1 job per dataset</label>
         </div>
-        <p class="job-help">${multi ? `${chosen.length} jobs, one per dataset: ${esc(jobNames.join(", "))}.` : `One job using ${esc(jobNames.join(", "))}.`}</p>
+        <p class="job-help">${!jobNames.length ? "No datasets added yet." : multi ? `${chosen.length} jobs, one per dataset: ${esc(jobNames.join(", "))}.` : `One job using ${esc(jobNames.join(", "))}.`}</p>
       </section>
       <section class="job-card">
         <div class="preset-row">
@@ -2753,16 +2794,16 @@ async function openJob(existingName = "") {
           <label class="field">Grad accumulation<input value="${esc(f.accum || 1)}"></label>
         </div>
         <div class="job-cols"><label class="field">Repeats for every dataset<input id="repeats" value="${esc(f.repeats)}"></label></div>
-        ${chosen.map((d) => `<div class="dset-row">${datasetThumbHtml(d)}<span><strong>${esc(d.name)}</strong> <span class="hint">${esc(mediaCountLabel(d))}</span></span><span></span><label class="field">Repeats<input class="ds-repeats" data-dataset="${esc(d.name)}" value="${esc(dsRepeats[d.name] ?? f.repeats)}"></label><button class="tool-btn" type="button" data-drop="${esc(d.name)}">✕</button></div>`).join("")}
+        ${chosen.map((d) => `<div class="dset-row">${datasetThumbHtml(d)}<span><strong>${esc(d.name)}</strong> <span class="hint">${d.missing ? "Missing dataset — remove or restore before saving" : esc(mediaCountLabel(d))}</span></span><span></span><label class="field">Repeats<input class="ds-repeats" data-dataset="${esc(d.name)}" value="${esc(dsRepeats[d.name] ?? f.repeats)}"></label><button class="tool-btn" type="button" data-drop="${esc(d.name)}">✕</button></div>`).join("")}
         <div class="preset-actions">
           <div class="dset-add" id="job-add-wrap">${addDatasetPicker(jobNames)}</div>
-          <button class="tool-btn" id="job-add-btn" type="button">Add</button>
+          <button class="tool-btn" id="job-add-btn" type="button" ${datasets.some((item) => !jobNames.includes(item.name)) ? "" : "disabled"}>Add</button>
         </div>
       </div>`)}
       <div class="modal-actions">
-      <p class="hint job-est" title="${esc(multi
+      <p class="hint job-est" title="${esc(!jobNames.length ? "" : multi
         ? chosen.map((d) => `${d.name} ≈ ${epochs(d.images, f.steps, f.repeats, f.batch, f.accum || 1).epochs.toFixed(1)} epochs`).join(" · ")
-        : `Repeated items: ${repeated} · steps/epoch: ${Math.round(est.per)}`)}">${multi
+        : `Repeated items: ${repeated} · steps/epoch: ${Math.round(est.per)}`)}">${!jobNames.length ? "Add a dataset to estimate epochs." : multi
         ? `${chosen.length} jobs · ${f.steps} steps each`
         : `≈ ${est.epochs.toFixed(2)} epochs · ${items} items · effective batch ${est.eff}`}</p>
         <button class="tool-btn" type="button" id="modal-close">Cancel</button>
@@ -2898,7 +2939,7 @@ async function openJob(existingName = "") {
     const addFace = $("job-add-btn-face");
     const addMenu = $("job-add-menu");
     if (addFace && addMenu) {
-      addFace.onclick = () => { addMenu.hidden = !addMenu.hidden; };
+      bindDatasetPicker($("modal-card"), addFace, addMenu);
       addMenu.querySelectorAll("[data-add-pick]").forEach((button) => {
         button.onclick = () => {
           addPick = button.dataset.addPick;
@@ -2917,7 +2958,6 @@ async function openJob(existingName = "") {
     };
     $("modal-card").querySelectorAll("[data-drop]").forEach((button) => {
       button.onclick = () => {
-        if (jobNames.length < 2) { toast("A job needs at least one dataset."); return; }
         const index = jobNames.indexOf(button.dataset.drop);
         if (index >= 0) jobNames.splice(index, 1);
         if (jobNames.length < 2) multi = false;
@@ -2990,15 +3030,24 @@ async function openJob(existingName = "") {
       };
       if (family === "LTX") shared.ltx_gemma_load_in_4bit = form.gemma !== false;
       const repeatsFor = (datasetName) => Number(dsRepeats[datasetName]) || shared.repeats;
+      const missingDatasets = jobNames.filter((name) => !datasetByName(name));
+      if (!jobNames.length || missingDatasets.length) {
+        toast(missingDatasets.length ? `Remove or restore missing datasets before saving: ${missingDatasets.join(", ")}.` : "Add at least one dataset before saving.");
+        return;
+      }
+      if (!multi && !$("job-name").value.trim()) { toast("LoRA name is required."); return; }
       const built = multi
         ? chosen.map((d) => ({ ...shared, name: datasetJobName(d.name, model), datasets: [{ name: d.name, repeats: repeatsFor(d.name) }] }))
         : [{ ...shared, name: ($("job-name").value.trim() || jobName || datasetJobName(jobNames[0], model)), datasets: jobNames.map((datasetName) => ({ name: datasetName, repeats: repeatsFor(datasetName) })) }];
       try {
-        if (editing) await api(`/api/jobs/${encodeURIComponent(existingName)}`, { method: "PUT", body: built[0] });
-        else await api("/api/jobs", { method: "POST", body: { jobs: built } });
+        if (editing) {
+          const result = await api(`/api/jobs/${encodeURIComponent(existingName)}`, { method: "PUT", body: built[0] });
+          if (queueSelected.delete(existingName)) queueSelected.add(result.job.name);
+          if (queueSelectionAnchor === existingName) queueSelectionAnchor = result.job.name;
+        } else await api("/api/jobs", { method: "POST", body: { jobs: built } });
         closeModal();
         await loadJobs();
-        log(editing ? `Updated ${existingName}.` : multi ? `Queued ${built.length} jobs, one per dataset.` : `Queued ${built[0].name} on ${jobNames.join(", ")}.`);
+        log(editing ? (built[0].name === existingName ? `Updated ${existingName}.` : `Renamed ${existingName} to ${built[0].name}.`) : multi ? `Queued ${built.length} jobs, one per dataset.` : `Queued ${built[0].name} on ${jobNames.join(", ")}.`);
       } catch (error) {
         toast(error.message);
       }
@@ -3798,6 +3847,7 @@ $("dataset-menu").addEventListener("click", async (event) => {
       toast(`Opened ${result.path || name}`);
     }
     if (action === "delete") await deleteDatasets([name]);
+    if (action === "archive") await archiveDatasets([name]);
   } catch (error) { toast(error.message); }
 });
 window.addEventListener("keydown", (event) => { if (event.key === "Escape") hideDatasetMenu(); });
@@ -4420,19 +4470,20 @@ $("select-all").onclick = () => {
   else datasets.forEach((d) => selected.add(d.name));
   renderCards();
 };
-$("archive").onclick = async () => {
-  if (!selected.size) { toast("Select datasets to archive."); return; }
-  const names = [...selected];
+async function archiveDatasets(names) {
+  if (!names.length) { toast("Select datasets to archive."); return; }
   if (!await confirmAction("Archive datasets", `Move ${names.join(", ")} to Archives/Datasets?`, "Archive", false)) return;
   try {
     await api("/api/datasets/archive", { method: "POST", body: { names } });
-    selected.clear();
+    names.forEach((name) => selected.delete(name));
     await loadShelf();
+    await loadJobs();
     log(`Archived ${names.join(", ")}.`);
   } catch (error) {
     toast(error.message);
   }
-};
+}
+$("archive").onclick = () => archiveDatasets([...selected]);
 $("restore").onclick = openRestore;
 $("create-dataset").onclick = openCreateDataset;
 $("refresh").onclick = async () => {

@@ -31,6 +31,10 @@ The app is now job-first:
 - Job statuses: `queued`, `running`, `paused`, `resume`, `done`, `failed`, `broken`
 - Resume-aware step tracking using explicit `progress.json` metadata
 - Edit jobs in place and re-evaluate status from current outputs + new target steps
+- Jobs with missing datasets can still be opened and saved as presets; replace or restore missing datasets before saving the job.
+- Jobs retain a local thumbnail when their source dataset is archived or removed, including when the job itself is archived and restored.
+  Older jobs can recover a thumbnail from an available or archived dataset; a dataset removed before a thumbnail was saved cannot be previewed.
+- Rename a job while editing; its job folder and matching checkpoint names move with it, and its queue position is preserved.
 - Queue continues after failures and shows end-of-run summary
 - In-progress Start button with click-to-cancel confirmation
 - EMA merge for selected jobs from the queue toolbar
@@ -92,6 +96,7 @@ server errors include their traceback. Routine polling requests are not logged.
    Generated masks appear automatically: only the selected image for single-image generation,
    or all available masks during batch generation.
    The mask visibility toggle sits beside Masks and matches the toolbar button height.
+   Right-click a dataset on the library page to open its folder, archive it, or delete it.
    The Caption and Masks dialogs omit the activity log; Stop requests cancellation and closes the
    dialog. A shared bottom status panel shows full training status on the front page and compact
    activity in datasets, even after dialogs close. Show logs expands the combined application and
@@ -297,9 +302,9 @@ MiniMax-specific note:
 
 ## Job Workflow
 
-1. Create or select a dataset card.
+1. Optionally select dataset cards to prefill the job.
 2. Press Create Job.
-3. Tune job settings and save.
+3. Tune job settings, add at least one dataset, and save.
 4. Optionally save those settings as a preset and reuse or reload them for future jobs.
 5. Repeat to build queue.
 6. Press START QUEUE.
@@ -338,8 +343,9 @@ Keep keyboard activation and clearly distinguish selection from enable/disable c
 
 Create/Edit Job groups controls by purpose: Training, Data & batching, Sampling & loss,
 and Performance & memory. The Use mask option is in Training for supported models, alongside mask
-coverage. Applicable task/conditioning and preview-generation
-controls have their own sections rather than model-named headings. Neutral section headers
+coverage. Applicable task/conditioning controls have their own sections rather than model-named
+headings. Krea2 training preview controls are hidden for now; existing job and preset preview
+settings are preserved and may still affect training. Neutral section headers
 reserve blue for selected controls and primary actions. A compact estimate shares the footer
 with Cancel/Save; hover over it for detailed statistics.
 Hover over underlined setting names in Create/Edit Job and Settings for short explanations;
