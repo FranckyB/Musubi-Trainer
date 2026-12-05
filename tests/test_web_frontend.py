@@ -511,10 +511,10 @@ const toast=message=>messages.push(message), log=message=>messages.push(message)
   assert.equal($("clip-delete-selected").disabled,true);
   assert.equal(clipSelectionIgnored({target:{closest:()=>({})}}),true,"playback and editing controls stay separate");
   assert.equal(clipSelectionIgnored({target:{closest:()=>null}}),false,"card names/borders select");
-  await listeners.click({target:{closest:selector=>selector===".clip[data-shot]" ? rows[0] : null}});
+  await listeners.click({target:{closest:selector=>selector===".pic[data-shot]" ? rows[0] : null}});
   assert.equal(clipSelected.has("one & two.wav"),true);
   await listeners.click({target:{closest:selector=>{
-    if(selector===".clip[data-shot]" || selector===".clip") return rows[0];
+    if(selector===".pic[data-shot]" || selector===".clip") return rows[0];
     if(selector==="button, textarea, .frame") return {};
     return null;
   }}});
@@ -530,13 +530,24 @@ const toast=message=>messages.push(message), log=message=>messages.push(message)
   confirmation=true; confirmed=[];
   await $("clip-delete-selected").onclick();
   assert.equal(confirmed.length,1);
-  assert.match(confirmed[0],/2 selected clips.*captions and saved originals/);
+  assert.match(confirmed[0],/2 selected items.*captions, masks and saved originals/);
   assert.deepEqual(requests.map(({path})=>decodeURIComponent(path.split("/").pop())),["one & two","three"]);
   assert.ok(requests.every(({options})=>options.method==="DELETE"));
   assert.equal(shelf,1); assert.equal(reloaded,1); assert.equal(closed,1);
   assert.equal(clipSelected.size,0);
   assert.equal($("modal-card").dataset.busy,undefined);
-  requests=[];confirmed=[];failed="three";
+  for (const media of ["image","video"]) {
+    dataset.media=media; failed=""; requests=[];confirmed=[];
+    clipSelected.clear();refreshClipSelection();
+    assert.equal($("clip-selection-tools").hidden,false);
+    await listeners.click({target:{closest:selector=>selector===".pic[data-shot]" ? rows[0] : null}});
+    assert.equal(clipSelected.size,1);
+    await $("clip-delete-selected").onclick();
+    assert.equal(confirmed.length,1);
+    assert.equal(requests.length,1);
+    assert.equal(clipSelected.size,0);
+  }
+  requests=[];confirmed=[];failed="three";closed=1;
   $("clip-select-all").onclick();
   assert.equal($("clip-selection-count").textContent,"3 selected");
   $("clip-select-all").onclick();
@@ -556,7 +567,8 @@ const toast=message=>messages.push(message), log=message=>messages.push(message)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('id="open-delete-clips"', html)
         self.assertIn('.clip-selection-tools[hidden] { display: none; }', html)
-        self.assertIn('$("open-delete-clips").hidden = image;', html)
+        self.assertNotIn('$("open-delete-clips").hidden = image;', html)
+        self.assertIn('.pic.selected { background: #213750; border-color: #3c608b; }', html)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify popup progress")
     def test_dataset_tools_share_scoped_progress_footers(self) -> None:

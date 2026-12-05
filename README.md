@@ -63,10 +63,10 @@ server errors include their traceback. Routine polling requests are not logged.
    Video thumbnails use cached still frames rather than loading every video. Click a video thumbnail
    in the editor to open a fitted full-size viewer with playback controls; click outside to close.
    Audio/video toolbars offer Transcribe all (language and caption overwrite), Fix audio, and Auto-split.
-   Select clips enables click-and-drag selection directly on clip card names/borders in the editor.
-   Waveforms still play, and captions and Edit remain available while selecting. Selected cards
+   Select items enables click-and-drag selection directly on card names/borders in every dataset editor.
+   Image/video previews, audio playback, captions, masks and Edit remain available while selecting. Selected cards
    use blue fill/frame, with Select all/none, a selected count, and Delete selected below the grid.
-   Delete selected asks once before removing the chosen files, captions, and saved originals;
+   Delete selected asks once before removing the chosen files, captions, masks and saved originals;
    unselected clips are kept. Failed deletions are reported by filename and remain selected for retry.
    Transcription and Auto-split retry on CPU if Whisper's CUDA libraries cannot load;
    the terminal logs a warning, and processing is slower.
