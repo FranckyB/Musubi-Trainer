@@ -556,10 +556,6 @@ def _resize_and_archive(dataset: Path, path: Path, image: Image.Image, area: int
     original_size = image.size
     resized, changed = resize_image(image, area)
     output = path.with_name(f"{path.stem}.png")
-    if output.resolve() == path.resolve() and not changed:
-        report.left_alone += 1
-        report.results.append(_line(path.name, "already at or under the target size. Original kept."))
-        return
     same_file = output.resolve() == path.resolve()
     if same_file:
         archived = _archive_original(path)
@@ -573,10 +569,14 @@ def _resize_and_archive(dataset: Path, path: Path, image: Image.Image, area: int
         shutil.copy2(mask, archived.parent / mask.name)
     _resize_mask(dataset, path, output, resized.size)
     report.resized += 1
+    change = (
+        f"resized {original_size[0]}×{original_size[1]} → {resized.size[0]}×{resized.size[1]} as {output.name}"
+        if changed else
+        f"already at or under the target size, kept as {output.name}"
+    )
     report.results.append(_line(
         path.name,
-        f"resized {original_size[0]}×{original_size[1]} → {resized.size[0]}×{resized.size[1]} "
-        f"as {output.name}. Original moved to {archived.parent.name}/.",
+        f"{change}. Original moved to {archived.parent.name}/.",
     ))
 
 
