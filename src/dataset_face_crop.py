@@ -39,7 +39,7 @@ from typing import Callable
 import numpy as np
 from PIL import Image, ImageOps
 
-from .dataset_masks import IMAGE_EXTENSIONS, mask_path_for, training_images
+from .dataset_masks import mask_path_for, training_images
 
 BUCKET = 16
 MIN_FACE_PX = 400
@@ -524,16 +524,8 @@ def run_crops(
 
 
 def _originals_dir(folder: Path) -> Path:
-    """``originals``, or ``originals_2`` when that folder already holds pictures."""
-    number = 1
-    while True:
-        name = ORIGINALS_DIR if number == 1 else f"{ORIGINALS_DIR}_{number}"
-        candidate = folder / name
-        if not candidate.is_dir() or not any(
-            path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS for path in candidate.iterdir()
-        ):
-            return candidate
-        number += 1
+    """One ``originals`` folder beside the pictures. Later runs reuse it."""
+    return folder / ORIGINALS_DIR
 
 
 def _archive_original(path: Path) -> Path:

@@ -173,6 +173,20 @@ class RunTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), before[path.name])
         self.assertEqual(list(self.folder.glob("*__*")), [])
 
+    def test_every_original_lands_in_one_folder(self) -> None:
+        one = self._save("one.jpg", (1800, 1200))
+        two = self._save("two.jpg", (1600, 1200))
+        before = {one.name: one.read_bytes(), two.name: two.read_bytes()}
+        report = run_crops(self.folder, CropOptions(mode="resize", megapixels=0.25))
+        self.assertEqual(report.resized, 2)
+        self.assertEqual((self.folder / "originals" / "one.jpg").read_bytes(), before["one.jpg"])
+        self.assertEqual((self.folder / "originals" / "two.jpg").read_bytes(), before["two.jpg"])
+        self.assertTrue((self.folder / "one.png").is_file())
+        self.assertTrue((self.folder / "two.png").is_file())
+        self.assertFalse((self.folder / "originals_1").exists())
+        self.assertFalse((self.folder / "originals_2").exists())
+        self.assertEqual([path.name for path in source_images(self.folder)], ["one.png", "two.png"])
+
     def test_resize_keeps_the_original_bytes(self) -> None:
         source = self._save("big.png", (2000, 1500))
         before = source.read_bytes()
@@ -357,7 +371,9 @@ class MissingFaceTests(unittest.TestCase):
         self.assertFalse(list(self.folder.glob("0015__shoulders_*.png")))
         plain = run_crops(self.folder, CropOptions(mode="resize", megapixels=4.2))
         self.assertEqual(plain.resized, 1)
-        self.assertTrue((self.folder / "originals_2" / "0015.png").is_file())
+        self.assertTrue((self.folder / "originals" / "0015_2.png").is_file())
+        self.assertFalse((self.folder / "originals_2").exists())
+        self.assertFalse((self.folder / "originals_1").exists())
 
 
 class InsightFaceOnlyTests(unittest.TestCase):
