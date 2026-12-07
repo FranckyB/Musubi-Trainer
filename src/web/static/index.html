@@ -339,6 +339,26 @@
   .modal.dataset-tool .field-help { color: var(--muted); font-size: 11px; font-weight: 400; }
   .modal.dataset-tool .field-value { margin-left: auto; color: var(--text); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .modal.dataset-tool .check { margin-top: 10px; font-size: 12px; }
+  .modal.caption-sheet .field,
+  .modal.caption-sheet .check,
+  .modal.caption-sheet .note {
+    color: #fff;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  .modal.caption-sheet .field input,
+  .modal.caption-sheet .field select,
+  .modal.caption-sheet .field textarea {
+    color: #fff;
+    font-size: 15px;
+    line-height: 1.45;
+    font-weight: 400;
+  }
+  .modal.caption-sheet .field select { height: auto; min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
+  .modal.caption-sheet .field textarea { min-height: 168px; padding: 10px 12px; }
+  .modal.caption-sheet .field-help { color: #fff; font-size: 13px; }
+  .modal.caption-sheet input[type="checkbox"] { border-radius: 0; }
+  .modal.caption-sheet .field[hidden] { display: none !important; }
   .modal .tool-feedback { border-top: 1px solid var(--line); margin: 12px 0 0; padding-top: 10px; color: var(--muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
   .fix-review audio { display: block; width: 100%; height: 36px; margin-top: 10px; }
   .text-preview { margin-top: 10px; max-height: 200px; overflow: auto; }
@@ -827,7 +847,7 @@ let downloadLocation = "Models Folder";
 let downloadLocations = ["Models Folder", "HuggingFace Cache"];
 let modelSettingsLoaded = false;
 let captioners = [];
-let captionSettings = { trigger: "", task: "", maxTokens: 256, overwrite: false, append: false };
+let captionSettings = { trigger: "", task: "", maxTokens: 256, overwrite: false, append: false, instruction: "", concept: "" };
 let datasets = [];
 let archived = [];
 let selected = new Set();
@@ -1401,16 +1421,41 @@ async function openRestoreJobs() {
 }
 
 function captioner() { return captioners.find((item) => item.id === captionerId) || { id: "", label: "Caption model", tasks: [], available: false, detail: "" }; }
+function qwenProfiles() {
+  const profiles = captioner().profiles;
+  return Array.isArray(profiles) && profiles.length ? profiles : null;
+}
 function fillCaptionTasks(selectedTask) {
   const select = $("caption-task");
   if (!select) return;
   const model = captioner();
-  const tasks = model.tasks || [];
-  if (!tasks.length) {
+  const profiles = qwenProfiles();
+  const labels = profiles ? profiles.map((profile) => profile.label) : (model.tasks || []);
+  if (!labels.length) {
     select.innerHTML = `<option value="">Choose a model first</option>`;
+    syncCaptionProfile(false);
     return;
   }
-  select.innerHTML = tasks.map((task) => `<option ${task === selectedTask ? "selected" : ""}>${esc(task)}</option>`).join("");
+  const known = labels.includes(selectedTask);
+  select.innerHTML = labels.map((task) => `<option ${task === selectedTask ? "selected" : ""}>${esc(task)}</option>`).join("");
+  if (!known) select.selectedIndex = 0;
+  syncCaptionProfile(Boolean(profiles) && !known);
+}
+function syncCaptionProfile(applyTokens) {
+  const label = $("caption-task-label");
+  const profiles = qwenProfiles();
+  if (label) label.textContent = profiles ? "Profile" : "Task";
+  const select = $("caption-task");
+  const profile = profiles && select ? profiles.find((item) => item.label === select.value) : null;
+  const conceptField = $("cap-concept-field");
+  const instructionField = $("cap-instruction-field");
+  const custom = Boolean(profile && profile.key === "custom");
+  if (instructionField) instructionField.hidden = !custom;
+  const box = $("cap-instruction");
+  if (custom && box && document.activeElement !== box) box.value = captionSettings.instruction || profile.instruction || "";
+  const told = custom && box ? box.value : (profile ? profile.instruction : "");
+  if (conceptField) conceptField.hidden = !String(told || "").includes("{concept}");
+  if (applyTokens && profile && $("cap-tokens")) $("cap-tokens").value = String(profile.tokens);
 }
 function syncCaptionRunEnabled() {
   const run = $("cap-run");
@@ -1888,6 +1933,8 @@ async function runCaptions(onlyMissing, stems) {
         trigger: captionSettings.trigger,
         max_tokens: captionSettings.maxTokens,
         append: captionSettings.append,
+        instruction: captionSettings.instruction || "",
+        concept: captionSettings.concept || "",
         static: false,
       },
     });
@@ -2099,7 +2146,7 @@ function openModal(html, kind) {
   if (playing) playing.pause();
   if ($("modal-card")._datasetPickerCleanup) $("modal-card")._datasetPickerCleanup();
   closeNest();
-  $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings", "ema", "restore", "dataset-tool", "duplicates");
+  $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings", "ema", "restore", "dataset-tool", "duplicates", "caption-sheet");
   $("modal-card").removeAttribute("aria-labelledby");
   if (kind === true) kind = "compact";
   if (kind) $("modal-card").classList.add(kind);
@@ -4179,6 +4226,12 @@ function readCaptionForm() {
     maxTokens: Math.max(16, Math.min(1024, Number($("cap-tokens").value) || 256)),
     overwrite: $("cap-overwrite") ? $("cap-overwrite").checked : captionSettings.overwrite,
     append: $("cap-append").checked,
+    instruction: $("cap-instruction") && $("cap-instruction-field") && !$("cap-instruction-field").hidden
+      ? $("cap-instruction").value
+      : captionSettings.instruction,
+    concept: $("cap-concept") && $("cap-concept-field") && !$("cap-concept-field").hidden
+      ? $("cap-concept").value.trim()
+      : captionSettings.concept,
   };
   if (d) d.trigger = captionSettings.trigger;
   rememberCaptions();
@@ -4194,6 +4247,8 @@ function rememberCaptions() {
         max_tokens: captionSettings.maxTokens,
         overwrite: captionSettings.overwrite,
         append: captionSettings.append,
+        instruction: captionSettings.instruction || "",
+        concept: captionSettings.concept || "",
       },
     }).catch(() => {});
   }, 250);
@@ -4212,7 +4267,9 @@ function openCaptions(stem) {
     <p class="note">${esc(shot ? shot.file : d.name)}. Nothing downloads until you choose a model and start captioning. After that, the model stays loaded until you unload it.</p>
     <label class="field">Trigger word<input id="cap-trigger" type="text" value="${esc(captionSettings.trigger)}" placeholder="Put at the start of every caption"></label>
     <label class="field">Model<select id="caption-model">${captionModelOptions()}</select></label>
-    <label class="field">Task<select id="caption-task"></select></label>
+    <label class="field"><span id="caption-task-label">Task</span><select id="caption-task"></select></label>
+    <label class="field" id="cap-concept-field" hidden>The concept is<input id="cap-concept" type="text" value="${esc(captionSettings.concept || "")}" placeholder="a few plain words, e.g. a backflip"></label>
+    <label class="field" id="cap-instruction-field" hidden>Instruction<textarea id="cap-instruction" spellcheck="false"></textarea></label>
     <label class="field"><span class="field-heading">Max tokens <span class="field-help">(How long a caption may be.)</span></span><input id="cap-tokens" type="number" min="16" max="1024" value="${captionSettings.maxTokens}"></label>
     ${shot ? "" : `<label class="check"><input id="cap-overwrite" type="checkbox" ${captionSettings.overwrite ? "checked" : ""}> Overwrite existing captions</label>`}
     <label class="check"><input id="cap-append" type="checkbox" ${captionSettings.append ? "checked" : ""}> Add as another line</label>
@@ -4223,7 +4280,7 @@ function openCaptions(stem) {
       <button class="tool-btn" id="cap-unload" type="button">Unload model</button>
     </div>
     ${toolFeedbackHtml("captions", d.name, "Choose a model and caption options, then start captioning.")}`, "sheet");
-  $("modal-card").classList.add("dataset-tool");
+  $("modal-card").classList.add("dataset-tool", "caption-sheet");
   fillCaptionTasks(captionSettings.task);
   syncCaptionRunEnabled();
   const keepChoice = () => { readCaptionForm(); syncCaptionRunEnabled(); };
@@ -4232,8 +4289,10 @@ function openCaptions(stem) {
     fillCaptionTasks(captionSettings.task);
     keepChoice();
   };
-  $("caption-task").onchange = keepChoice;
+  $("caption-task").onchange = () => { syncCaptionProfile(true); keepChoice(); };
   $("cap-tokens").onchange = keepChoice;
+  if ($("cap-instruction")) $("cap-instruction").oninput = () => { syncCaptionProfile(false); keepChoice(); };
+  if ($("cap-concept")) $("cap-concept").oninput = keepChoice;
   if ($("cap-overwrite")) $("cap-overwrite").onchange = keepChoice;
   $("cap-append").onchange = keepChoice;
   $("cap-run").onclick = async () => {
@@ -5084,6 +5143,8 @@ async function boot() {
     captionSettings.maxTokens = Number(saved.max_tokens) || 256;
     captionSettings.overwrite = !!saved.overwrite;
     captionSettings.append = !!saved.append;
+    captionSettings.instruction = saved.instruction || "";
+    captionSettings.concept = saved.concept || "";
     try { applyModelSettings(await api("/api/model-settings")); }
     catch (error) { /* the shelf still opens if model paths cannot be read */ }
     const missingTrainers = [["Musubi", general.musubi_main_status], ["sd-scripts", general.sd_scripts_status]]

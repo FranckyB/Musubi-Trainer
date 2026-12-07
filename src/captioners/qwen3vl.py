@@ -12,6 +12,7 @@ from typing import Any
 
 from .common import empty_cuda_cache, model_ref, with_trigger
 from .qwen_files import find_text_encoder
+from .qwen_profiles import resolve_instruction
 
 MODELS = {
     "qwen3-vl-4b": ("Qwen/Qwen3-VL-4B-Instruct", "Qwen3-VL-4B-Instruct"),
@@ -99,10 +100,14 @@ CONFIGS = {
         "vision_start_token_id": 151652,
     },
 }
-TASKS = {
-    "Detailed": "Write a detailed description for this image.",
-    "Short": "Write a short caption for this image.",
-}
+# Qwen3-VL's preprocessor keeps a picture up to 16,777,216 pixels (longest_edge in
+# preprocessor_config.json). A 16 MP frame is about 16,000 vision tokens after the
+# 32x32 merge, and every generated word attends over that whole sequence. Fizgig
+# downscales to 1 megapixel first, which lands near 1,000 vision tokens. That cap
+# is what makes a caption take seconds instead of minutes. The model is already
+# kept loaded between pictures; attention here is already SDPA.
+CAPTION_MEGAPIXELS = 1.0
+_VISION_PIXELS = 1024 * 1024
 
 _loaded: dict[str, Any] = {"ref": "", "model": None, "processor": None}
 _logger = logging.getLogger(__name__)
@@ -186,13 +191,71 @@ def unload_model() -> None:
     empty_cuda_cache()
 
 
-def caption_file(model_id: str, image_path: Path, task: str, trigger: str = "", max_tokens: int = 120) -> str:
-    pair = MODELS.get(model_id)
-    instruction = TASKS.get(task)
-    if pair is None:
+def cap_image(image: Any, megapixels: float = CAPTION_MEGAPIXELS) -> Any:
+    """RGB, and downscale so the pixel area is at most ``megapixels`` (never upscale)."""
+    from PIL import Image
+
+    image = image.convert("RGB")
+    cap = int(megapixels * 1024 * 1024)
+    width, height = image.size
+    if width * height > cap and width > 0 and height > 0:
+        scale = (cap / (width * height)) ** 0.5
+        image = image.resize((max(1, round(width * scale)), max(1, round(height * scale))), Image.Resampling.LANCZOS)
+    return image
+
+
+def limit_vision_pixels(processor: Any, pixels: int = _VISION_PIXELS) -> None:
+    """Keep the processor from expanding a picture back toward its 16 MP default."""
+    image_processor = getattr(processor, "image_processor", None)
+    size = getattr(image_processor, "size", None)
+    if not isinstance(size, dict):
+        return
+    updated = dict(size)
+    updated["longest_edge"] = pixels
+    short = int(updated.get("shortest_edge") or 0)
+    if short > pixels:
+        updated["shortest_edge"] = pixels
+    image_processor.size = updated
+
+
+def _strip_preamble(text: str) -> str:
+    """Drop a leading 'This image shows…'. The instruction asks; 4B still writes one."""
+    import re
+
+    pattern = re.compile(
+        r"^\s*(?:"
+        r"(?:in|within)\s+th(?:is|e)\s+(?:image|photo|photograph|picture|shot)\s*,?\s*|"
+        r"th(?:is|e)\s+(?:image|photo|photograph|picture|shot)\s+"
+        r"(?:shows?|depicts?|features?|captures?|presents?|displays?|is\s+of)\s+|"
+        r"here\s+(?:is|we\s+see)\s+|"
+        r"we\s+see\s+|"
+        r"the\s+(?:image|photo)\s+is\s+a\s+"
+        r")",
+        re.IGNORECASE,
+    )
+    out = text
+    for _ in range(3):
+        stripped = pattern.sub("", out, count=1)
+        if stripped == out:
+            break
+        out = stripped
+    out = out.strip()
+    return out if out else text.strip()
+
+
+def caption_file(
+    model_id: str,
+    image_path: Path,
+    task: str,
+    trigger: str = "",
+    max_tokens: int = 120,
+    instruction: str = "",
+    concept: str = "",
+) -> str:
+    if model_id not in MODELS:
         raise ValueError(f"Unknown Qwen3-VL model {model_id}")
-    if not instruction:
-        raise ValueError(f"Unknown Qwen3-VL task {task}")
+    # Resolve before any weight load so an unknown profile cannot start a download.
+    prompt = resolve_instruction(task, instruction, concept)
 
     from PIL import Image
     import torch
@@ -200,13 +263,15 @@ def caption_file(model_id: str, image_path: Path, task: str, trigger: str = "", 
     started = time.perf_counter()
     model, processor = _load(model_id)
     loaded_at = time.perf_counter()
+    limit_vision_pixels(processor)
     with Image.open(image_path) as opened:
-        image = opened.convert("RGB")
+        source_size = opened.size
+        image = cap_image(opened)
         messages = [{
             "role": "user",
             "content": [
                 {"type": "image", "image": image},
-                {"type": "text", "text": instruction},
+                {"type": "text", "text": prompt},
             ],
         }]
         inputs = processor.apply_chat_template(
@@ -216,13 +281,16 @@ def caption_file(model_id: str, image_path: Path, task: str, trigger: str = "", 
         prepared_at = time.perf_counter()
         with torch.inference_mode():
             generated = model.generate(
-                **inputs, max_new_tokens=max(16, min(1024, int(max_tokens))), do_sample=False
+                **inputs, max_new_tokens=max(16, min(1024, int(max_tokens))), do_sample=False, use_cache=True
             )
         trimmed = generated[:, inputs["input_ids"].shape[1]:]
         text = processor.batch_decode(trimmed, skip_special_tokens=True, clean_up_tokenization_spaces=False)[0]
+    text = _strip_preamble(" ".join(str(text).split()))
     _logger.warning(
-        "%s caption timing: load %.2fs, preprocess %.2fs, generate/decode %.2fs; input tokens %s, output tokens %s",
-        model_id, loaded_at - started, prepared_at - loaded_at, time.perf_counter() - prepared_at,
+        "%s caption timing: image %sx%s -> %sx%s (%.2f MP cap), load %.2fs, preprocess %.2fs, "
+        "generate/decode %.2fs; input tokens %s, output tokens %s",
+        model_id, source_size[0], source_size[1], image.size[0], image.size[1], CAPTION_MEGAPIXELS,
+        loaded_at - started, prepared_at - loaded_at, time.perf_counter() - prepared_at,
         inputs["input_ids"].shape[1], trimmed.shape[1],
     )
-    return with_trigger(str(text).strip(), trigger)
+    return with_trigger(text, trigger)

@@ -58,6 +58,10 @@ class CaptionLazyLoadTests(unittest.TestCase):
         for row in qwen_rows:
             detail = str(row.get("detail", "")).lower()
             self.assertTrue("text encoder" in detail or "downloads the first time you caption" in detail)
+            labels = [item["label"] for item in row["profiles"]]
+            self.assertEqual(labels[0], "Training caption (person or character)")
+            self.assertEqual(labels[-1], "Custom…")
+            self.assertIn("single sentence", row["profiles"][0]["instruction"])
 
     def test_qwen_files_import_does_not_load_torch_at_module_level(self) -> None:
         sys.modules.pop("src.captioners.qwen_files", None)
@@ -68,6 +72,21 @@ class CaptionLazyLoadTests(unittest.TestCase):
             module, "_search_roots", return_value=[]
         ):
             self.assertIsNone(module.find_text_encoder("qwen3-vl-8b"))
+
+    def test_saved_qwen_short_and_detailed_map_onto_profiles(self) -> None:
+        detailed = caption_prefs.normalize_choices({"model": "qwen3-vl-4b", "task": "Detailed"})
+        short = caption_prefs.normalize_choices({"model": "qwen3-vl-4b", "task": "Short"})
+        self.assertEqual(detailed["task"], "Detailed description (person or character)")
+        self.assertEqual(short["task"], "Short caption (person or character)")
+        empty = caption_prefs.read_choices({})
+        self.assertEqual(empty["model"], "")
+        self.assertEqual(empty["task"], "")
+
+    def test_qwen_profile_module_does_not_import_torch(self) -> None:
+        import src.captioners.qwen_profiles as profiles
+
+        source = Path(profiles.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("import torch", source)
 
     def test_caption_image_rejects_empty_model(self) -> None:
         with self.assertRaises(ValueError):
