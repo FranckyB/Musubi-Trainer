@@ -309,7 +309,7 @@ class ToolJobs:
         if not dataset.is_dir():
             raise DatasetError("Dataset folder not found.", 404)
         if read_media(dataset) != "image":
-            raise DatasetError("Face crop is for image datasets.")
+            raise DatasetError("Image resize is for image datasets.")
         try:
             options = parse_options(body)
         except ValueError as exc:

@@ -22,6 +22,7 @@ from src.dataset_face_crop import (
     INSIGHTFACE_FILES,
     CropOptions,
     FaceBox,
+    face_too_small,
     choose_ratio,
     detail_centre,
     ensure_insightface_models,
@@ -266,6 +267,47 @@ class MissingFaceTests(unittest.TestCase):
         self.assertEqual(report.resized, 0)
         self.assertEqual(source.read_bytes(), before)
         self.assertEqual(list(self.folder.iterdir()), [source])
+
+    def test_face_crop_of_a_low_resolution_portrait_writes_a_crop_only(self) -> None:
+        source = self.folder / "portrait.jpg"
+        from PIL import Image
+        Image.new("RGB", (900, 1200), (90, 70, 60)).save(source)
+        before = source.read_bytes()
+
+        def detect(_image):
+            return [FaceBox((220, 180, 520, 560), "female", 0.9)]
+
+        report = run_crops(
+            self.folder,
+            CropOptions(mode="resize_face", megapixels=0.25, min_face=400),
+            detect=detect,
+        )
+        self.assertEqual(report.crops, 1)
+        self.assertEqual(report.resized, 0)
+        self.assertEqual(report.too_small, 0)
+        self.assertEqual(source.read_bytes(), before)
+        written = list(self.folder.glob("portrait__face_*.png"))
+        self.assertEqual(len(written), 1)
+        with Image.open(written[0]) as crop:
+            self.assertLess(crop.size[0] * crop.size[1], 900 * 1200)
+
+    def test_a_small_face_in_a_large_photo_writes_nothing(self) -> None:
+        source = self.folder / "crowd.jpg"
+        from PIL import Image
+        Image.new("RGB", (2400, 1800), (30, 40, 50)).save(source)
+        before = source.read_bytes()
+        report = run_crops(
+            self.folder,
+            CropOptions(mode="resize_face", megapixels=0.25, min_face=400),
+            detect=lambda _image: [FaceBox((100, 100, 220, 260))],
+        )
+        self.assertEqual(report.too_small, 1)
+        self.assertEqual(report.crops, 0)
+        self.assertEqual(report.resized, 0)
+        self.assertEqual(source.read_bytes(), before)
+        self.assertEqual(list(self.folder.iterdir()), [source])
+        self.assertFalse(face_too_small(280, (900, 1200), 400))
+        self.assertTrue(face_too_small(120, (2400, 1800), 400))
 
 
 class FaceModelDownloadTests(unittest.TestCase):

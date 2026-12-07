@@ -129,7 +129,7 @@ class CropOptions:
 
     @property
     def resizes(self) -> bool:
-        return self.mode in ("resize_face", "resize")
+        return self.mode == "resize"
 
     @property
     def crops_faces(self) -> bool:
@@ -438,6 +438,23 @@ def detail_spot(cx: float, cy: float, width: int, height: int, side: int) -> tup
     return min(max(0, round(cx - side / 2)), width - side), min(max(0, round(cy - side / 2)), height - side)
 
 
+def face_too_small(face_width: int, image_size: tuple[int, int], min_face: int) -> bool:
+    """True when a face in a large photo is under the minimum and should be skipped.
+
+    A low-resolution picture cannot contain a face of ``min_face`` pixels, so a
+    real face there is still cropped. A small face in a large photo is not.
+    """
+    if min_face <= 0 or face_width >= min_face:
+        return False
+    width, height = image_size
+    if max(width, height) <= min_face:
+        return False
+    short_side = min(width, height)
+    if short_side > 0 and face_width * 4 >= short_side:
+        return False
+    return True
+
+
 def select_face(faces: list[FaceBox], target: str) -> tuple[FaceBox | None, str]:
     """Fizgig's face target: largest, or largest of one gender, falling back to the largest."""
     if not faces:
@@ -531,7 +548,7 @@ def _one(
             report.no_face += 1
             report.results.append(_line(path.name, "no face, no crop. Original kept."))
             return
-        if chosen.width < options.min_face:
+        if face_too_small(chosen.width, image.size, options.min_face):
             report.too_small += 1
             report.results.append(_line(
                 path.name,

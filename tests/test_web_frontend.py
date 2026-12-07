@@ -292,12 +292,14 @@ const runAudio = async (task, stems) => {submitted = audioBody(task, stems);};
 
     def test_face_crop_is_an_image_sheet_and_keeps_the_other_tools(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
-        self.assertRegex(html, r'id="open-dupes"[^>]*>Duplicates</button>\s*<button class="tool-btn" id="open-crop"[^>]*>Face crop</button>')
+        self.assertRegex(html, r'id="open-dupes"[^>]*>Duplicates</button>\s*<button class="tool-btn" id="open-crop"[^>]*>Image Resize</button>')
         self.assertIn('"open-crop"', html[html.index("function syncEditorTools"):html.index("function statusClass")])
         self.assertIn('openModal(', html[html.index("function openFaceCrop"):html.index("$(\"open-crop\").onclick")])
         dialog = html[html.index("function openFaceCrop"):html.index("$(\"open-crop\").onclick")]
         self.assertIn(', "sheet")', dialog)
-        self.assertIn("Resize + face close-ups", dialog)
+        self.assertIn("> Face crop</label>", dialog)
+        self.assertIn("If it cannot find a usable face, it writes nothing.", dialog)
+        self.assertNotIn("Resize + face close-ups", dialog)
         self.assertIn("Face close-ups only", dialog)
         self.assertIn("Detail crops", dialog)
         self.assertIn("Head and shoulders", dialog)
@@ -313,7 +315,7 @@ const runAudio = async (task, stems) => {submitted = audioBody(task, stems);};
         self.assertIn('const menu = $("clip-menu");', menu)
         self.assertRegex(
             menu,
-            r'data-menu="crop">Face crop</button><hr><button type="button" data-menu="edit">Edit mask',
+            r'data-menu="crop">Image Resize</button><hr><button type="button" data-menu="edit">Edit mask',
         )
         self.assertIn('if (picked.dataset.menu === "crop") { openFaceCrop(shot); return; }', menu)
         opener = html[html.index("function openFaceCrop("):html.index('$("open-crop").onclick')]
@@ -325,7 +327,7 @@ const runAudio = async (task, stems) => {submitted = audioBody(task, stems);};
         self.assertIn('$("open-crop").onclick = () => openFaceCrop();', html)
         self.assertRegex(
             html,
-            r'id="open-dupes"[^>]*>Duplicates</button>\s*<button class="tool-btn" id="open-crop"[^>]*>Face crop</button>',
+            r'id="open-dupes"[^>]*>Duplicates</button>\s*<button class="tool-btn" id="open-crop"[^>]*>Image Resize</button>',
         )
         self.assertIn(".clip-menu { position: fixed; z-index: 9; min-width: 196px; background: #2b3038;", html)
 
