@@ -329,6 +329,30 @@ const runAudio = async (task, stems) => {submitted = audioBody(task, stems);};
         )
         self.assertIn(".clip-menu { position: fixed; z-index: 9; min-width: 196px; background: #2b3038;", html)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify dialog scroll")
+    def test_opening_a_dialog_starts_at_the_top(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        opener = html[html.index("function openModal("):html.index("function closeModal(")]
+        checks = """
+const assert = require("node:assert/strict");
+const card = {
+  classList: { add() {}, remove() {} },
+  removeAttribute() {},
+  innerHTML: "",
+  scrollTop: 278,
+};
+const modal = { hidden: true };
+const $ = (id) => id === "modal-card" ? card : id === "modal" ? modal : null;
+function closeNest() {}
+function attachSettingHelp() {}
+""" + opener + """
+openModal("<h2>Face crop</h2>", "sheet");
+assert.equal(card.scrollTop, 0);
+assert.equal(modal.hidden, false);
+"""
+        result = subprocess.run(["node"], input=checks, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify automatic mask display")
     def test_generated_masks_show_single_target_or_entire_batch(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()

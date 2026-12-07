@@ -2222,6 +2222,7 @@ function openModal(html, kind) {
   if ($("modal-card")._settingHelpCleanup) $("modal-card")._settingHelpCleanup();
   $("modal-card").innerHTML = html;
   $("modal").hidden = false;
+  $("modal-card").scrollTop = 0;
   if (kind === "job" || kind === "settings") attachSettingHelp($("modal-card"));
 }
 function closeModal() {
@@ -2253,6 +2254,7 @@ function closeModal() {
   $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings", "ema", "restore", "face-crop", "mask-editor");
   $("modal-card").removeAttribute("aria-labelledby");
   $("modal-card").innerHTML = "";
+  $("modal-card").scrollTop = 0;
 }
 
 function renderSettings() {
