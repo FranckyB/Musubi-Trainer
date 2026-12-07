@@ -148,6 +148,23 @@ const runAudio = async (task, stems) => {submitted = audioBody(task, stems);};
         self.assertRegex(html, r'id="open-masks"[^>]*>Masks</button>\s*<button class="mask-toggle" id="show-all-masks"')
         self.assertIn('.mask-toggle[aria-pressed="true"]', html)
 
+    def test_face_crop_is_an_image_sheet_and_keeps_the_other_tools(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        self.assertRegex(html, r'id="open-dupes"[^>]*>Duplicates</button>\s*<button class="tool-btn" id="open-crop"[^>]*>Face crop</button>')
+        self.assertIn('"open-crop"', html[html.index("function syncEditorTools"):html.index("function statusClass")])
+        self.assertIn('openModal(', html[html.index("function openFaceCrop"):html.index("$(\"open-crop\").onclick")])
+        dialog = html[html.index("function openFaceCrop"):html.index("$(\"open-crop\").onclick")]
+        self.assertIn(', "sheet")', dialog)
+        self.assertIn("Resize + face close-ups", dialog)
+        self.assertIn("Face close-ups only", dialog)
+        self.assertIn("Detail crops", dialog)
+        self.assertIn("Head and shoulders", dialog)
+        self.assertIn("Upper body", dialog)
+        self.assertIn("value=\"auto\"", dialog)
+        self.assertIn("Anime / furry / drawn", dialog)
+        self.assertIn("border-radius: 0", html[html.index("input[type=\"checkbox\"]"):html.index("input[type=\"checkbox\"]:focus-visible")])
+        self.assertNotIn("open-crop", html[html.index("id=\"open-captions\""):html.index("id=\"open-masks\"")])
+
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify automatic mask display")
     def test_generated_masks_show_single_target_or_entire_batch(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()

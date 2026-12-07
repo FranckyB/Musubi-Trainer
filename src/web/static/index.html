@@ -339,6 +339,22 @@
   .modal.dataset-tool .field-help { color: var(--muted); font-size: 11px; font-weight: 400; }
   .modal.dataset-tool .field-value { margin-left: auto; color: var(--text); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .modal.dataset-tool .check { margin-top: 10px; font-size: 12px; }
+  .modal.face-crop { color: var(--text); }
+  .modal.face-crop h2 { font-size: 18px; color: var(--text); }
+  .modal.face-crop .note { color: var(--text); font-size: 14px; line-height: 1.45; }
+  .modal.face-crop .field { margin-top: 14px; font-size: 14px; color: var(--text); }
+  .modal.face-crop .field input, .modal.face-crop .field select { height: 36px; font-size: 14px; }
+  .modal.face-crop .field-help, .modal.face-crop .choice-hint { color: var(--muted); font-size: 13px; font-weight: 400; line-height: 1.4; }
+  .modal.face-crop .crop-modes { margin: 12px 0 0; padding: 10px 12px 4px; border: 1px solid var(--line); }
+  .modal.face-crop .crop-modes legend { padding: 0 6px; color: var(--text); font-size: 14px; font-weight: 600; }
+  .modal.face-crop .choice { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0 0; color: var(--text); font-size: 14px; }
+  .modal.face-crop .choice input { width: auto; height: auto; margin-top: 3px; padding: 0; border: 0; background: transparent; accent-color: var(--blue); }
+  .modal.face-crop .choice-hint { margin: 2px 0 8px 22px; }
+  .modal.face-crop .crop-log { max-height: 180px; overflow: auto; margin: 8px 0 0; padding: 8px; background: var(--bg-deep); border: 1px solid var(--line); color: var(--text); font: 13px/1.45 ui-monospace, monospace; white-space: pre-wrap; }
+  .modal.face-crop .crop-log:empty { display: none; }
+  .modal.face-crop .tool-feedback { color: var(--text); font-size: 13px; white-space: pre-wrap; }
+  .modal.face-crop details { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
+  .modal.face-crop summary { cursor: pointer; color: var(--text); font-size: 14px; font-weight: 600; }
   .modal .tool-feedback { border-top: 1px solid var(--line); margin: 12px 0 0; padding-top: 10px; color: var(--muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
   .fix-review audio { display: block; width: 100%; height: 36px; margin-top: 10px; }
   .text-preview { margin-top: 10px; max-height: 200px; overflow: auto; }
@@ -704,6 +720,7 @@
       </button>
       <button class="tool-btn" id="open-text" type="button">Edit text</button>
       <button class="tool-btn" id="open-dupes" type="button">Duplicates</button>
+      <button class="tool-btn" id="open-crop" type="button">Face crop</button>
     </div>
     <div class="editor-body"><div class="grid" id="grid"></div></div>
     <div class="clip-selection-tools" id="clip-selection-tools" hidden>
@@ -962,7 +979,7 @@ function countLabel(d) {
 function syncEditorTools(d) {
   const image = isImageDataset(d);
   const audio = d && d.media === "audio";
-  ["show-all-masks", "open-masks", "open-captions", "open-dupes"].forEach((id) => { $(id).hidden = !image; });
+  ["show-all-masks", "open-masks", "open-captions", "open-dupes", "open-crop"].forEach((id) => { $(id).hidden = !image; });
   $("open-audio").hidden = image;
   $("open-audio").hidden = image || d.media !== "video";
   $("open-audio").textContent = "Extract audio";
@@ -1771,6 +1788,17 @@ async function refreshShotMasks(datasetName, showMasks = null) {
   $("show-all-masks").title = showing ? "Showing masks" : "Show masks";
   $("show-all-masks").setAttribute("aria-label", $("show-all-masks").title);
 }
+function toolKindLabel(kind) {
+  if (kind === "masks") return "Masks";
+  if (kind === "captions") return "Captions";
+  if (kind === "crops") return "Face crop";
+  return "Audio";
+}
+function showCropResults(status) {
+  const host = $("crop-log");
+  if (!host || !status || !status.results) return;
+  host.textContent = status.results.map((row) => row.line).join("\n");
+}
 function toolProgressMessage(status) {
   const message = status.message || "Working…";
   return status.state === "running" && status.total ? `${message} (${status.done} of ${status.total})` : message;
@@ -1796,6 +1824,7 @@ function setModalToolProcessing(kind, dataset, processing) {
   else delete card.dataset.processing;
   const cancel = $("modal-close");
   if (cancel) cancel.disabled = processing;
+  if ($("crop-run")) $("crop-run").disabled = processing;
 }
 async function stopDatasetTool(kind) {
   const feedback = $("modal-tool-status") || $("audio-status");
@@ -1820,8 +1849,9 @@ function pollTool(kind, job, label, onFinished = null, showMasks = null) {
     try {
       const status = await api(`/api/datasets/jobs/${kind}`);
       const message = toolProgressMessage(status);
-      const activity = `${status.dataset || label} · ${kind === "masks" ? "Masks" : kind === "captions" ? "Captions" : "Audio"} · ${message}`;
+      const activity = `${status.dataset || label} · ${toolKindLabel(kind)} · ${message}`;
       updateModalToolStatus(kind, status.dataset, message);
+      if (kind === "crops") showCropResults(status);
       setModalToolProcessing(kind, status.dataset, status.state === "running");
       const audioStatus = kind === "audio" ? $("audio-status") : null;
       if (audioStatus) audioStatus.textContent = message;
@@ -1861,13 +1891,13 @@ function pollTool(kind, job, label, onFinished = null, showMasks = null) {
     }
   };
   if (job.state !== "running") { tick(); return; }
-  setToolStatus(`${job.dataset || label} · ${kind === "masks" ? "Masks" : kind === "captions" ? "Captions" : "Audio"} · ${toolProgressMessage(job)}`, "running");
+  setToolStatus(`${job.dataset || label} · ${toolKindLabel(kind)} · ${toolProgressMessage(job)}`, "running");
   toolTimer = setInterval(tick, 800);
   tick();
 }
 async function restoreToolActivity() {
   if (toolTimer) return;
-  const kinds = ["captions", "masks", "audio"];
+  const kinds = ["captions", "masks", "audio", "crops"];
   try {
     const jobs = await Promise.all(kinds.map((kind) => api(`/api/datasets/jobs/${kind}`)));
     if (toolTimer) return;
@@ -2117,7 +2147,7 @@ function openModal(html, kind) {
   if (playing) playing.pause();
   if ($("modal-card")._datasetPickerCleanup) $("modal-card")._datasetPickerCleanup();
   closeNest();
-  $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings", "ema", "restore", "dataset-tool", "duplicates");
+  $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings", "ema", "restore", "dataset-tool", "duplicates", "face-crop");
   $("modal-card").removeAttribute("aria-labelledby");
   if (kind === true) kind = "compact";
   if (kind) $("modal-card").classList.add(kind);
@@ -2151,7 +2181,7 @@ function closeModal() {
     delete $("modal-card")._settingHelpCleanup;
   }
   $("modal").hidden = true;
-  $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings", "ema", "restore");
+  $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings", "ema", "restore", "face-crop");
   $("modal-card").removeAttribute("aria-labelledby");
   $("modal-card").innerHTML = "";
 }
@@ -4454,6 +4484,101 @@ async function openDuplicates() {
   }
 }
 $("open-dupes").onclick = openDuplicates;
+function openFaceCrop() {
+  const d = datasetByName(editorName);
+  if (!d || !isImageDataset(d)) return;
+  const megapixels = ["0.25", "0.37", "0.5", "0.75", "1.0", "1.5", "2.0", "2.4", "3.0", "4.2"];
+  openModal(`<h2 id="crop-title">Face crop</h2>
+    <p class="note">Looks at each picture, writes the new file beside it, and leaves the original where it is.</p>
+    <fieldset class="crop-modes">
+      <legend>What to do</legend>
+      <label class="choice"><input type="radio" name="crop-mode" value="resize_face" checked> Resize + face close-ups — recommended for people</label>
+      <p class="choice-hint">Every photo is resized to the target area and saved as PNG, plus a zoomed-in copy beside it.</p>
+      <label class="choice"><input type="radio" name="crop-mode" value="resize"> Resize only</label>
+      <p class="choice-hint">Resize to the target area and save a PNG. Smaller pictures are left alone.</p>
+      <label class="choice"><input type="radio" name="crop-mode" value="face"> Face close-ups only</label>
+      <p class="choice-hint">Write only the zoomed crop. The full photo stays.</p>
+      <label class="choice"><input type="radio" name="crop-mode" value="detail"> Detail crops — for a style</label>
+      <p class="choice-hint">One square crop at the picture’s own scale, off flat areas. The full picture stays.</p>
+    </fieldset>
+    <label class="field">Target megapixels<select id="crop-mp">${megapixels.map((value) => `<option ${value === "1.0" ? "selected" : ""}>${value}</option>`).join("")}</select>
+      <span class="field-help">Larger pictures shrink to this area. Smaller ones are left alone.</span></label>
+    <div id="crop-face-fields">
+      <label class="field">Zoom<select id="crop-zoom">
+        <option value="face" selected>Face only</option>
+        <option value="shoulders">Head and shoulders</option>
+        <option value="upper">Upper body</option>
+      </select><span class="field-help">How much of the person the crop keeps.</span></label>
+      <label class="field">Ratio<select id="crop-ratio">
+        <option value="auto" selected>Auto</option>
+        <option value="1x1">1×1</option>
+        <option value="3x4">3×4</option>
+        <option value="4x3">4×3</option>
+      </select><span class="field-help">Auto picks 1×1, 3×4, or 4×3 from the subject. A fixed ratio uses that frame for every picture.</span></label>
+      <label class="field">Face<select id="crop-face">
+        <option value="largest" selected>Largest face</option>
+        <option value="male">Largest male face</option>
+        <option value="female">Largest female face</option>
+      </select></label>
+      <label class="field">Padding<input id="crop-padding" type="number" min="0" max="300" step="1" value="20">
+        <span class="field-help">Percent around the subject.</span></label>
+      <label class="field">Min face width<input id="crop-min" type="number" min="0" max="10000" step="1" value="400">
+        <span class="field-help">Pixels in the photo. A smaller face is skipped. 0 keeps every face.</span></label>
+      <details>
+        <summary>Anime / furry / drawn characters</summary>
+        <p class="choice-hint">People’s faces use InsightFace. Anime, furry, and drawn characters use the same YOLO face model Fizgig uses. Nothing else is invented.</p>
+        <label class="field">Face finder<select id="crop-detector">
+          <option value="insightface" selected>People (InsightFace)</option>
+          <option value="yolo">Anime / furry / drawn (YOLO)</option>
+          <option value="auto">Both</option>
+        </select></label>
+        <label class="field">YOLO face model<input id="crop-yolo" type="text" placeholder="Blank: the built-in anime head model" spellcheck="false"></label>
+      </details>
+    </div>
+    <div class="modal-actions">
+      <button class="tool-btn" id="modal-close" type="button">Cancel</button>
+      <button class="tool-btn" id="crop-stop" type="button">Stop</button>
+      <button class="primary" id="crop-run" type="button">Run</button>
+    </div>
+    ${toolFeedbackHtml("crops", d.name, "Choose what to do, then click Run. Originals stay in place.")}
+    <pre class="crop-log" id="crop-log"></pre>`, "sheet");
+  $("modal-card").classList.add("dataset-tool", "face-crop");
+  $("modal-card").setAttribute("aria-labelledby", "crop-title");
+  const faceFields = $("crop-face-fields");
+  const syncMode = () => {
+    const mode = document.querySelector("input[name='crop-mode']:checked")?.value || "resize_face";
+    faceFields.hidden = mode === "resize" || mode === "detail";
+  };
+  document.querySelectorAll("input[name='crop-mode']").forEach((input) => { input.onchange = syncMode; });
+  syncMode();
+  $("modal-close").onclick = closeModal;
+  $("crop-stop").onclick = () => stopDatasetTool("crops");
+  $("crop-run").onclick = async () => {
+    const mode = document.querySelector("input[name='crop-mode']:checked")?.value || "resize_face";
+    const body = {
+      mode,
+      megapixels: $("crop-mp").value,
+      zoom: $("crop-zoom").value,
+      ratio: $("crop-ratio").value,
+      face: $("crop-face").value,
+      padding: Number($("crop-padding").value),
+      min_face: Number($("crop-min").value),
+      detector: $("crop-detector").value,
+      yolo_model: $("crop-yolo").value.trim(),
+    };
+    $("crop-run").disabled = true;
+    try {
+      const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/crops`, { method: "POST", body });
+      pollTool("crops", job, "Face crop");
+    } catch (error) {
+      updateModalToolStatus("crops", d.name, error.message);
+      toast(error.message);
+    } finally {
+      if ($("crop-run")) $("crop-run").disabled = false;
+    }
+  };
+}
+$("open-crop").onclick = openFaceCrop;
 function openMasks(shot = null) {
   const d = datasetByName(editorName);
   if (!d) return;

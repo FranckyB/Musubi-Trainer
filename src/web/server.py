@@ -45,6 +45,7 @@ from .datasets import (
     list_archives,
     list_datasets,
     mask_file,
+    read_media,
     remove_image,
     replace_captions,
     restore_datasets,
@@ -105,16 +106,19 @@ class ToolJobs:
     def __init__(self, datasets_root: Path) -> None:
         self.datasets_root = datasets_root
         self._lock = threading.Lock()
-        self._cancel = {"mask": False, "caption": False, "audio": False}
+        self._cancel = {"mask": False, "caption": False, "audio": False, "crop": False}
         self._mask = _idle_job()
         self._caption = _idle_job()
         self._audio = _idle_job()
+        self._crop = _idle_job()
 
     def _bucket(self, kind: str) -> dict[str, object]:
         if kind == "mask":
             return self._mask
         if kind == "audio":
             return self._audio
+        if kind == "crop":
+            return self._crop
         return self._caption
 
     def _store(self, kind: str, job: dict[str, object]) -> None:
@@ -122,6 +126,8 @@ class ToolJobs:
             self._mask = job
         elif kind == "audio":
             self._audio = job
+        elif kind == "crop":
+            self._crop = job
         else:
             self._caption = job
 
@@ -172,7 +178,7 @@ class ToolJobs:
             clear_image_masks(self.datasets_root, name, filename)
 
     def cancel(self, kind: str, *, allow_idle: bool = False) -> dict[str, object]:
-        if kind not in {"mask", "caption", "audio"}:
+        if kind not in {"mask", "caption", "audio", "crop"}:
             raise DatasetError("Unknown job.", 404)
         with self._lock:
             job = self._bucket(kind)
@@ -265,9 +271,57 @@ class ToolJobs:
         threading.Thread(target=worker, daemon=True).start()
         return self.snapshot("caption")
 
+    def start_crops(self, name: str, body: dict[str, object]) -> dict[str, object]:
+        from ..dataset_face_crop import detector_problem, parse_options, run_crops, source_images
+
+        dataset = dataset_dir(self.datasets_root, name)
+        if not dataset.is_dir():
+            raise DatasetError("Dataset folder not found.", 404)
+        if read_media(dataset) != "image":
+            raise DatasetError("Face crop is for image datasets.")
+        try:
+            options = parse_options(body)
+        except ValueError as exc:
+            raise DatasetError(str(exc)) from exc
+        problem = detector_problem(options)
+        if problem:
+            raise DatasetError(problem)
+        sources = source_images(dataset)
+        if not sources:
+            raise DatasetError("Nothing to crop.")
+        self._begin("crop", name, len(sources))
+
+        def worker() -> None:
+            try:
+                report = run_crops(
+                    dataset,
+                    options,
+                    stop=lambda: self._cancelled("crop"),
+                    progress=lambda done, line, results: self._crop_progress(done, line, results),
+                )
+                message = report.summary
+                if self._cancelled("crop"):
+                    message = "Stopped. " + message
+                with self._lock:
+                    self._crop["results"] = list(report.results)
+                self._finish("crop", message)
+            except Exception as exc:
+                self._fail("crop", str(exc))
+
+        threading.Thread(target=worker, daemon=True).start()
+        return self.snapshot("crop")
+
+    def _crop_progress(self, done: int, line: str, results: list[dict[str, str]]) -> None:
+        with self._lock:
+            job = self._crop
+            job["done"] = done
+            job["message"] = line
+            job["results"] = list(results)
+        _logger.info("crop [%s]: %s", done, line)
+
     def _begin(self, kind: str, name: str, total: int) -> None:
         with self._lock:
-            if any(job["state"] == "running" for job in (self._mask, self._caption, self._audio)):
+            if any(job["state"] == "running" for job in (self._mask, self._caption, self._audio, self._crop)):
                 raise DatasetError("A dataset tool is already running.", 409)
             self._cancel[kind] = False
             self._store(kind, {
@@ -276,6 +330,7 @@ class ToolJobs:
                 "done": 0,
                 "total": total,
                 "message": "Working…",
+                "results": [],
             })
         _logger.info("%s: started %s (%s items)", kind, name, total)
 
@@ -853,7 +908,7 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 self._json(404, {"error": str(exc)})
             return
         if method == "GET" and parts[:3] == ["api", "datasets", "jobs"] and len(parts) == 4:
-            kind = {"masks": "mask", "captions": "caption", "audio": "audio"}.get(parts[3], "")
+            kind = {"masks": "mask", "captions": "caption", "audio": "audio", "crops": "crop"}.get(parts[3], "")
             if not kind:
                 raise DatasetError("Unknown job.", 404)
             self._json(200, app.jobs.snapshot(kind))
@@ -921,6 +976,12 @@ class TrainerHandler(BaseHTTPRequestHandler):
             return
         if method == "POST" and parts == ["api", "datasets", "jobs", "masks", "cancel"]:
             self._json(200, app.jobs.cancel("mask", allow_idle=self._body().get("allow_idle") is True))
+            return
+        if method == "POST" and parts == ["api", "datasets", "jobs", "crops", "cancel"]:
+            self._json(200, app.jobs.cancel("crop", allow_idle=self._body().get("allow_idle") is True))
+            return
+        if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "crops":
+            self._json(200, app.jobs.start_crops(parts[2], self._body()))
             return
         if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "duplicates":
             self._json(200, find_duplicates(app.datasets_root, parts[2]))
