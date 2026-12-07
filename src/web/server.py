@@ -303,7 +303,7 @@ class ToolJobs:
         return self.snapshot("caption")
 
     def start_crops(self, name: str, body: dict[str, object]) -> dict[str, object]:
-        from ..dataset_face_crop import detector_problem, parse_options, run_crops, source_images
+        from ..dataset_face_crop import detector_problem, is_output_name, parse_options, run_crops, source_images
 
         dataset = dataset_dir(self.datasets_root, name)
         if not dataset.is_dir():
@@ -318,6 +318,15 @@ class ToolJobs:
         if problem:
             raise DatasetError(problem)
         sources = source_images(dataset)
+        filename = body.get("file")
+        if filename is not None:
+            if not isinstance(filename, str) or not filename:
+                raise DatasetError("Select an image file.")
+            image = training_image_file(dataset, filename)
+            if is_output_name(image.name):
+                raise DatasetError("That picture is already a crop. Face crop uses the original.")
+            chosen = image.resolve()
+            sources = [path for path in sources if path.resolve() == chosen]
         if not sources:
             raise DatasetError("Nothing to crop.")
         self._begin("crop", name, len(sources))
@@ -327,6 +336,7 @@ class ToolJobs:
                 report = run_crops(
                     dataset,
                     options,
+                    images=sources,
                     stop=lambda: self._cancelled("crop"),
                     progress=lambda done, line, results: self._crop_progress(done, line, results),
                 )
