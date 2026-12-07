@@ -196,6 +196,8 @@ class ToolJobs:
         max_tokens: int = 120,
         append: bool = False,
         static: bool = False,
+        instruction: str = "",
+        concept: str = "",
     ) -> dict[str, object]:
         item = captioner_by_id(model_id) if not static else {"label": "Trigger word", "available": True}
         if not static:
@@ -238,7 +240,9 @@ class ToolJobs:
                     else:
                         if done == 0:
                             self._note("caption", f"Preparing {item['label']} and captioning {image.name}…")
-                        text = caption_image(model_id, task, image, trigger, max_tokens=limit)
+                        text = caption_image(
+                            model_id, task, image, trigger, max_tokens=limit, instruction=instruction, concept=concept
+                        )
                         if append and existing.strip():
                             text = existing.rstrip() + "\n" + text
                     image.with_suffix(".txt").write_text(text, encoding="utf-8")
@@ -987,6 +991,8 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 max_tokens=int(body.get("max_tokens", 120) or 120),
                 append=bool(body.get("append", False)),
                 static=bool(body.get("static", False)),
+                instruction=str(body.get("instruction", "") or ""),
+                concept=str(body.get("concept", "") or ""),
             )
             self._json(200, job)
             return

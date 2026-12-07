@@ -58,6 +58,11 @@ class CaptionLazyLoadTests(unittest.TestCase):
         for row in qwen_rows:
             detail = str(row.get("detail", "")).lower()
             self.assertTrue("text encoder" in detail or "downloads the first time you caption" in detail)
+            labels = [item["label"] for item in row["profiles"]]
+            self.assertEqual(labels[0], "Training caption (person or character)")
+            self.assertEqual(labels[-1], "Style — contents only (trigger word names the style)")
+            self.assertNotIn("Custom…", labels)
+            self.assertIn("single sentence", row["profiles"][0]["instruction"])
 
     def test_qwen_files_import_does_not_load_torch_at_module_level(self) -> None:
         sys.modules.pop("src.captioners.qwen_files", None)
@@ -68,6 +73,44 @@ class CaptionLazyLoadTests(unittest.TestCase):
             module, "_search_roots", return_value=[]
         ):
             self.assertIsNone(module.find_text_encoder("qwen3-vl-8b"))
+
+    def test_saved_qwen_short_and_detailed_map_onto_profiles(self) -> None:
+        detailed = caption_prefs.normalize_choices({"model": "qwen3-vl-4b", "task": "Detailed"})
+        short = caption_prefs.normalize_choices({"model": "qwen3-vl-4b", "task": "Short"})
+        self.assertEqual(detailed["task"], "Detailed description (person or character)")
+        self.assertEqual(short["task"], "Short caption (person or character)")
+        empty = caption_prefs.read_choices({})
+        self.assertEqual(empty["model"], "")
+        self.assertEqual(empty["task"], "")
+
+    def test_converted_encoder_is_its_own_choice_beside_bf16(self) -> None:
+        import tempfile
+
+        from src.captioners import qwen_files
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            encoders = root / "text_encoders" / "Krea2"
+            encoders.mkdir(parents=True)
+            bf16 = encoders / "qwen3vl_4b_bf16.safetensors"
+            converted = encoders / "qwen3vl_4b_int8_convrot.safetensors"
+            bf16.write_bytes(b"")
+            converted.write_bytes(b"")
+            with mock.patch.object(qwen_files, "_search_roots", return_value=[root]), mock.patch.object(
+                qwen_files, "_configured_encoder", return_value=None
+            ):
+                self.assertEqual(qwen_files.find_text_encoder("qwen3-vl-4b"), bf16)
+                self.assertEqual(qwen_files.find_text_encoder("qwen3-vl-4b-convrot"), converted)
+                only = root / "text_encoders" / "qwen3vl_8b_int8_convrot.safetensors"
+                only.write_bytes(b"")
+                self.assertEqual(qwen_files.find_text_encoder("qwen3-vl-8b"), only)
+                self.assertEqual(qwen_files.find_text_encoder("qwen3-vl-8b-convrot"), only)
+
+    def test_qwen_profile_module_does_not_import_torch(self) -> None:
+        import src.captioners.qwen_profiles as profiles
+
+        source = Path(profiles.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("import torch", source)
 
     def test_caption_image_rejects_empty_model(self) -> None:
         with self.assertRaises(ValueError):

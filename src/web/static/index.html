@@ -827,7 +827,7 @@ let downloadLocation = "Models Folder";
 let downloadLocations = ["Models Folder", "HuggingFace Cache"];
 let modelSettingsLoaded = false;
 let captioners = [];
-let captionSettings = { trigger: "", task: "", maxTokens: 256, overwrite: false, append: false };
+let captionSettings = { trigger: "", task: "", maxTokens: 256, overwrite: false, append: false, instruction: "", concept: "" };
 let datasets = [];
 let archived = [];
 let selected = new Set();
@@ -1401,16 +1401,32 @@ async function openRestoreJobs() {
 }
 
 function captioner() { return captioners.find((item) => item.id === captionerId) || { id: "", label: "Caption model", tasks: [], available: false, detail: "" }; }
+function qwenProfiles() {
+  const profiles = captioner().profiles;
+  return Array.isArray(profiles) && profiles.length ? profiles : null;
+}
 function fillCaptionTasks(selectedTask) {
   const select = $("caption-task");
   if (!select) return;
   const model = captioner();
-  const tasks = model.tasks || [];
-  if (!tasks.length) {
+  const profiles = qwenProfiles();
+  const labels = profiles ? profiles.map((profile) => profile.label) : (model.tasks || []);
+  if (!labels.length) {
     select.innerHTML = `<option value="">Choose a model first</option>`;
     return;
   }
-  select.innerHTML = tasks.map((task) => `<option ${task === selectedTask ? "selected" : ""}>${esc(task)}</option>`).join("");
+  const known = labels.includes(selectedTask);
+  select.removeAttribute("size");
+  select.multiple = false;
+  select.innerHTML = labels.map((task) => `<option ${task === selectedTask ? "selected" : ""}>${esc(task)}</option>`).join("");
+  if (!known) select.selectedIndex = 0;
+  if (profiles && !known) applyProfileTokens();
+}
+function applyProfileTokens() {
+  const select = $("caption-task");
+  const profiles = qwenProfiles();
+  const profile = profiles && select ? profiles.find((item) => item.label === select.value) : null;
+  if (profile && $("cap-tokens")) $("cap-tokens").value = String(profile.tokens);
 }
 function syncCaptionRunEnabled() {
   const run = $("cap-run");
@@ -1888,6 +1904,8 @@ async function runCaptions(onlyMissing, stems) {
         trigger: captionSettings.trigger,
         max_tokens: captionSettings.maxTokens,
         append: captionSettings.append,
+        instruction: captionSettings.instruction || "",
+        concept: captionSettings.concept || "",
         static: false,
       },
     });
@@ -4179,6 +4197,8 @@ function readCaptionForm() {
     maxTokens: Math.max(16, Math.min(1024, Number($("cap-tokens").value) || 256)),
     overwrite: $("cap-overwrite") ? $("cap-overwrite").checked : captionSettings.overwrite,
     append: $("cap-append").checked,
+    instruction: captionSettings.instruction || "",
+    concept: captionSettings.concept || "",
   };
   if (d) d.trigger = captionSettings.trigger;
   rememberCaptions();
@@ -4194,6 +4214,8 @@ function rememberCaptions() {
         max_tokens: captionSettings.maxTokens,
         overwrite: captionSettings.overwrite,
         append: captionSettings.append,
+        instruction: captionSettings.instruction || "",
+        concept: captionSettings.concept || "",
       },
     }).catch(() => {});
   }, 250);
@@ -4232,7 +4254,7 @@ function openCaptions(stem) {
     fillCaptionTasks(captionSettings.task);
     keepChoice();
   };
-  $("caption-task").onchange = keepChoice;
+  $("caption-task").onchange = () => { applyProfileTokens(); keepChoice(); };
   $("cap-tokens").onchange = keepChoice;
   if ($("cap-overwrite")) $("cap-overwrite").onchange = keepChoice;
   $("cap-append").onchange = keepChoice;
@@ -5084,6 +5106,8 @@ async function boot() {
     captionSettings.maxTokens = Number(saved.max_tokens) || 256;
     captionSettings.overwrite = !!saved.overwrite;
     captionSettings.append = !!saved.append;
+    captionSettings.instruction = saved.instruction || "";
+    captionSettings.concept = saved.concept || "";
     try { applyModelSettings(await api("/api/model-settings")); }
     catch (error) { /* the shelf still opens if model paths cannot be read */ }
     const missingTrainers = [["Musubi", general.musubi_main_status], ["sd-scripts", general.sd_scripts_status]]
