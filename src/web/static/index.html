@@ -4576,20 +4576,18 @@ function openFaceCrop(shot = null) {
   const target = shot && typeof shot.file === "string" ? shot : null;
   const megapixels = ["0.25", "0.37", "0.5", "0.75", "1.0", "1.5", "2.0", "2.4", "3.0", "4.2"];
   const scope = target
-    ? `Looks at ${esc(target.file)}, writes the new file beside it, and leaves the original where it is.`
-    : "Looks at each picture, writes the new file beside it, and leaves the original where it is.";
+    ? `${esc(target.file)}. Face crop leaves it where it is. The other choices move the original to originals/.`
+    : "Face crop leaves each original where it is. The other choices move the original to originals/.";
   openModal(`<h2 id="crop-title">Image Resize</h2>
     <p class="note">${scope}</p>
     <fieldset class="crop-modes">
       <legend>What to do</legend>
-      <label class="choice"><input type="radio" name="crop-mode" value="resize_face" checked> Face crop</label>
-      <p class="choice-hint">Crops the face and writes that picture beside the original. If it cannot find a usable face, it writes nothing.</p>
-      <label class="choice"><input type="radio" name="crop-mode" value="resize"> Resize only</label>
-      <p class="choice-hint">Resize to the target area and save a PNG. Smaller pictures are left alone.</p>
-      <label class="choice"><input type="radio" name="crop-mode" value="face"> Face close-ups only</label>
-      <p class="choice-hint">Write only the zoomed crop. The full photo stays.</p>
-      <label class="choice"><input type="radio" name="crop-mode" value="detail"> Detail crops — for a style</label>
-      <p class="choice-hint">One square crop at the picture’s own scale, off flat areas. The full picture stays.</p>
+      <label class="choice"><input type="radio" name="crop-mode" value="resize_face" checked> Face crop + resized image</label>
+      <p class="choice-hint">Writes a face crop and a resized image. The original moves to originals/. If the face cannot be cropped, it only resizes and moves the original.</p>
+      <label class="choice"><input type="radio" name="crop-mode" value="face"> Face crop</label>
+      <p class="choice-hint">Crops the face and leaves the original where it is. If it cannot find a usable face, it writes nothing.</p>
+      <label class="choice"><input type="radio" name="crop-mode" value="resize"> Image resized</label>
+      <p class="choice-hint">Resizes the picture and moves the original to originals/.</p>
     </fieldset>
     <label class="field">Target megapixels<select id="crop-mp">${megapixels.map((value) => `<option ${value === "1.0" ? "selected" : ""}>${value}</option>`).join("")}</select>
       <span class="field-help">Larger pictures shrink to this area. Smaller ones are left alone.</span></label>
@@ -4630,14 +4628,14 @@ function openFaceCrop(shot = null) {
       <button class="tool-btn" id="crop-stop" type="button">Stop</button>
       <button class="primary" id="crop-run" type="button">Run</button>
     </div>
-    ${toolFeedbackHtml("crops", d.name, "Choose what to do, then click Run. Originals stay in place.")}
+    ${toolFeedbackHtml("crops", d.name, "Choose what to do, then click Run.")}
     <pre class="crop-log" id="crop-log"></pre>`, "sheet");
   $("modal-card").classList.add("dataset-tool", "face-crop");
   $("modal-card").setAttribute("aria-labelledby", "crop-title");
   const faceFields = $("crop-face-fields");
   const syncMode = () => {
     const mode = document.querySelector("input[name='crop-mode']:checked")?.value || "resize_face";
-    faceFields.hidden = mode === "resize" || mode === "detail";
+    faceFields.hidden = mode === "resize";
   };
   document.querySelectorAll("input[name='crop-mode']").forEach((input) => { input.onchange = syncMode; });
   syncMode();

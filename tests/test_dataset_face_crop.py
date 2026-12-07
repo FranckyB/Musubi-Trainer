@@ -176,11 +176,11 @@ class RunTests(unittest.TestCase):
         source = self._save("big.png", (2000, 1500))
         before = source.read_bytes()
         report = run_crops(self.folder, CropOptions(mode="resize", megapixels=0.25))
-        self.assertEqual(source.read_bytes(), before)
+        archived = self.folder / "originals" / "big.png"
+        self.assertEqual(archived.read_bytes(), before)
         self.assertEqual(report.resized, 1)
-        resized = self.folder / "big__resized.png"
-        self.assertTrue(resized.is_file())
-        with Image.open(resized) as image:
+        self.assertTrue(source.is_file())
+        with Image.open(source) as image:
             self.assertLess(image.size[0] * image.size[1], 2000 * 1500)
             self.assertLessEqual(image.size[0] * image.size[1], target_area(0.25))
 
@@ -203,12 +203,15 @@ class RunTests(unittest.TestCase):
         jobs.start_crops("People", {"mode": "resize", "megapixels": "0.25"})
         status = _wait(jobs)
         self.assertEqual(status["state"], "done", status)
-        self.assertEqual(source.read_bytes(), before)
-        self.assertTrue((self.folder / "again__resized.png").is_file())
-        self.assertIn("Originals kept", status["message"])
+        archived = self.folder / "originals" / "again.jpg"
+        self.assertEqual(archived.read_bytes(), before)
+        self.assertFalse(source.exists())
+        self.assertTrue((self.folder / "again.png").is_file())
+        self.assertIn("Original moved", status["results"][0]["line"])
 
     def test_one_file_leaves_the_other_pictures_alone(self) -> None:
-        self._save("one.jpg", (1800, 1200))
+        one = self._save("one.jpg", (1800, 1200))
+        before_one = one.read_bytes()
         other = self._save("two.jpg", (1800, 1200))
         before = other.read_bytes()
         jobs = ToolJobs(self.root)
@@ -216,8 +219,9 @@ class RunTests(unittest.TestCase):
         status = _wait(jobs)
         self.assertEqual(status["state"], "done", status)
         self.assertEqual(status["total"], 1)
-        self.assertTrue((self.folder / "one__resized.png").is_file())
-        self.assertFalse((self.folder / "two__resized.png").exists())
+        self.assertEqual((self.folder / "originals" / "one.jpg").read_bytes(), before_one)
+        self.assertTrue((self.folder / "one.png").is_file())
+        self.assertFalse((self.folder / "two.png").exists())
         self.assertEqual(other.read_bytes(), before)
         self.assertEqual(len(status["results"]), 1)
         self.assertTrue(str(status["results"][0]["file"]).startswith("one.jpg"))
@@ -252,7 +256,7 @@ class MissingFaceTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def test_resize_and_face_writes_nothing_when_no_face_is_found(self) -> None:
+    def test_both_resizes_and_moves_the_original_when_no_face_is_found(self) -> None:
         source = self.folder / "plain.jpg"
         from PIL import Image
         Image.new("RGB", (1800, 1200), (40, 80, 120)).save(source)
@@ -264,11 +268,12 @@ class MissingFaceTests(unittest.TestCase):
         )
         self.assertEqual(report.no_face, 1)
         self.assertEqual(report.crops, 0)
-        self.assertEqual(report.resized, 0)
-        self.assertEqual(source.read_bytes(), before)
-        self.assertEqual(list(self.folder.iterdir()), [source])
+        self.assertEqual(report.resized, 1)
+        self.assertEqual((self.folder / "originals" / "plain.jpg").read_bytes(), before)
+        self.assertFalse(source.exists())
+        self.assertTrue((self.folder / "plain.png").is_file())
 
-    def test_face_crop_of_a_low_resolution_portrait_writes_a_crop_only(self) -> None:
+    def test_face_only_leaves_a_low_resolution_portrait_when_it_can_crop(self) -> None:
         source = self.folder / "portrait.jpg"
         from PIL import Image
         Image.new("RGB", (900, 1200), (90, 70, 60)).save(source)
@@ -279,7 +284,7 @@ class MissingFaceTests(unittest.TestCase):
 
         report = run_crops(
             self.folder,
-            CropOptions(mode="resize_face", megapixels=0.25, min_face=400),
+            CropOptions(mode="face", megapixels=0.25, min_face=400),
             detect=detect,
         )
         self.assertEqual(report.crops, 1)
@@ -288,24 +293,48 @@ class MissingFaceTests(unittest.TestCase):
         self.assertEqual(source.read_bytes(), before)
         written = list(self.folder.glob("portrait__face_*.png"))
         self.assertEqual(len(written), 1)
-        with Image.open(written[0]) as crop:
-            self.assertLess(crop.size[0] * crop.size[1], 900 * 1200)
+        self.assertFalse((self.folder / "originals").exists())
 
-    def test_a_small_face_in_a_large_photo_writes_nothing(self) -> None:
+    def test_both_crops_and_moves_a_low_resolution_portrait(self) -> None:
+        source = self.folder / "portrait.jpg"
+        from PIL import Image
+        Image.new("RGB", (900, 1200), (90, 70, 60)).save(source)
+        before = source.read_bytes()
+        report = run_crops(
+            self.folder,
+            CropOptions(mode="resize_face", megapixels=0.25, min_face=400),
+            detect=lambda _image: [FaceBox((220, 180, 520, 560), "female", 0.9)],
+        )
+        self.assertEqual(report.crops, 1)
+        self.assertEqual(report.resized, 1)
+        self.assertEqual((self.folder / "originals" / "portrait.jpg").read_bytes(), before)
+        self.assertFalse(source.exists())
+        self.assertTrue((self.folder / "portrait.png").is_file())
+        self.assertEqual(len(list(self.folder.glob("portrait__face_*.png"))), 1)
+
+    def test_a_small_face_in_a_large_photo_is_not_cropped(self) -> None:
         source = self.folder / "crowd.jpg"
         from PIL import Image
         Image.new("RGB", (2400, 1800), (30, 40, 50)).save(source)
         before = source.read_bytes()
         report = run_crops(
             self.folder,
-            CropOptions(mode="resize_face", megapixels=0.25, min_face=400),
+            CropOptions(mode="face", megapixels=0.25, min_face=400),
             detect=lambda _image: [FaceBox((100, 100, 220, 260))],
         )
         self.assertEqual(report.too_small, 1)
         self.assertEqual(report.crops, 0)
         self.assertEqual(report.resized, 0)
         self.assertEqual(source.read_bytes(), before)
-        self.assertEqual(list(self.folder.iterdir()), [source])
+        self.assertFalse((self.folder / "originals").exists())
+        both = run_crops(
+            self.folder,
+            CropOptions(mode="resize_face", megapixels=0.25, min_face=400),
+            detect=lambda _image: [FaceBox((100, 100, 220, 260))],
+        )
+        self.assertEqual(both.crops, 0)
+        self.assertEqual(both.resized, 1)
+        self.assertEqual((self.folder / "originals" / "crowd.jpg").read_bytes(), before)
         self.assertFalse(face_too_small(280, (900, 1200), 400))
         self.assertTrue(face_too_small(120, (2400, 1800), 400))
 
