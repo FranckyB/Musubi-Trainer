@@ -9,7 +9,8 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from src.download_models import _candidate_filenames, find_in_extra_paths
+from src.download_models import MODELS, _candidate_filenames, find_in_extra_paths, find_in_models_folder
+from src.train_krea2 import _validate_krea2_text_encoder
 
 
 class ConvRotSearchTests(unittest.TestCase):
@@ -47,3 +48,27 @@ class ConvRotSearchTests(unittest.TestCase):
 
             vae = find_in_extra_paths("klein-9b", "vae", [root])
             self.assertIsNone(vae)
+
+    def test_krea2_text_encoder_scan_excludes_convrot_but_not_raw_dit(self) -> None:
+        encoder_info = MODELS["krea2"]["text_encoder"]
+        self.assertNotIn("text_encoders/qwen3vl_4b_int8_convrot.safetensors", _candidate_filenames(encoder_info))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            models_encoder = root / "Models" / "qwen3-vl-4b"
+            models_encoder.mkdir(parents=True)
+            (models_encoder / "qwen3vl_4b_int8_convrot.safetensors").write_bytes(b"x")
+            (models_encoder / "qwen3vl_4b_variant_int8_convrot.safetensors").write_bytes(b"x")
+            self.assertIsNone(find_in_models_folder("krea2", "text_encoder", root))
+            self.assertIsNone(find_in_extra_paths("krea2", "text_encoder", [root]))
+            encoder = models_encoder / "qwen3vl_4b_bf16.safetensors"
+            encoder.write_bytes(b"x")
+            self.assertEqual(find_in_models_folder("krea2", "text_encoder", root), encoder)
+            self.assertEqual(find_in_extra_paths("krea2", "text_encoder", [root]), encoder)
+            dit = root / "krea2_raw_int8_convrot.safetensors"
+            dit.write_bytes(b"x")
+            self.assertEqual(find_in_extra_paths("krea2", "dit", [root]), dit)
+
+    def test_krea2_named_convrot_text_encoder_has_actionable_error(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "Qwen3-VL-4B bf16"):
+            _validate_krea2_text_encoder(Path("qwen3vl_4b_INT8_CONVROT.safetensors"))
+        _validate_krea2_text_encoder(Path("qwen3vl_4b_bf16.safetensors"))

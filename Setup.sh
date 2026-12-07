@@ -9,9 +9,9 @@ cd "$SCRIPT_DIR"
 # - Musubi-Trainer (this repo)
 #
 # Usage examples:
-#   ./Setup.sh
-#   ./Setup.sh --cuda cu128
-#   ./Setup.sh --sage-wheel /path/to/sageattention.whl
+#   bash Setup.sh
+#   bash Setup.sh --cuda cu128
+#   bash Setup.sh --sage-wheel /path/to/sageattention.whl
 # If --cuda is omitted, the script asks interactively when stdin is a TTY.
 # Otherwise it defaults to cu130.
 # -----------------------------------------------------------------------------
@@ -38,6 +38,11 @@ while [[ $# -gt 0 ]]; do
             fi
             SAGE_WHEEL="$2"
             shift 2
+            ;;
+        --help|-h)
+            echo "Usage: bash Setup.sh [--cuda cu124|cu128|cu130] [--sage-wheel PATH]"
+            echo "Creates or updates the shared Python 3.12 environment."
+            exit 0
             ;;
         *)
             echo "Unknown argument: $1" >&2
@@ -78,6 +83,11 @@ case "$CUDA_TAG" in
         ;;
 esac
 
+if [[ -n "$SAGE_WHEEL" && ! -f "$SAGE_WHEEL" ]]; then
+    echo "Provided --sage-wheel path not found: $SAGE_WHEEL" >&2
+    exit 1
+fi
+
 torch_stack_matches() {
     "$PY" -c "import importlib.util, sys; modules=('torch', 'torchvision', 'torchaudio'); sys.exit(1 if any(importlib.util.find_spec(name) is None for name in modules) else 0)" >/dev/null 2>&1 || return 1
 
@@ -94,7 +104,7 @@ find_python() {
 }
 
 if ! BASE_PYTHON="$(find_python)"; then
-    echo "python3.12 is required. Install python3.12 and rerun Setup.sh." >&2
+    echo "python3.12 is required. Install python3.12 and rerun bash Setup.sh." >&2
     exit 1
 fi
 
@@ -106,8 +116,14 @@ if [[ ! -x "$PY" ]]; then
     exit 1
 fi
 
-"$PY" -c "import sys; raise SystemExit(0 if sys.version_info[:2]==(3,12) else 1)"
-"$PY" -c "import struct; raise SystemExit(0 if struct.calcsize('P')*8==64 else 1)"
+if ! "$PY" -c "import sys; raise SystemExit(0 if sys.version_info[:2]==(3,12) else 1)"; then
+    echo "The existing venv is not Python 3.12. Use a Python 3.12 venv and rerun bash Setup.sh." >&2
+    exit 1
+fi
+if ! "$PY" -c "import struct; raise SystemExit(0 if struct.calcsize('P')*8==64 else 1)"; then
+    echo "A 64-bit Python 3.12 venv is required." >&2
+    exit 1
+fi
 
 PY_VERSION="$($PY -c 'import sys; print("{}.{}.{}".format(sys.version_info.major, sys.version_info.minor, sys.version_info.micro))')"
 echo "Using Python $PY_VERSION from $BASE_PYTHON"
@@ -180,9 +196,19 @@ fi
 
 echo
 echo "[5/5] Summary"
+if ! torch_stack_matches; then
+    echo "ERROR: The installed Torch stack no longer matches $CUDA_TAG after dependency installation." >&2
+    echo "Check the pip output and rerun bash Setup.sh --cuda $CUDA_TAG." >&2
+    exit 1
+fi
+if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+    echo "  WARNING: ffmpeg and ffprobe are required for audio/video tools; install them with your OS package manager." >&2
+fi
+if ! "$PY" -c 'import ctypes; import torch; from src.dataset_audio import _preload_cuda_libs; _preload_cuda_libs(); ctypes.CDLL("libcublas.so.12"); ctypes.CDLL("libcudnn.so.9")'; then
+    echo "  WARNING: Whisper CUDA libraries could not be loaded. Transcription may fall back to CPU; see the Linux setup notes." >&2
+fi
 echo "  Unified venv python: $SCRIPT_DIR/venv/bin/python"
 echo "  CUDA profile: $CUDA_TAG"
 echo
 echo "Setup complete."
-echo "Musubi-Trainer can use this venv at:"
-echo "  $SCRIPT_DIR/venv/bin/python"
+echo "Start the web app with: bash Launch.sh"

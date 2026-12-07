@@ -442,6 +442,7 @@ MODELS: dict[str, dict[str, dict]] = {
             "filename": "text_encoders/qwen3vl_4b_bf16.safetensors",
             "shards": False,
             "folder_name": "qwen3-vl-4b",
+            "supports_convrot": False,
         },
     },
 
@@ -718,14 +719,17 @@ def _candidate_filenames(info: dict) -> list[str]:
         values.append(primary)
     if isinstance(alternates, list):
         values.extend(str(value).strip() for value in alternates if str(value).strip())
-    for name in list(values):
-        for alias in convrot_aliases(name):
-            if alias not in values:
-                values.append(alias)
+    if info.get("supports_convrot", True):
+        for name in list(values):
+            for alias in convrot_aliases(name):
+                if alias not in values:
+                    values.append(alias)
     return values
 
 
 def _convrot_stems(info: dict) -> list[str]:
+    if not info.get("supports_convrot", True):
+        return []
     stems: list[str] = []
     for filename in _candidate_filenames(info):
         if "convrot" in Path(filename).name.casefold() or _is_shard_name(filename):

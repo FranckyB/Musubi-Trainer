@@ -67,12 +67,28 @@ class TrainQueueTests(unittest.TestCase):
         mixed_stored = json.loads((self.jobs / "Ada_Bea_mixed" / "settings.json").read_text(encoding="utf-8"))
         repeats = [item["num_repeats"] for item in json.loads(mixed_stored["datasets_json"])]
         self.assertEqual(repeats, [2, 5])
+        prepare_job_folder(self.jobs, self.datasets, mixed_stored)
+        mixed_toml = (self.jobs / "Ada_Bea_mixed" / "dataset.toml").read_text(encoding="utf-8")
+        self.assertIn("num_repeats = 2", mixed_toml)
+        self.assertIn("num_repeats = 5", mixed_toml)
         output = prepare_job_folder(self.jobs, self.datasets, stored)
         text = (self.jobs / "Ada_Bea_SDXL" / "dataset.toml").read_text(encoding="utf-8")
         self.assertIn(str((self.datasets / "Ada").resolve()), text)
         self.assertIn(str((self.datasets / "Bea").resolve()), text)
         self.assertEqual(text.count("[[datasets]]"), 2)
         self.assertTrue(output.is_dir())
+
+    def test_krea2_balanced_dataset_repeats_are_written_individually(self) -> None:
+        self.queue.create_jobs([{
+            "name": "Krea_Likeness",
+            "model": "krea2",
+            "datasets": [{"name": "Ada", "repeats": 1}, {"name": "Bea", "repeats": 4}],
+        }])
+        job = json.loads((self.jobs / "Krea_Likeness" / "settings.json").read_text(encoding="utf-8"))
+        prepare_job_folder(self.jobs, self.datasets, job)
+        config = (self.jobs / "Krea_Likeness" / "dataset.toml").read_text(encoding="utf-8")
+        self.assertIn("num_repeats = 1", config)
+        self.assertIn("num_repeats = 4", config)
 
     def test_prodigy_forces_learning_rate_and_duplicate_names(self) -> None:
         first = self.queue.create_jobs([{"name": "Ada_SDXL", "model": "sdxl", "datasets": ["Ada"], "optimizer": "prodigy", "lr": "2e-4"}])

@@ -28,6 +28,23 @@ class JobPresetTests(unittest.TestCase):
         delete_preset("Krea2", "Day", self.folder)
         self.assertEqual(list_presets(self.folder), [])
 
+    def test_fast_krea2_preset_is_discoverable_and_uses_balanced_defaults(self) -> None:
+        presets = list_presets(Path(__file__).resolve().parents[1] / "Presets")
+        preset = next(item for item in presets if item["name"] == "Fast Likeness ConvRot")
+        self.assertEqual(preset["model"], "krea2")
+        values = preset["values"]
+        self.assertEqual(values["global_repeats"], "1")
+        self.assertEqual(values["network_dim"], "32")
+        self.assertEqual(values["network_alpha"], "32")
+        self.assertEqual(values["enable_fp8"], "0")
+        self.assertEqual(values["resolution"], "768")
+        self.assertEqual(values["train_steps"], "4000")
+        self.assertEqual(values["enable_grad_ckpt"], "0")
+        self.assertEqual(values["enable_gc"], "0")
+        self.assertEqual(values["blocks_to_swap"], "0")
+        self.assertEqual(values["lr_scheduler"], "constant")
+        self.assertEqual(values["lr_warmup_steps"], "0")
+
 
 if __name__ == "__main__":
     unittest.main()

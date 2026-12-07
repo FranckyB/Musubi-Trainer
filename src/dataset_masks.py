@@ -379,6 +379,19 @@ def _open_rgb(path: Path) -> Image.Image:
         return flat
 
 
+def generate_mask_preview(image_path: Path, kind: str, background_floor: float) -> Image.Image:
+    """Generate an upright mask without writing to the dataset."""
+    if kind not in KINDS:
+        raise ValueError(f"unknown mask kind {kind!r}")
+    image = _open_rgb(image_path)
+    segmenter = open_segmenter(default_models_dir())
+    values = mask_from(segmenter.classes(image), kind)
+    if values.size == 0 or float(values.mean()) < _MIN_SUBJECT:
+        raise ValueError("No subject found; mask was not regenerated.")
+    pixels = np.rint(apply_background_floor(values, background_floor) * 255).astype(np.uint8)
+    return Image.fromarray(pixels, mode="L")
+
+
 def generate_masks(
     dataset_root: Path | str,
     kind: str = "person",

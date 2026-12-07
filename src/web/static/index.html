@@ -153,6 +153,8 @@
     background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; height: 28px; padding: 0 8px; width: 100%;
     color: var(--text);
   }
+  input[type="number"] { color-scheme: dark; }
+  input[type="number"]::-webkit-inner-spin-button { opacity: 1; }
   .field input::placeholder, .field select::placeholder, .modal input::placeholder, .modal textarea::placeholder,
   .replace-row input::placeholder, .preset-actions input::placeholder {
     color: var(--muted); opacity: 1;
@@ -164,10 +166,10 @@
   .editor-body { flex: 1; min-height: 0; overflow: auto; background: #16181c; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; padding: 16px; align-items: start; }
   .pic { background: #1c2026; border: 1px solid #2e343c; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
-  .pic.clip.selected { background: #213750; border-color: #3c608b; }
+  .pic.selected { background: #213750; border-color: #3c608b; }
   .clip-selection-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); background: #16181c; }
   .clip-selection-tools[hidden] { display: none; }
-  .grid.clip-selecting .clip .meta { cursor: pointer; }
+  .grid.clip-selecting .pic .meta { cursor: pointer; }
   .pic .frame { height: 300px; background: #101216; }
   .pic.clip .frame { height: auto; aspect-ratio: 16 / 9; }
   .pic:not(.clip) .frame { padding: 5px; }
@@ -263,6 +265,55 @@
   .modal.compact .pick-list { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
   .modal.compact .check { white-space: normal; align-items: flex-start; }
   .modal.sheet { width: min(560px, 100%); }
+  .modal.mask-editor { display: flex; flex-direction: column; width: min(1320px, 100%); background: #171b21; padding: 0; overflow: auto; }
+  .mask-editor-header { display: flex; align-items: center; gap: 16px; padding: 13px 18px; border-bottom: 1px solid #343b46; background: #222832; }
+  .modal.mask-editor h2 { margin: 0; font-size: 15px; white-space: nowrap; }
+  .mask-editor-nav { display: flex; align-items: center; gap: 8px; margin-left: auto; min-width: 0; }
+  .mask-editor-nav .tool-btn { flex: none; }
+  .mask-editor-name { max-width: 400px; min-width: 0; color: #d3dce8; font-size: 12px; text-align: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .mask-editor-workspace { display: grid; flex: none; grid-template-columns: 78px minmax(0, 1fr) 230px; min-height: min(62vh, 640px); }
+  .mask-editor-tools { display: flex; flex-direction: column; gap: 4px; padding: 10px 7px; background: #222832; border-right: 1px solid #343b46; }
+  .mask-tool { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; width: 100%; min-height: 62px; padding: 6px 2px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: #b5c0ce; cursor: pointer; font-size: 10px; }
+  .mask-tool:hover { background: #303946; color: white; }
+  .mask-tool[aria-pressed="true"] { background: #263d5a; border-color: #4b78ad; color: #dcecff; }
+  .mask-tool svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .mask-editor-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #11151a; }
+  .mask-editor-viewbar { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 7px 12px; border-bottom: 1px solid #303741; background: #1c2128; }
+  .mask-editor-viewbar label { display: flex; align-items: center; gap: 7px; color: #aab6c5; font-size: 11px; }
+  .mask-editor-viewbar .mask-zoom { margin-left: auto; }
+  .mask-editor-viewbar input { width: 105px; }
+  .mask-editor-panel { padding: 16px; background: #202630; border-left: 1px solid #343b46; }
+  .mask-editor-panel h3 { margin: 0 0 16px; font-size: 12px; color: #e4eaf3; }
+  .mask-control { display: block; margin: 0 0 16px; color: #aebac9; font-size: 12px; }
+  .mask-control-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+  .mask-control output, .mask-editor-viewbar output { color: #e5ebf4; font-variant-numeric: tabular-nums; }
+  .mask-editor-color { display: flex; align-items: center; gap: 8px; }
+  .modal.mask-editor input[type="range"] { min-width: 0; width: 100%; height: 22px; padding: 0; border: 0; background: transparent; accent-color: #5895e5; }
+  .mask-editor-color input { flex: 1; }
+  .mask-expand-apply { width: 100%; margin: 0 0 16px; }
+  .mask-editor-shortcuts { margin: 20px 0 0; padding-top: 14px; border-top: 1px solid #39414d; color: #98a5b6; font-size: 11px; line-height: 1.7; }
+  .mask-editor-shortcuts kbd { color: #d9e3f0; font: inherit; background: #323b48; padding: 2px 4px; border-radius: 3px; white-space: nowrap; }
+  .mask-editor-stage { flex: 1 1 auto; min-height: 200px; height: clamp(200px, 55vh, 650px); overflow: auto; background: #101318; display: flex; }
+  .mask-editor-stage canvas { display: block; margin: auto; flex: none; touch-action: none; cursor: none; }
+  .mask-brush-outline { position: fixed; z-index: 8; pointer-events: none; box-sizing: border-box; border: 1px solid white; border-radius: 50%; box-shadow: 0 0 0 1px black; transform: translate(-50%, -50%); }
+  .mask-brush-outline[hidden] { display: none; }
+  .mask-color-swatch { display: inline-block; flex: none; width: 20px; height: 20px; padding: 0; border: 1px solid #999; border-radius: 3px; cursor: crosshair; }
+  .mask-color-swatch[aria-pressed="true"] { outline: 2px solid #76a9ff; outline-offset: 2px; }
+  .mask-editor-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px; border-top: 1px solid #343b46; background: #222832; }
+  .mask-editor-footer .hint { flex: 1 1 180px; margin: 0; min-height: 1.5em; font-size: 12px; }
+  .mask-editor-footer .modal-actions { margin: 0 0 0 auto; }
+  .modal.mask-editor :is(button, input, select):focus-visible { outline: 2px solid #76a9ff; outline-offset: 2px; }
+  @media (max-width: 700px) {
+    .mask-editor-workspace { grid-template-columns: 1fr; min-height: 0; }
+    .mask-editor-tools { flex-direction: row; border-right: 0; border-bottom: 1px solid #343b46; }
+    .mask-tool { min-height: 48px; flex: 1; }
+    .mask-editor-panel { border-left: 0; border-top: 1px solid #343b46; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
+    .mask-editor-panel h3, .mask-editor-shortcuts, .mask-expand-apply { grid-column: 1 / -1; margin: 0; }
+    .mask-control { margin: 0; }
+    .mask-editor-stage { height: 40vh; }
+    .mask-editor-header { flex-wrap: wrap; }
+    .mask-editor-nav { flex: 1 1 auto; justify-content: flex-end; }
+  }
   .modal.restore { width: min(520px, 100%); }
   .restore-intro { color: var(--muted); line-height: 1.45; margin: 0 0 12px; }
   .restore-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
@@ -480,6 +531,9 @@
   .modal.job .job-cols .check {
     margin: 0; min-height: 28px; white-space: normal; align-items: center; color: #ffffff;
   }
+  .modal.job .job-mask-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px; margin-top: 10px; }
+  .modal.job .job-mask-options .setting-help-label { align-self: center; }
+  .modal.job .job-mask-options .note { margin: 0; padding-left: 20px; border-left: 1px solid var(--line); }
   .modal.job .disc {
     background: var(--bg);
     border: 1px solid var(--line);
@@ -567,6 +621,7 @@
   .dset-row .dset-thumb { width: 32px; height: 32px; background: #101216; border: 1px solid #2e343c; overflow: hidden; display: flex; align-items: center; justify-content: center; }
   .dset-row .dset-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .dset-row .dset-thumb .blank { width: 100%; height: 100%; background: #2a2e34; }
+  .dset-row [data-drop] { align-self: end; height: 28px; }
   .dset-add { position: relative; flex: 1; }
   .dset-add-btn { width: 100%; height: 34px; display: flex; align-items: center; gap: 8px; text-align: left; background: var(--bg-deep); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); }
   .dset-add-btn img, .dset-add-menu img { width: 24px; height: 24px; object-fit: cover; border-radius: 2px; background: #101216; flex: 0 0 auto; }
@@ -712,12 +767,12 @@
       <button class="tool-btn" id="open-transcribe" type="button" hidden>Transcribe</button>
       <button class="tool-btn" id="open-split" type="button" hidden>Auto-split</button>
       <button class="tool-btn" id="open-fix-audio" type="button" hidden>Fix audio</button>
-      <button class="tool-btn" id="open-delete-clips" type="button" aria-pressed="false" hidden>Select clips</button>
       <button class="tool-btn" id="open-audio" type="button" hidden>Auto-split</button>
       <button class="tool-btn" id="open-masks" type="button">Masks</button>
       <button class="mask-toggle" id="show-all-masks" type="button" aria-pressed="false" aria-label="Show masks" title="Show masks">
         <img src="/mask-toggle.png" alt="">
       </button>
+      <button class="tool-btn" id="open-delete-clips" type="button" aria-pressed="false">Select items</button>
       <button class="tool-btn" id="open-text" type="button">Edit text</button>
       <button class="tool-btn" id="open-dupes" type="button">Duplicates</button>
       <button class="tool-btn" id="open-crop" type="button">Face crop</button>
@@ -727,7 +782,7 @@
       <button class="tool-btn" id="clip-select-all" type="button">Select all</button>
       <span class="hint" id="clip-selection-count" role="status" aria-live="polite">0 selected</span>
       <button class="primary danger" id="clip-delete-selected" type="button" disabled>Delete selected</button>
-      <span class="hint">Click or drag across card names/borders to select. Waveforms still play; captions and Edit remain available.</span>
+      <span class="hint">Click or drag across card names/borders to select. Previews, captions and editing controls remain available.</span>
     </div>
   </section>
   <footer class="status-panel" id="status-panel">
@@ -987,7 +1042,6 @@ function syncEditorTools(d) {
   $("open-transcribe").textContent = "Transcribe all";
   $("open-split").hidden = image;
   $("open-fix-audio").hidden = image;
-  $("open-delete-clips").hidden = image;
 }
 function statusClass(text) {
   if (text === "Ready") return "status-ready";
@@ -1180,7 +1234,7 @@ function showJobMenu(event, name) {
     <button type="button" data-job-action="open-output" data-name="${esc(name)}">Open output folder</button>
     <hr>
     <button type="button" data-job-action="edit" data-name="${esc(name)}" ${job.status === "running" ? "disabled" : ""}>Edit Job</button>
-    <button type="button" data-job-action="duplicate" data-name="${esc(name)}" ${job.status === "running" ? "disabled" : ""}>Duplicate Job</button>
+    <button type="button" data-job-action="duplicate" data-name="${esc(name)}">Duplicate Job</button>
     <button type="button" data-job-action="recache" data-name="${esc(name)}" ${job.status === "running" ? "disabled" : ""}>Force Recache (Clear Cached Latents)</button>
     <button type="button" data-job-action="reset" data-name="${esc(name)}" ${job.status === "running" ? "disabled" : ""}>Reset Job (Fresh Start)</button>
     ${job.status === "broken" ? `<button type="button" data-job-action="fix-names" data-name="${esc(name)}">Fix LoRA Names</button>` : ""}
@@ -1241,20 +1295,23 @@ function openSendToComfy() {
     const buttons = ["comfy-cancel", "comfy-copy", "comfy-move"].map($);
     buttons.forEach((button) => { button.disabled = true; });
     let count = 0;
+    let skipped = 0;
     const errors = [];
     try {
       for (const name of names) {
         try {
           const result = await api("/api/jobs/send-to-comfy", { method: "POST", body: { name, action } });
           count += result.files.length;
+          skipped += (result.skipped || []).length;
           log(`${name}: ${action === "move" ? "Moved" : "Copied"} ${result.files.length} LoRA files to ${result.destination}.`);
+          if (result.skipped?.length) log(`${name}: skipped existing files (sources retained): ${result.skipped.join(", ")}.`);
         } catch (error) {
           errors.push(`${name}: ${error.message}`);
           log(`Send to Comfy failed for ${name}: ${error.message}`);
         }
       }
       if (!errors.length) closeModal();
-      toast(`${action === "move" ? "Moved" : "Copied"} ${count} LoRA file${count === 1 ? "" : "s"}.${errors.length ? ` ${errors.join("; ")}` : ""}`);
+      toast(`${action === "move" ? "Moved" : "Copied"} ${count} LoRA file${count === 1 ? "" : "s"}.${skipped ? ` Skipped ${skipped} existing file${skipped === 1 ? "" : "s"}; sources retained.` : ""}${errors.length ? ` ${errors.join("; ")}` : ""}`);
     } finally {
       buttons.forEach((button) => { button.disabled = false; });
     }
@@ -1262,7 +1319,7 @@ function openSendToComfy() {
   $("comfy-copy").onclick = () => send("copy");
   $("comfy-move").onclick = () => send("move");
 }
-function openEmaDialog(names, files = null) {
+function openEmaDialog(names, files = null, comfyFiles = [], sendToComfy = false) {
   if (!names.length) { toast("Select at least one job first."); return; }
   openModal(`<h2>${files ? "LoRA Post-Hoc EMA Merge" : "EMA Merge Selected Jobs"}</h2>
     ${files ? `<p class="note"><strong class="ema-job">${esc(names[0])}</strong>Click or drag across rows to select or deselect checkpoints. Select at least two.</p>
@@ -1286,7 +1343,7 @@ function openEmaDialog(names, files = null) {
         <label class="check"><input type="checkbox" name="ema-preset" value="balanced"> Balanced</label>
       </fieldset>
     </div>
-    <label class="check ema-comfy"><input type="checkbox" id="ema-comfy"> Send to Comfy</label>
+    <label class="check ema-comfy"><input type="checkbox" id="ema-comfy" ${sendToComfy || comfyFiles.length ? "checked" : ""}> Send to Comfy</label>
     <div class="modal-actions ema-go"><button class="tool-btn" id="ema-cancel" type="button">Cancel</button><button class="primary" id="merge-run" type="button">Merge</button></div>`, "ema");
   $("ema-cancel").onclick = closeModal;
   $("merge-run").onclick = async () => {
@@ -1333,11 +1390,15 @@ function openEmaDialog(names, files = null) {
   if (files) {
     const list = $("modal-card").querySelector(".ema-files");
     const rows = [...list.querySelectorAll(".ema-file")];
+    let sendChoiceExplicit = false;
+    $("ema-comfy").onchange = () => { sendChoiceExplicit = true; };
     const select = (row, selected) => row.setAttribute("aria-pressed", String(selected));
     const refresh = () => {
       const count = rows.filter((row) => row.getAttribute("aria-pressed") === "true").length;
       $("ema-file-count").textContent = `${count} of ${files.length} checkpoints selected`;
       $("ema-select-all").textContent = count === files.length ? "Select none" : "Select all";
+      if (!sendChoiceExplicit) $("ema-comfy").checked = rows.some((row) =>
+        row.getAttribute("aria-pressed") === "true" && comfyFiles.includes(row.dataset.file));
     };
     bindPaintSelection(list, ".ema-file", (row) => row.getAttribute("aria-pressed") === "true", select, refresh);
     rows.forEach((row) => {
@@ -1360,10 +1421,14 @@ async function openEmaMergeSelected() {
     const data = await api(`/api/jobs/ema-checkpoints?name=${encodeURIComponent(names[0])}`);
     const files = data.files || [];
     if (files.length < 2) { toast("This job needs at least two numbered checkpoints to merge."); return; }
-    openEmaDialog(names, files);
+    openEmaDialog(names, files, data.comfy_files || []);
     return;
   }
-  openEmaDialog(names);
+  try {
+    const sources = await Promise.all(names.map((name) =>
+      api(`/api/jobs/ema-checkpoints?name=${encodeURIComponent(name)}`)));
+    openEmaDialog(names, null, [], sources.some((data) => data.comfy_files?.length));
+  } catch (error) { toast(`Could not check EMA checkpoint locations: ${error.message}`); }
 }
 async function persistQueueOrder(names) {
   const data = await api("/api/jobs/reorder", { method: "POST", body: { names } });
@@ -1413,7 +1478,7 @@ async function openRestoreJobs() {
   const data = await api("/api/job-archives");
   const names = data.jobs || [];
   if (!names.length) { toast("No archived jobs."); return; }
-  openRestorePicker("jobs", names.map((name) => ({ name, detail: "Archived job" })), false,
+  openRestorePicker("jobs", names.map((name) => ({ name, detail: "Archived job" })),
     (chosen) => api("/api/jobs/restore", { method: "POST", body: { names: chosen } }), loadJobs);
 }
 
@@ -1822,6 +1887,7 @@ function setModalToolProcessing(kind, dataset, processing) {
   const card = $("modal-card");
   if (processing) card.dataset.processing = "true";
   else delete card.dataset.processing;
+  if (kind === "masks" && $("mask-edit")) $("mask-edit").disabled = processing;
   const cancel = $("modal-close");
   if (cancel) cancel.disabled = processing;
   if ($("crop-run")) $("crop-run").disabled = processing;
@@ -2037,7 +2103,8 @@ const SETTING_HELP = {
   "U-Net LR override": "Optional separate learning rate for the U-Net. Leave blank to use the main learning rate.",
   "Text Encoder LR override": "Optional separate learning rate for the text encoder. Leave blank to use the trainer default.",
   "LoKr factor": "Controls LoKr factorization. Use -1 for automatic balancing.",
-  "Use mask": "Train using the regions indicated by each image's mask. Every selected image needs a mask; background weighting is stored in the mask.",
+  "Use mask": "Train using the regions indicated by each image's grayscale mask. Every selected image needs a mask; background weighting is stored in the PNG. Krea2 masked loss is experimental. The full image still provides context.",
+  "Normalize mask loss": "Off: smaller foregrounds contribute less. On: normalize weights per image to keep equal training strength regardless of mask area, including grayscale and background-floor weights. All-black masks still contribute zero loss.",
   "Timestep sampling": "Chooses how noise levels are sampled during training. Recommended values depend on the model.",
   "Weighting scheme": "Changes how strongly different noise levels contribute to the loss. Use the model's recommended default unless experimenting.",
   "Discrete flow shift": "Adjusts the noise-level distribution for compatible samplers. Some dynamic samplers do not use this value.",
@@ -2142,12 +2209,13 @@ function attachSettingHelp(card) {
   };
 }
 function openModal(html, kind) {
+  if ($("modal-card")._maskEditorCleanup) $("modal-card")._maskEditorCleanup();
   if ($("modal-card")._clipBenchCleanup) $("modal-card")._clipBenchCleanup();
   const playing = $("bench-audio");
   if (playing) playing.pause();
   if ($("modal-card")._datasetPickerCleanup) $("modal-card")._datasetPickerCleanup();
   closeNest();
-  $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings", "ema", "restore", "dataset-tool", "duplicates", "face-crop");
+  $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings", "ema", "restore", "dataset-tool", "duplicates", "face-crop", "mask-editor");
   $("modal-card").removeAttribute("aria-labelledby");
   if (kind === true) kind = "compact";
   if (kind) $("modal-card").classList.add(kind);
@@ -2157,6 +2225,7 @@ function openModal(html, kind) {
   if (kind === "job" || kind === "settings") attachSettingHelp($("modal-card"));
 }
 function closeModal() {
+  if ($("modal-card")._maskEditorClose) { $("modal-card")._maskEditorClose(); return; }
   if ($("modal-card").dataset.processing === "true") return;
   if ($("modal-card").dataset.busy === "true") return;
   if ($("modal-card")._clipBenchCleanup) $("modal-card")._clipBenchCleanup();
@@ -2181,7 +2250,7 @@ function closeModal() {
     delete $("modal-card")._settingHelpCleanup;
   }
   $("modal").hidden = true;
-  $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings", "ema", "restore", "face-crop");
+  $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings", "ema", "restore", "face-crop", "mask-editor");
   $("modal-card").removeAttribute("aria-labelledby");
   $("modal-card").innerHTML = "";
 }
@@ -2212,7 +2281,7 @@ function renderSettings() {
         ${general.sd_scripts_status === "missing" ? '<p class="hint">sd-scripts not found. Browse to an existing trainer and Save, or choose Auto-Download.</p>' : ""}
       </div>
       <div class="block"><h3>Training defaults</h3>
-        <label class="field">Save every N steps<input id="save-every" type="number" min="1" value="${esc(general.save_every || "250")}"></label>
+        <label class="field">Save every N steps<input id="save-every" type="number" min="1" step="1" value="${esc(general.save_every || "250")}"></label>
       </div>
     </div>
     <div ${settingsTab === "models" ? "" : "hidden"}>
@@ -2540,6 +2609,7 @@ async function openJob(existingName = "") {
   let form = null;
   let formKey = "";
   let maskedChoice = null;
+  let normalizeMaskChoice = model === "krea2";
   let drawn = false;
   let checkExpandedFit = true;
   const dsRepeats = {};
@@ -2656,6 +2726,7 @@ async function openJob(existingName = "") {
     takeBox("cudnn", "cuDNN");
     takeBox("gemma", "Gemma load in 4-bit");
     if (hasBox("Use mask")) maskedChoice = readBox("Use mask");
+    if (hasBox("Normalize mask loss")) normalizeMaskChoice = readBox("Normalize mask loss");
     $("modal-card").querySelectorAll(".ds-repeats").forEach((input) => {
       dsRepeats[input.dataset.dataset] = Number(input.value) || form.repeats;
     });
@@ -2752,15 +2823,16 @@ async function openJob(existingName = "") {
       formKey = nextKey;
       if (saved) network = base.network || network;
       maskedChoice = null;
+      normalizeMaskChoice = model === "krea2";
       Object.keys(dsRepeats).forEach((key) => { delete dsRepeats[key]; });
     }
     if (opts.resetName || !jobName) {
       jobName = multi ? "" : datasetJobName(jobNames[0], model);
     }
     const f = form;
-    const supported = SD_SCRIPTS.has(model);
+    const supported = SD_SCRIPTS.has(model) || model === "krea2";
     const moss = model === "moss-image";
-    const scripts = supported;
+    const scripts = SD_SCRIPTS.has(model);
     const swap = ["LTX", "Krea2", "MiniMax", "MOSS-Image"].includes(family);
     const sampling = !["SDXL", "MiniMax"].includes(family);
     const missing = chosen.filter((d) => !d.images || d.masks < d.images);
@@ -2770,7 +2842,7 @@ async function openJob(existingName = "") {
     const est = epochs(items, f.steps, f.repeats, f.batch, f.accum || 1);
     const summary = trainingSummary(f);
     const resChoices = family === "LTX" && f.ltxMode === "Audio Training" ? [64] : family === "LTX" ? [1280, 1920] : [256, 512, 768, 1024, 1280];
-    const maskedOn = maskedChoice == null ? !!(items && !missing.length) : !!maskedChoice;
+    const maskedOn = maskedChoice == null ? model === "krea2" || !!(items && !missing.length) : !!maskedChoice;
     const specific = family === "LTX"
       ? disclosure("specific", "Training task & conditioning", f.ltxMode, `<div class="job-cols">
           <label class="field">LTX mode<select><option ${f.ltxMode === "Image Training" ? "selected" : ""}>Image Training</option><option ${f.ltxMode === "Audio Training" ? "selected" : ""}>Audio Training</option></select></label>
@@ -2792,6 +2864,7 @@ async function openJob(existingName = "") {
          <label class="check"><input type="checkbox" ${f.cpu ? "checked" : ""}> Enable CPU offload for checkpointing</label>`
       : `<label class="check"><input type="checkbox" ${f.compile ? "checked" : ""}> Enable Torch Compile</label>
          <label class="check"><input type="checkbox" ${f.fp8 ? "checked" : ""}> Enable FP8 (Low VRAM)</label>
+         ${model === "krea2" ? `<label class="check"><input type="checkbox" ${f.gradckpt ? "checked" : ""}> Enable Gradient Checkpointing (Low VRAM, Slower)</label>` : ""}
          <label class="check"><input type="checkbox" ${f.tf32 ? "checked" : ""}> Enable Allow TF32</label>
          <label class="check"><input type="checkbox" ${f.cpu ? "checked" : ""}> Enable CPU offload for checkpointing</label>
          <label class="check"><input type="checkbox" ${f.cudnn ? "checked" : ""}> Enable cuDNN benchmark</label>`;
@@ -2833,18 +2906,18 @@ async function openJob(existingName = "") {
       </section>
       ${disclosure("training", "Training", summary, `<div class="job-cols">
         <label class="field">Optimizer<select>${optionsWithCurrent(OPTIMIZERS, f.optimizer)}</select></label>
-        <label class="field">Training steps<input value="${esc(f.steps)}"></label>
+        <label class="field">Training steps<input type="number" min="1" step="1" value="${esc(f.steps)}"></label>
         <label class="field">Learning rate<input value="${esc(f.lr)}"></label>
-        <label class="field">Save every N steps<input value="${esc(f.save)}"></label>
+        <label class="field">Save every N steps<input type="number" min="1" step="1" value="${esc(f.save)}"></label>
         <label class="field span-2">Optimizer args<input value="${esc(f.optimizerArgs || "")}" placeholder="key=value pairs"></label>
         <label class="field">LR scheduler<select>${schedulers.map((name) => `<option ${name === f.scheduler ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>
-        <label class="field">LR warmup steps<input value="${esc(f.warmup)}"></label>
+        <label class="field">LR warmup steps<input type="number" min="0" step="1" value="${esc(f.warmup)}"></label>
         ${scripts ? `<label class="field">U-Net LR override<input value="${esc(f.unet || "")}" placeholder="optional"></label>` : ""}
         ${scripts && !moss ? `<label class="field">Text Encoder LR override<input value="${esc(f.textLr || "")}" placeholder="optional"></label>` : ""}
-        ${network === "lokr" ? `<label class="field">LoKr factor<input value="${esc(f.lokr || "-1")}"></label>` : ""}
+        ${network === "lokr" ? `<label class="field">LoKr factor<input type="number" min="-1" step="1" value="${esc(f.lokr || "-1")}"></label>` : ""}
       </div>
       ${supported
-        ? `<label class="check"><input id="job-masked" type="checkbox" ${maskedOn ? "checked" : ""}> Use mask</label><p class="note">${missing.length ? esc(missing.map((d) => d.name).join(", ")) + " still need a mask. sd-scripts will not start a masked run until every photo has one." : `${covered} of ${items} pictures have a mask. The background weight is already in the PNG.`}</p>`
+        ? `<div class="job-cols job-mask-options"><label class="check"><input id="job-masked" type="checkbox" ${maskedOn ? "checked" : ""}> Use mask</label>${model === "krea2" ? `<label class="check"><input id="job-normalize-mask" type="checkbox" ${normalizeMaskChoice ? "checked" : ""} ${maskedOn ? "" : "disabled"}> Normalize mask loss</label>` : ""}<p class="note">${missing.length ? esc(missing.map((d) => d.name).join(", ")) + " still need a mask. Masked training requires a mask for every photo." : `${covered} of ${items} pictures have a mask.`}</p></div>`
         : `<p class="note">This trainer reads the whole picture; dataset masks are not used.</p>`}`)}
       ${sampling || family === "MiniMax" ? disclosure("advanced", "Sampling & loss", samplingSummary(f), `<div class="job-cols">
         ${sampling ? `<label class="field">Timestep sampling<select>${optionsWithCurrent(["sigma", "uniform", "sigmoid", "shift", "flux_shift", "flux2_shift", "krea2_shift", "qwen_shift", "logsnr", "shifted_logit_normal"], f.sampling)}</select></label>` : ""}
@@ -2854,17 +2927,17 @@ async function openJob(existingName = "") {
       </div>${family === "MiniMax" ? `<p class="job-help">H3 requires uniform timestep sampling, no loss weighting, and flow shift 1.0; its trainer applies these fixed settings.</p>` : ""}`) : ""}
       ${specific}
       ${disclosure("flags", "Performance & memory", flagsSummary(f, moss), `<div class="job-cols">
-        <label class="field">Data loader workers<input value="${esc(f.workers)}"></label>
-        ${swap ? `<label class="field">Blocks to swap<input value="${esc(f.blocks)}"></label>` : ""}
+        <label class="field">Data loader workers<input type="number" min="1" step="1" value="${esc(f.workers)}"></label>
+        ${swap ? `<label class="field">Blocks to swap<input type="number" min="0" step="1" value="${esc(f.blocks)}"></label>` : ""}
         ${flags}</div>`)}
       ${disclosure("datasets", "Data & batching", `${items} images · batch ${f.batch} · repeats ${f.repeats}`, `<div>
         <div class="job-cols">
           <label class="field">Resolution<select>${optionsWithCurrent(resChoices, f.res)}</select></label>
-          <label class="field">Batch size<input value="${esc(f.batch)}"></label>
-          <label class="field">Grad accumulation<input value="${esc(f.accum || 1)}"></label>
+          <label class="field">Batch size<input type="number" min="1" step="1" value="${esc(f.batch)}"></label>
+          <label class="field">Grad accumulation<input type="number" min="1" step="1" value="${esc(f.accum || 1)}"></label>
         </div>
-        <div class="job-cols"><label class="field">Repeats for every dataset<input id="repeats" value="${esc(f.repeats)}"></label></div>
-        ${chosen.map((d) => `<div class="dset-row">${datasetThumbHtml(d)}<span><strong>${esc(d.name)}</strong> <span class="hint">${d.missing ? "Missing dataset — remove or restore before saving" : esc(mediaCountLabel(d))}</span></span><span></span><label class="field">Repeats<input class="ds-repeats" data-dataset="${esc(d.name)}" value="${esc(dsRepeats[d.name] ?? f.repeats)}"></label><button class="tool-btn" type="button" data-drop="${esc(d.name)}">✕</button></div>`).join("")}
+        <div class="job-cols"><label class="field">Repeats for every dataset<input id="repeats" type="number" min="1" step="1" value="${esc(f.repeats)}"></label></div>
+        ${chosen.map((d) => `<div class="dset-row">${datasetThumbHtml(d)}<span><strong>${esc(d.name)}</strong> <span class="hint">${d.missing ? "Missing dataset — remove or restore before saving" : esc(mediaCountLabel(d))}</span></span><span></span><label class="field">Repeats<input class="ds-repeats" type="number" min="1" step="1" data-dataset="${esc(d.name)}" value="${esc(dsRepeats[d.name] ?? f.repeats)}"></label><button class="tool-btn" type="button" data-drop="${esc(d.name)}" aria-label="Remove ${esc(d.name)} from job">✕</button></div>`).join("")}
         <div class="preset-actions">
           <div class="dset-add" id="job-add-wrap">${addDatasetPicker(jobNames)}</div>
           <button class="tool-btn" id="job-add-btn" type="button" ${datasets.some((item) => !jobNames.includes(item.name)) ? "" : "disabled"}>Add</button>
@@ -2892,6 +2965,7 @@ async function openJob(existingName = "") {
 
     const syncLive = () => {
       captureForm();
+      if ($("job-normalize-mask")) $("job-normalize-mask").disabled = !$("job-masked").checked;
       refreshSummaries(family, form, moss, scripts, swap, items, covered, supported);
     };
     $("modal-card").querySelectorAll("input, select").forEach((el) => {
@@ -3059,6 +3133,7 @@ async function openJob(existingName = "") {
       if (masked && missing.length) { toast("Make a mask for every photo before a masked job."); return; }
       const shared = {
         model, network, masked,
+        krea2_normalize_mask_loss: model === "krea2" && masked && normalizeMaskChoice,
         optimizer: form.optimizer,
         lr: form.lr,
         steps: Number(form.steps) || base.steps,
@@ -3129,6 +3204,7 @@ async function openJob(existingName = "") {
     network = storedProfile.network || network;
     jobName = existingName;
     maskedChoice = existingSettings.masked_loss === "1";
+    normalizeMaskChoice = existingSettings.krea2_normalize_mask_loss === "1";
     try {
       JSON.parse(existingSettings.datasets_json || "[]").forEach((item) => {
         if (item && item.name) dsRepeats[item.name] = Number(item.num_repeats) || 1;
@@ -3462,14 +3538,14 @@ function openFixAudio() {
 }
 function refreshClipSelection() {
   const d = datasetByName(editorName);
-  const active = Boolean(d && !isImageDataset(d) && clipSelectionActive);
+  const active = Boolean(d && clipSelectionActive);
   const files = new Set((d?.shots || []).map((shot) => shot.file));
   for (const file of clipSelected) if (!files.has(file)) clipSelected.delete(file);
   $("clip-selection-tools").hidden = !active;
-  $("open-delete-clips").textContent = active ? "Done selecting" : "Select clips";
+  $("open-delete-clips").textContent = active ? "Done selecting" : "Select items";
   $("open-delete-clips").setAttribute("aria-pressed", String(active));
   $("grid").classList.toggle("clip-selecting", active);
-  document.querySelectorAll("#grid .clip[data-shot]").forEach((row) => {
+  document.querySelectorAll("#grid .pic[data-shot]").forEach((row) => {
     const shot = d?.shots[Number(row.dataset.shot)];
     const selected = Boolean(active && shot && clipSelected.has(shot.file));
     row.classList.toggle("selected", selected);
@@ -3489,11 +3565,11 @@ function selectGridClip(row, on) {
 function clipSelectionIgnored(event) {
   return !clipSelectionActive || Boolean(event.target.closest("button, textarea, .frame"));
 }
-bindPaintSelection($("grid"), ".clip[data-shot]",
+bindPaintSelection($("grid"), ".pic[data-shot]",
   (row) => clipSelected.has(datasetByName(editorName)?.shots[Number(row.dataset.shot)]?.file),
   selectGridClip, refreshClipSelection, clipSelectionIgnored);
 $("grid").addEventListener("keydown", (event) => {
-  if (!clipSelectionActive || !event.target.matches(".clip[data-shot]") || ![" ", "Enter"].includes(event.key)) return;
+  if (!clipSelectionActive || !event.target.matches(".pic[data-shot]") || ![" ", "Enter"].includes(event.key)) return;
   event.preventDefault();
   const row = event.target;
   const shot = datasetByName(editorName)?.shots[Number(row.dataset.shot)];
@@ -3514,9 +3590,9 @@ $("clip-select-all").onclick = () => {
 $("clip-delete-selected").onclick = async () => {
   const d = datasetByName(editorName);
   const chosen = (d?.shots || []).filter((shot) => clipSelected.has(shot.file));
-  if (!chosen.length || isImageDataset(d)) return;
-  if (!await confirmAction("Delete selected clips", `Permanently delete ${chosen.length} selected clip${chosen.length === 1 ? "" : "s"} from ${d.name}, including their captions and saved originals? This cannot be undone.`, "Delete")) return;
-  openModal(`<h2>Deleting clips</h2><p class="tool-feedback" id="clip-delete-status" role="status" aria-live="polite"></p><div class="modal-actions"><button class="tool-btn" id="modal-close" type="button" disabled>Close</button></div>`, "compact");
+  if (!chosen.length) return;
+  if (!await confirmAction("Delete selected items", `Permanently delete ${chosen.length} selected item${chosen.length === 1 ? "" : "s"} from ${d.name}, including their captions, masks and saved originals? This cannot be undone.`, "Delete")) return;
+  openModal(`<h2>Deleting items</h2><p class="tool-feedback" id="clip-delete-status" role="status" aria-live="polite"></p><div class="modal-actions"><button class="tool-btn" id="modal-close" type="button" disabled>Close</button></div>`, "compact");
   const card = $("modal-card");
   const feedback = $("clip-delete-status");
   card.dataset.busy = "true";
@@ -3539,12 +3615,12 @@ $("clip-delete-selected").onclick = async () => {
         waveCache.delete(`${d.name}/${shot.stem}`);
       } catch (error) {
         errors.push(`${shot.file}: ${error.message}`);
-        log(`Delete clip failed: ${shot.file}: ${error.message}`);
+        log(`Delete item failed: ${shot.file}: ${error.message}`);
       }
     }
     await loadShelf();
     if (editorName === d.name) await reloadEditor();
-    const message = `Deleted ${deleted} of ${chosen.length} clips.${errors.length ? ` ${errors.length} failed: ${errors.join("; ")}` : ""}`;
+    const message = `Deleted ${deleted} of ${chosen.length} items.${errors.length ? ` ${errors.length} failed: ${errors.join("; ")}` : ""}`;
     feedback.textContent = message;
     toast(message);
     if (!errors.length) {
@@ -3552,7 +3628,7 @@ $("clip-delete-selected").onclick = async () => {
       closeModal();
     }
   } catch (error) {
-    feedback.textContent = `Deleted ${deleted} clips. Could not refresh the dataset: ${error.message}`;
+    feedback.textContent = `Deleted ${deleted} items. Could not refresh the dataset: ${error.message}`;
     toast(feedback.textContent);
   } finally {
     delete card.dataset.busy;
@@ -3925,8 +4001,8 @@ function openCreateDataset() {
   };
 }
 
-function openRestorePicker(kind, entries, initiallyChecked, restore, refresh) {
-  const rows = entries.map((entry) => `<button type="button" class="restore-item" data-name="${esc(entry.name)}" aria-pressed="${initiallyChecked}">
+function openRestorePicker(kind, entries, restore, refresh) {
+  const rows = entries.map((entry) => `<button type="button" class="restore-item" data-name="${esc(entry.name)}" aria-pressed="false">
     <span class="restore-item-text"><strong>${esc(entry.name)}</strong><span>${esc(entry.detail)}</span></span>
   </button>`).join("");
   openModal(`<h2 id="restore-title">Restore ${esc(kind)}</h2>
@@ -3983,7 +4059,7 @@ async function openRestore() {
     return;
   }
   if (!archived.length) { toast("No archived datasets."); return; }
-  openRestorePicker("datasets", archived.map((d) => ({ name: d.name, detail: countLabel(d) })), true,
+  openRestorePicker("datasets", archived.map((d) => ({ name: d.name, detail: countLabel(d) })),
     (names) => api("/api/datasets/restore", { method: "POST", body: { names } }), loadShelf);
 }
 
@@ -4122,7 +4198,7 @@ $("clip-preview").addEventListener("ended", stopClipPreview);
 $("grid").addEventListener("click", async (event) => {
   const d = datasetByName(editorName);
   if (!d || !d.shots) return;
-  const selectionRow = event.target.closest(".clip[data-shot]");
+  const selectionRow = event.target.closest(".pic[data-shot]");
   if (selectionRow && !clipSelectionIgnored(event)) {
     const shot = d.shots[Number(selectionRow.dataset.shot)];
     selectGridClip(selectionRow, !clipSelected.has(shot?.file));
@@ -4265,7 +4341,7 @@ function openCaptions(stem) {
     <label class="field">Trigger word<input id="cap-trigger" type="text" value="${esc(captionSettings.trigger)}" placeholder="Put at the start of every caption"></label>
     <label class="field">Model<select id="caption-model">${captionModelOptions()}</select></label>
     <label class="field">Task<select id="caption-task"></select></label>
-    <label class="field"><span class="field-heading">Max tokens <span class="field-help">(How long a caption may be.)</span></span><input id="cap-tokens" type="number" min="16" max="1024" value="${captionSettings.maxTokens}"></label>
+    <label class="field"><span class="field-heading">Max tokens <span class="field-help">(How long a caption may be.)</span></span><input id="cap-tokens" type="number" min="16" max="1024" step="1" value="${captionSettings.maxTokens}"></label>
     ${shot ? "" : `<label class="check"><input id="cap-overwrite" type="checkbox" ${captionSettings.overwrite ? "checked" : ""}> Overwrite existing captions</label>`}
     <label class="check"><input id="cap-append" type="checkbox" ${captionSettings.append ? "checked" : ""}> Add as another line</label>
     <div class="modal-actions">
@@ -4594,11 +4670,13 @@ function openMasks(shot = null) {
     ${shot ? "" : `<label class="check"><input id="mask-overwrite" type="checkbox" ${d.overwrite ? "checked" : ""}> Replace masks already there</label>`}
     <div class="modal-actions">
       ${shot ? "" : `<button class="tool-btn" id="mask-clear-all" type="button" style="margin-right:auto">Clear all masks</button>`}
+      <button class="tool-btn" id="mask-edit" type="button">Edit masks</button>
       <button class="primary" id="mask-run" type="button">${shot ? "Make mask" : "Make masks"}</button>
       <button class="tool-btn" id="mask-stop" type="button">Stop</button>
     </div>
     ${toolFeedbackHtml("masks", d.name, "Choose mask settings, then start generating masks.")}`, "sheet");
   $("modal-card").classList.add("dataset-tool");
+  $("mask-edit").onclick = () => openMaskEditor(shot);
   $("mask-floor").oninput = () => {
     const value = Number($("mask-floor").value);
     d.floor = value;
@@ -4635,6 +4713,426 @@ function openMasks(shot = null) {
       toast("Masks cleared.");
     } catch (error) { toast(error.message); }
   };
+}
+function maskEditorTool(event, selected) {
+  return event.shiftKey ? "blur" : event.ctrlKey ? "erase" : selected;
+}
+function maskEditorSize(value, key, min, max) {
+  return Math.max(min, Math.min(max, value + (key === "[" ? -5 : 5)));
+}
+function maskEditorExpand(pixels, width, height, radius) {
+  const horizontal = new Uint8Array(width * height), result = new Uint8Array(width * height);
+  const queue = new Int32Array(Math.max(width, height));
+  const pass = (source, dest, length, lines, inputStep, inputLine, outputStep, outputLine) => {
+    for (let line = 0; line < lines; line++) {
+      let head = 0, tail = 0, added = -1;
+      for (let pos = 0; pos < length; pos++) {
+        while (added < Math.min(length - 1, pos + radius)) {
+          added++;
+          const value = source[line * inputLine + added * inputStep];
+          while (tail > head && source[line * inputLine + queue[tail - 1] * inputStep] <= value) tail--;
+          queue[tail++] = added;
+        }
+        while (queue[head] < pos - radius) head++;
+        dest[line * outputLine + pos * outputStep] = source[line * inputLine + queue[head] * inputStep];
+      }
+    }
+  };
+  pass(pixels, horizontal, width, height, 4, width * 4, 1, width);
+  pass(horizontal, result, height, width, width, 1, width, 1);
+  return result;
+}
+function openMaskEditor(initialShot = null) {
+  const d = datasetByName(editorName);
+  if (!d || !d.shots.length) { toast("No pictures to edit."); return; }
+  const state = { index: Math.max(0, d.shots.findIndex((shot) => shot.file === initialShot?.file)),
+    image: null, mask: null, dirty: false, saving: false, loading: false, undo: [], stroke: null, selectedTool: "brush", pickTarget: null, eraseValue: 0 };
+  openModal(`<div class="mask-editor-header"><h2 id="me-title">Mask editor</h2>
+    <div class="mask-editor-nav" aria-label="Picture navigation"><button class="tool-btn" id="me-prev" type="button">Previous</button>
+      <span class="mask-editor-name" id="me-name"></span><button class="tool-btn" id="me-next" type="button">Next</button></div></div>
+    <div class="mask-editor-workspace">
+    <div class="mask-editor-tools" role="group" aria-label="Mask tools">
+      <button type="button" class="mask-tool" data-mask-tool="brush" aria-pressed="true" title="Paint mask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5l5 5M13 6l4-4 5 5-4 4-8 8-5-5zM5 14c-3 1-3 3-3 7 3-2 5 0 7-3"/></svg><span>Brush</span></button>
+      <button type="button" class="mask-tool" data-mask-tool="erase" aria-pressed="false" title="Erase mask (Ctrl)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15L14 3a2 2 0 013 0l4 4a2 2 0 010 3L11 21H7zM8 10l7 7M11 21h10"/></svg><span>Eraser</span></button>
+      <button type="button" class="mask-tool" data-mask-tool="blur" aria-pressed="false" title="Blur mask (Shift)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3C10 7 5 11 5 15a7 7 0 0014 0c0-4-5-8-7-12zM9 16c.2 1.5 1.2 2.5 3 2.8"/></svg><span>Blur</span></button>
+      <button class="mask-tool" id="me-undo" type="button" title="Undo last stroke (Ctrl+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4 12l5 5M4 12h9a6 6 0 016 6"/></svg><span>Undo</span></button>
+    </div>
+    <div class="mask-editor-main"><div class="mask-editor-viewbar"><label>View <select id="me-view"><option value="overlay">Overlay</option><option value="mask">Mask</option><option value="picture">Picture</option></select></label>
+      <label class="mask-zoom">Zoom <input id="me-zoom" type="range" min="100" max="400" value="100"><output id="me-zoom-value">100%</output></label></div>
+      <div class="mask-editor-stage" id="me-stage"><canvas id="me-canvas" aria-label="Paint mask"></canvas></div></div>
+    <aside class="mask-editor-panel"><h3>Brush settings</h3>
+      <div class="mask-control"><label class="mask-control-head" for="me-color">Brush color <output id="me-color-value">255</output></label><div class="mask-editor-color"><button type="button" class="mask-color-swatch" id="me-color-swatch" aria-label="Sample brush color from mask" aria-pressed="false" title="Sample brush color from mask"></button><input id="me-color" type="range" min="0" max="255" value="255"></div></div>
+      <div class="mask-control"><label class="mask-control-head" for="me-erase-color">Eraser color <output id="me-erase-color-value">0%</output></label><div class="mask-editor-color"><button type="button" class="mask-color-swatch" id="me-erase-color-swatch" aria-label="Sample eraser color from mask" aria-pressed="false" title="Sample eraser color from mask"></button><input id="me-erase-color" type="range" min="0" max="100" value="0"></div></div>
+      <label class="mask-control" for="me-size"><span class="mask-control-head">Size <output id="me-size-value">40 px</output></span><input id="me-size" type="range" min="2" max="200" value="40"></label>
+      <label class="mask-control" for="me-soft"><span class="mask-control-head">Softness <output id="me-soft-value">50%</output></span><input id="me-soft" type="range" min="0" max="100" value="50"></label>
+      <label class="mask-control" for="me-strength"><span class="mask-control-head">Strength <output id="me-strength-value">100%</output></span><input id="me-strength" type="range" min="1" max="100" value="100"></label>
+      <h3>Whole-mask effect</h3>
+      <label class="mask-control" for="me-expand"><span class="mask-control-head">Expand radius <output id="me-expand-value">8 px</output></span><input id="me-expand" type="range" min="1" max="32" value="8"></label>
+      <button class="tool-btn mask-expand-apply" id="me-expand-apply" type="button">Expand &amp; feather mask</button>
+      <p class="mask-editor-shortcuts"><kbd>Ctrl</kbd> Eraser &nbsp; <kbd>Shift</kbd> Blur<br><kbd>Ctrl+Z</kbd> Undo &nbsp; <kbd>[</kbd> <kbd>]</kbd> Brush size<br><kbd>1</kbd> Overlay &nbsp; <kbd>2</kbd> Mask &nbsp; <kbd>3</kbd> Picture<br><br>Click a color square, then the mask to sample it. White trains fully; black ignores pixels.</p>
+    </aside></div>
+    <div class="mask-brush-outline" id="me-outline" aria-hidden="true" hidden></div>
+    <div class="mask-editor-footer"><p class="hint" id="me-status" role="status" aria-live="polite"></p>
+    <div class="modal-actions"><button class="tool-btn" id="me-regenerate" type="button" title="Regenerate this mask; undo is available">Regenerate</button><button class="tool-btn" id="me-close" type="button">Close</button><button class="primary" id="me-save" type="button">Save mask</button></div></div>`, "mask-editor");
+  const card = $("modal-card"), canvas = $("me-canvas"), stage = $("me-stage");
+  const toolButtons = [...card.querySelectorAll("[data-mask-tool]")];
+  card.setAttribute("aria-labelledby", "me-title");
+  const size = $("me-size"), outline = $("me-outline"), color = $("me-color"), eraseColor = $("me-erase-color");
+  let pointer = null;
+  const updateOutline = () => {
+    const rect = canvas.getBoundingClientRect(), bounds = stage.getBoundingClientRect();
+    const visible = pointer && state.mask && !state.pickTarget && !state.stroke && !state.loading && !state.saving
+      && pointer.x >= Math.max(rect.left, bounds.left) && pointer.x <= Math.min(rect.right, bounds.right)
+      && pointer.y >= Math.max(rect.top, bounds.top) && pointer.y <= Math.min(rect.bottom, bounds.bottom);
+    outline.hidden = !visible;
+    if (!visible) return;
+    outline.style.left = `${pointer.x}px`; outline.style.top = `${pointer.y}px`;
+    outline.style.width = outline.style.height = `${size.value}px`;
+  };
+  const rememberPointer = (event) => {
+    pointer = event.pointerType === "touch" ? null : { x: event.clientX, y: event.clientY };
+    updateOutline();
+  };
+  let modifiers = { ctrlKey: false, shiftKey: false };
+  const showTool = (event) => {
+    modifiers = { ctrlKey: event.ctrlKey, shiftKey: event.shiftKey };
+    const active = maskEditorTool(modifiers, state.selectedTool);
+    toolButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.maskTool === active)));
+    $("me-color-swatch").setAttribute("aria-pressed", String(state.pickTarget === "brush"));
+    $("me-erase-color-swatch").setAttribute("aria-pressed", String(state.pickTarget === "erase"));
+    canvas.style.cursor = state.pickTarget ? "crosshair" : "none";
+    updateOutline();
+  };
+  const updateColor = () => {
+    const value = Number(color.value);
+    $("me-color-value").textContent = String(value);
+    $("me-color-swatch").style.backgroundColor = `rgb(${value},${value},${value})`;
+  };
+  color.addEventListener("input", updateColor);
+  updateColor();
+  const updateEraseColor = (fromSlider = false) => {
+    const value = state.eraseValue;
+    $("me-erase-color-value").textContent = `${fromSlider ? eraseColor.value : Math.round(value * 1000 / 255) / 10}%`;
+    $("me-erase-color-swatch").style.backgroundColor = `rgb(${value},${value},${value})`;
+  };
+  eraseColor.addEventListener("input", () => {
+    state.eraseValue = Math.round(Number(eraseColor.value) * 255 / 100);
+    updateEraseColor(true);
+  });
+  updateEraseColor();
+  const pickColor = (target) => {
+    if (!state.mask || state.loading || state.saving) return;
+    state.pickTarget = state.pickTarget === target ? null : target;
+    showTool(modifiers);
+    status(state.pickTarget ? `Click the mask to sample the ${target === "brush" ? "brush" : "eraser"} color. Press Esc to cancel.` : "Color sampling canceled.");
+  };
+  $("me-color-swatch").onclick = () => pickColor("brush");
+  $("me-erase-color-swatch").onclick = () => pickColor("erase");
+  const clearModifiers = () => { showTool({ ctrlKey: false, shiftKey: false }); pointer = null; updateOutline(); };
+  const adjustSize = (event) => {
+    if (event.key === "Escape" && state.pickTarget && $("nest").hidden && $("picker").hidden) {
+      event.preventDefault(); event.stopPropagation();
+      state.pickTarget = null; showTool(event); status("Color sampling canceled."); return;
+    }
+    if (!$("nest").hidden || !$("picker").hidden || event.target.isContentEditable
+        || event.target.tagName === "TEXTAREA"
+        || (event.target.tagName === "INPUT" && !["range", "checkbox", "radio"].includes(event.target.type))) return;
+    if (event.ctrlKey && !event.shiftKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === "z") {
+      event.preventDefault();
+      if (!state.saving && !state.loading && !state.stroke) $("me-undo").click();
+      return;
+    }
+    if (!event.ctrlKey && !event.shiftKey && !event.metaKey && !event.altKey && ["1", "2", "3"].includes(event.key)) {
+      event.preventDefault();
+      $("me-view").value = { "1": "overlay", "2": "mask", "3": "picture" }[event.key];
+      $("me-view").dispatchEvent(new Event("change"));
+      return;
+    }
+    if ((event.key !== "[" && event.key !== "]") || event.ctrlKey || event.metaKey || event.altKey
+        || event.target.tagName === "SELECT") return;
+    event.preventDefault();
+    size.value = maskEditorSize(Number(size.value), event.key, Number(size.min), Number(size.max));
+    $("me-size-value").textContent = `${size.value} px`;
+    updateOutline();
+  };
+  toolButtons.forEach((button) => button.onclick = () => {
+    if (state.pickTarget) status("Color sampling canceled.");
+    state.pickTarget = null;
+    state.selectedTool = button.dataset.maskTool;
+    showTool(modifiers);
+  });
+  window.addEventListener("keydown", showTool);
+  window.addEventListener("keydown", adjustSize, true);
+  window.addEventListener("keyup", showTool);
+  window.addEventListener("blur", clearModifiers);
+  size.addEventListener("input", () => { $("me-size-value").textContent = `${size.value} px`; updateOutline(); });
+  $("me-expand").addEventListener("input", () => { $("me-expand-value").textContent = `${$("me-expand").value} px`; });
+  ["soft", "strength"].forEach((name) => {
+    $(`me-${name}`).addEventListener("input", () => { $(`me-${name}-value`).textContent = `${$(`me-${name}`).value}%`; });
+  });
+  stage.addEventListener("scroll", updateOutline);
+  const status = (text) => { $("me-status").textContent = text; };
+  const update = () => {
+    $("me-save").disabled = !state.dirty || state.saving || state.loading;
+    $("me-undo").disabled = !state.undo.length || state.saving || state.loading;
+    $("me-prev").disabled = $("me-next").disabled = state.saving || state.loading || d.shots.length < 2;
+    $("me-regenerate").disabled = !state.mask || state.saving || state.loading || !!state.stroke;
+    $("me-expand-apply").disabled = !state.mask || state.saving || state.loading || !!state.stroke;
+  };
+  const beforeUnload = (event) => { if (state.dirty) { event.preventDefault(); event.returnValue = ""; } };
+  window.addEventListener("beforeunload", beforeUnload);
+  card._maskEditorCleanup = () => {
+    window.removeEventListener("keydown", showTool);
+    window.removeEventListener("keydown", adjustSize, true);
+    window.removeEventListener("keyup", showTool);
+    window.removeEventListener("blur", clearModifiers);
+    window.removeEventListener("beforeunload", beforeUnload);
+    window.removeEventListener("resize", resizeEditor);
+    delete card._maskEditorClose;
+    delete card._maskEditorCleanup;
+  };
+  card._maskEditorClose = async () => {
+    if (state.saving || state.loading) return;
+    if (state.dirty && !await nestConfirm("Discard mask changes", "This mask has unsaved changes. Discard them?", "Discard")) return;
+    card._maskEditorCleanup();
+    closeModal();
+  };
+  $("me-close").onclick = () => closeModal();
+  const image = (url) => new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Could not load the picture or its mask."));
+    img.src = url;
+  });
+  const draw = () => {
+    if (!state.mask || !state.image) return;
+    const zoom = Number($("me-zoom").value) / 100;
+    const scale = Math.min((stage.clientWidth - 4) / state.mask.width, (stage.clientHeight - 4) / state.mask.height, 1);
+    canvas.width = Math.max(1, Math.round(state.mask.width * scale));
+    canvas.height = Math.max(1, Math.round(state.mask.height * scale));
+    canvas.style.width = `${canvas.width * zoom}px`;
+    canvas.style.height = `${canvas.height * zoom}px`;
+    const ctx = canvas.getContext("2d"), view = $("me-view").value;
+    if (view === "mask") ctx.drawImage(state.mask, 0, 0, canvas.width, canvas.height);
+    else {
+      ctx.drawImage(state.image, 0, 0, canvas.width, canvas.height);
+      if (view === "overlay") {
+        const overlay = document.createElement("canvas");
+        overlay.width = canvas.width; overlay.height = canvas.height;
+        const oc = overlay.getContext("2d");
+        oc.drawImage(state.mask, 0, 0, overlay.width, overlay.height);
+        const pixels = oc.getImageData(0, 0, overlay.width, overlay.height);
+        for (let i = 0; i < pixels.data.length; i += 4) {
+          const value = pixels.data[i] / 255;
+          pixels.data[i] = Math.round(55 * value); pixels.data[i + 1] = Math.round(150 * value);
+          pixels.data[i + 2] = Math.round(255 * value); pixels.data[i + 3] = 100;
+        }
+        oc.putImageData(pixels, 0, 0); ctx.drawImage(overlay, 0, 0);
+      }
+    }
+  };
+  const resizeEditor = () => { draw(); updateOutline(); };
+  window.addEventListener("resize", resizeEditor);
+  const load = async () => {
+    state.loading = true; state.image = null; state.mask = null; state.undo = []; update();
+    state.pickTarget = null; showTool(modifiers);
+    pointer = null; updateOutline();
+    canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+    const shot = d.shots[state.index];
+    $("me-name").textContent = `${state.index + 1} of ${d.shots.length} — ${shot.file}`;
+    status("Loading picture and mask…");
+    try {
+      const pic = await image(mediaUrl(d.name, shot.file));
+      const mask = document.createElement("canvas");
+      mask.width = pic.naturalWidth; mask.height = pic.naturalHeight;
+      const ctx = mask.getContext("2d");
+      if (shot.has_mask) {
+        const existing = await image(`${maskUrl(d.name, shot.stem)}?v=${Date.now()}`);
+        ctx.drawImage(existing, 0, 0, mask.width, mask.height);
+      } else { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, mask.width, mask.height); }
+      state.image = pic; state.mask = mask; state.dirty = false;
+      status(shot.has_mask ? "Mask loaded." : "No mask yet. Paint to create one.");
+      draw();
+    } catch (error) { status(error.message); }
+    finally { state.loading = false; update(); }
+  };
+  const save = async () => {
+    if (!state.dirty || !state.mask || state.saving) return !state.dirty;
+    state.saving = true; update(); status("Saving mask…");
+    try {
+      const blob = await new Promise((resolve) => state.mask.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("Could not encode the mask.");
+      const shot = d.shots[state.index];
+      const response = await fetch(`/api/datasets/${encodeURIComponent(d.name)}/masks/${encodeURIComponent(shot.file)}`, {
+        method: "PUT", headers: { "Content-Type": "image/png" }, body: blob,
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || response.statusText);
+      state.dirty = false; shot.has_mask = true;
+      status("Mask saved.");
+      try { await refreshShotMasks(d.name); } catch (error) { toast(`Mask saved, but refresh failed: ${error.message}`); }
+      return true;
+    } catch (error) { status(error.message); return false; }
+    finally { state.saving = false; update(); }
+  };
+  $("me-save").onclick = async () => {
+    if (await save() && (initialShot || d.shots.length === 1)) closeModal();
+  };
+  const go = async (delta) => {
+    if (state.dirty && !await save()) return;
+    state.index = (state.index + delta + d.shots.length) % d.shots.length;
+    await load();
+  };
+  $("me-prev").onclick = () => go(-1);
+  $("me-next").onclick = () => go(1);
+  $("me-view").onchange = draw;
+  $("me-zoom").oninput = () => { $("me-zoom-value").textContent = `${$("me-zoom").value}%`; draw(); updateOutline(); };
+  const rememberUndo = () => {
+    state.undo.push(state.mask.getContext("2d").getImageData(0, 0, state.mask.width, state.mask.height));
+    const undoLimit = Math.max(1, Math.min(8, Math.floor(64_000_000 / (state.mask.width * state.mask.height * 4))));
+    if (state.undo.length > undoLimit) state.undo.shift();
+  };
+  $("me-expand-apply").onclick = () => {
+    if (!state.mask || state.loading || state.saving || state.stroke) return;
+    const ctx = state.mask.getContext("2d"), width = state.mask.width, height = state.mask.height;
+    try {
+      const radius = Number($("me-expand").value);
+      const data = ctx.getImageData(0, 0, width, height);
+      const expanded = maskEditorExpand(data.data, width, height, radius);
+      for (let i = 0; i < expanded.length; i++) {
+        data.data[i * 4] = data.data[i * 4 + 1] = data.data[i * 4 + 2] = expanded[i];
+        data.data[i * 4 + 3] = 255;
+      }
+      const source = document.createElement("canvas");
+      source.width = width; source.height = height;
+      source.getContext("2d").putImageData(data, 0, 0);
+      const feathered = document.createElement("canvas");
+      feathered.width = width; feathered.height = height;
+      const fc = feathered.getContext("2d");
+      fc.filter = `blur(${Math.max(1, radius / 2)}px)`;
+      fc.drawImage(source, 0, 0);
+      rememberUndo();
+      ctx.globalCompositeOperation = "lighten";
+      try { ctx.drawImage(feathered, 0, 0); }
+      finally { ctx.globalCompositeOperation = "source-over"; }
+      state.dirty = true; status("Mask expanded and feathered. Undo or save your changes."); update(); draw();
+    } catch (error) { status(`Could not expand mask: ${error.message}`); }
+  };
+  $("me-regenerate").onclick = async () => {
+    if (!state.mask || state.saving || state.loading || state.stroke) return;
+    state.loading = true; state.pickTarget = null; showTool(modifiers); update(); status("Regenerating mask…");
+    let url = null;
+    try {
+      const shot = d.shots[state.index];
+      const response = await fetch(`/api/datasets/${encodeURIComponent(d.name)}/masks/${encodeURIComponent(shot.file)}/regenerate`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: d.kind || "person", floor: Number(d.floor ?? 0.1) }),
+      });
+      if (!response.ok) {
+        const result = await response.json();
+        throw new Error(result.error || response.statusText);
+      }
+      url = URL.createObjectURL(await response.blob());
+      const regenerated = await image(url);
+      if (regenerated.naturalWidth !== state.mask.width || regenerated.naturalHeight !== state.mask.height)
+        throw new Error("Regenerated mask dimensions do not match the picture.");
+      rememberUndo();
+      state.mask.getContext("2d").drawImage(regenerated, 0, 0);
+      state.dirty = true; status("Mask regenerated. Undo or save your changes."); draw();
+    } catch (error) { status(`Regeneration failed: ${error.message}`); }
+    finally { if (url) URL.revokeObjectURL(url); state.loading = false; update(); updateOutline(); }
+  };
+  $("me-undo").onclick = () => {
+    if (!state.undo.length || !state.mask) return;
+    state.mask.getContext("2d").putImageData(state.undo.pop(), 0, 0);
+    state.dirty = true; status("Unsaved changes."); update(); draw();
+  };
+  const point = (event) => {
+    const rect = canvas.getBoundingClientRect();
+    return { x: (event.clientX - rect.left) * state.mask.width / rect.width,
+      y: (event.clientY - rect.top) * state.mask.height / rect.height,
+      radius: Number($("me-size").value) * state.mask.width / rect.width / 2 };
+  };
+  const dab = (p, tool) => {
+    const ctx = state.mask.getContext("2d"), softness = Number($("me-soft").value) / 100;
+    const strength = Number($("me-strength").value) / 100;
+    if (tool === "blur") {
+      const sigma = Math.max(1, Math.min(64, p.radius * 0.2));
+      const padding = Math.ceil(p.radius + sigma * 3);
+      const x = Math.max(0, Math.floor(p.x - padding)), y = Math.max(0, Math.floor(p.y - padding));
+      const right = Math.min(state.mask.width, Math.ceil(p.x + padding));
+      const bottom = Math.min(state.mask.height, Math.ceil(p.y + padding));
+      if (right <= x || bottom <= y) return;
+      const patch = document.createElement("canvas");
+      patch.width = right - x; patch.height = bottom - y;
+      const pc = patch.getContext("2d");
+      pc.filter = `blur(${sigma}px)`;
+      pc.drawImage(state.mask, x, y, patch.width, patch.height, 0, 0, patch.width, patch.height);
+      pc.filter = "none";
+      pc.globalCompositeOperation = "destination-in";
+      const gradient = pc.createRadialGradient(p.x - x, p.y - y, p.radius * (1 - softness) * 0.999,
+        p.x - x, p.y - y, p.radius);
+      gradient.addColorStop(0, `rgba(255,255,255,${strength})`);
+      if (!softness) gradient.addColorStop(1, `rgba(255,255,255,${strength})`);
+      gradient.addColorStop(1, "rgba(255,255,255,0)");
+      pc.fillStyle = gradient;
+      pc.fillRect(0, 0, patch.width, patch.height);
+      ctx.drawImage(patch, x, y);
+      return;
+    }
+    const value = tool === "erase" ? state.eraseValue : Number(color.value);
+    const paint = `${value},${value},${value}`;
+    ctx.fillStyle = `rgba(${paint},${strength})`;
+    if (softness) {
+      const gradient = ctx.createRadialGradient(p.x, p.y, p.radius * (1 - softness), p.x, p.y, p.radius);
+      gradient.addColorStop(0, `rgba(${paint},${strength})`); gradient.addColorStop(1, `rgba(${paint},0)`);
+      ctx.fillStyle = gradient;
+    }
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2); ctx.fill();
+  };
+  canvas.onpointerdown = (event) => {
+    if (!state.mask || state.saving || state.loading || event.button !== 0) return;
+    rememberPointer(event);
+    showTool(event);
+    event.preventDefault();
+    if (state.pickTarget) {
+      const location = point(event);
+      const x = Math.floor(location.x), y = Math.floor(location.y);
+      if (x < 0 || y < 0 || x >= state.mask.width || y >= state.mask.height) return;
+      const pixel = state.mask.getContext("2d").getImageData(x, y, 1, 1).data;
+      const value = Math.round((pixel[0] * 0.299 + pixel[1] * 0.587 + pixel[2] * 0.114) * pixel[3] / 255);
+      const target = state.pickTarget;
+      if (target === "brush") { color.value = value; updateColor(); }
+      else { state.eraseValue = value; eraseColor.value = Math.round(value * 100 / 255); updateEraseColor(); }
+      state.pickTarget = null; state.selectedTool = target; showTool(event);
+      status(`Sampled ${target === "brush" ? "brush" : "eraser"} color ${value}.`);
+      return;
+    }
+    const tool = maskEditorTool(event, state.selectedTool);
+    canvas.setPointerCapture(event.pointerId);
+    rememberUndo();
+    state.stroke = point(event); dab(state.stroke, tool);
+    state.dirty = true; status("Unsaved changes."); update(); draw(); updateOutline();
+  };
+  canvas.onpointerenter = rememberPointer;
+  canvas.onpointerleave = () => { pointer = null; updateOutline(); };
+  canvas.onpointermove = (event) => {
+    showTool(event);
+    rememberPointer(event);
+    if (!state.stroke || !canvas.hasPointerCapture(event.pointerId)) return;
+    const next = point(event), previous = state.stroke;
+    const steps = Math.max(1, Math.ceil(Math.hypot(next.x - previous.x, next.y - previous.y) / Math.max(1, next.radius * 0.3)));
+    const tool = maskEditorTool(event, state.selectedTool);
+    for (let i = 1; i <= steps; i++) dab({ x: previous.x + (next.x - previous.x) * i / steps,
+      y: previous.y + (next.y - previous.y) * i / steps, radius: next.radius }, tool);
+    state.stroke = next; draw();
+  };
+  canvas.onpointerup = (event) => { state.stroke = null; rememberPointer(event); update(); };
+  canvas.onpointercancel = () => { state.stroke = null; pointer = null; updateOutline(); update(); };
+  canvas.onlostpointercapture = () => {
+    if (state.stroke) { state.stroke = null; pointer = null; updateOutline(); update(); }
+  };
+  load();
 }
 $("open-audio").onclick = () => {
   const d = datasetByName(editorName);
@@ -4691,12 +5189,13 @@ function showClipMenu(event, shot) {
 function showImageMenu(event, shot) {
   const menu = $("clip-menu");
   if (!menu || !shot) return;
-  menu.innerHTML = `<button type="button" data-menu="clear" ${shot.has_mask ? "" : "disabled"}>Clear mask</button><button type="button" data-menu="create">Create mask</button>`;
+  menu.innerHTML = `<button type="button" data-menu="edit">Edit mask</button><button type="button" data-menu="clear" ${shot.has_mask ? "" : "disabled"}>Clear mask</button><button type="button" data-menu="create">Create mask</button>`;
   placeMenu(menu, event);
   menu.onclick = async (click) => {
     const picked = click.target.closest("[data-menu]");
     if (!picked || picked.disabled) return;
     hideClipMenu();
+    if (picked.dataset.menu === "edit") { openMaskEditor(shot); return; }
     if (picked.dataset.menu === "create") { openMasks(shot); return; }
     const d = datasetByName(editorName);
     if (!d) return;
