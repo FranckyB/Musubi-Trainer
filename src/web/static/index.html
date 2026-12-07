@@ -775,7 +775,7 @@
       <button class="tool-btn" id="open-delete-clips" type="button" aria-pressed="false">Select items</button>
       <button class="tool-btn" id="open-text" type="button">Edit text</button>
       <button class="tool-btn" id="open-dupes" type="button">Duplicates</button>
-      <button class="tool-btn" id="open-crop" type="button">Face crop</button>
+      <button class="tool-btn" id="open-crop" type="button">Image Resize</button>
     </div>
     <div class="editor-body"><div class="grid" id="grid"></div></div>
     <div class="clip-selection-tools" id="clip-selection-tools" hidden>
@@ -1857,7 +1857,7 @@ async function refreshShotMasks(datasetName, showMasks = null) {
 function toolKindLabel(kind) {
   if (kind === "masks") return "Masks";
   if (kind === "captions") return "Captions";
-  if (kind === "crops") return "Face crop";
+  if (kind === "crops") return "Image Resize";
   return "Audio";
 }
 function showCropResults(status) {
@@ -4576,20 +4576,18 @@ function openFaceCrop(shot = null) {
   const target = shot && typeof shot.file === "string" ? shot : null;
   const megapixels = ["0.25", "0.37", "0.5", "0.75", "1.0", "1.5", "2.0", "2.4", "3.0", "4.2"];
   const scope = target
-    ? `Looks at ${esc(target.file)}, writes the new file beside it, and leaves the original where it is.`
-    : "Looks at each picture, writes the new file beside it, and leaves the original where it is.";
-  openModal(`<h2 id="crop-title">Face crop</h2>
+    ? `${esc(target.file)}. Face crop leaves it where it is. The other choices move the original to originals/.`
+    : "Face crop leaves each original where it is. The other choices move the original to originals/.";
+  openModal(`<h2 id="crop-title">Image Resize</h2>
     <p class="note">${scope}</p>
     <fieldset class="crop-modes">
       <legend>What to do</legend>
-      <label class="choice"><input type="radio" name="crop-mode" value="resize_face" checked> Resize + face close-ups — recommended for people</label>
-      <p class="choice-hint">Every photo is resized to the target area and saved as PNG, plus a zoomed-in copy beside it.</p>
-      <label class="choice"><input type="radio" name="crop-mode" value="resize"> Resize only</label>
-      <p class="choice-hint">Resize to the target area and save a PNG. Smaller pictures are left alone.</p>
-      <label class="choice"><input type="radio" name="crop-mode" value="face"> Face close-ups only</label>
-      <p class="choice-hint">Write only the zoomed crop. The full photo stays.</p>
-      <label class="choice"><input type="radio" name="crop-mode" value="detail"> Detail crops — for a style</label>
-      <p class="choice-hint">One square crop at the picture’s own scale, off flat areas. The full picture stays.</p>
+      <label class="choice"><input type="radio" name="crop-mode" value="resize_face" checked> Face crop + resized image</label>
+      <p class="choice-hint">Writes a face crop and a resized image. The original moves to originals/. If the face cannot be cropped, it only resizes and moves the original.</p>
+      <label class="choice"><input type="radio" name="crop-mode" value="face"> Face crop</label>
+      <p class="choice-hint">Crops the face and leaves the original where it is. If it cannot find a usable face, it writes nothing.</p>
+      <label class="choice"><input type="radio" name="crop-mode" value="resize"> Image resized</label>
+      <p class="choice-hint">Resizes the picture and moves the original to originals/.</p>
     </fieldset>
     <label class="field">Target megapixels<select id="crop-mp">${megapixels.map((value) => `<option ${value === "1.0" ? "selected" : ""}>${value}</option>`).join("")}</select>
       <span class="field-help">Larger pictures shrink to this area. Smaller ones are left alone.</span></label>
@@ -4613,7 +4611,7 @@ function openFaceCrop(shot = null) {
       <label class="field">Padding<input id="crop-padding" type="number" min="0" max="300" step="1" value="20">
         <span class="field-help">Percent around the subject.</span></label>
       <label class="field">Min face width<input id="crop-min" type="number" min="0" max="10000" step="1" value="400">
-        <span class="field-help">Pixels in the photo. A smaller face is skipped. 0 keeps every face.</span></label>
+        <span class="field-help">Pixels in a large photo. A smaller face there is skipped. A low-resolution picture is still cropped. 0 keeps every face.</span></label>
       <details>
         <summary>Anime / furry / drawn characters</summary>
         <p class="choice-hint">People’s faces use InsightFace. Anime, furry, and drawn characters use the same YOLO face model Fizgig uses. The first run downloads a missing face finder. Nothing else is invented.</p>
@@ -4630,14 +4628,14 @@ function openFaceCrop(shot = null) {
       <button class="tool-btn" id="crop-stop" type="button">Stop</button>
       <button class="primary" id="crop-run" type="button">Run</button>
     </div>
-    ${toolFeedbackHtml("crops", d.name, "Choose what to do, then click Run. Originals stay in place.")}
+    ${toolFeedbackHtml("crops", d.name, "Choose what to do, then click Run.")}
     <pre class="crop-log" id="crop-log"></pre>`, "sheet");
   $("modal-card").classList.add("dataset-tool", "face-crop");
   $("modal-card").setAttribute("aria-labelledby", "crop-title");
   const faceFields = $("crop-face-fields");
   const syncMode = () => {
     const mode = document.querySelector("input[name='crop-mode']:checked")?.value || "resize_face";
-    faceFields.hidden = mode === "resize" || mode === "detail";
+    faceFields.hidden = mode === "resize";
   };
   document.querySelectorAll("input[name='crop-mode']").forEach((input) => { input.onchange = syncMode; });
   syncMode();
@@ -4660,7 +4658,7 @@ function openFaceCrop(shot = null) {
     $("crop-run").disabled = true;
     try {
       const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/crops`, { method: "POST", body });
-      pollTool("crops", job, "Face crop");
+      pollTool("crops", job, "Image Resize");
     } catch (error) {
       updateModalToolStatus("crops", d.name, error.message);
       toast(error.message);
@@ -5204,7 +5202,7 @@ function showClipMenu(event, shot) {
 function showImageMenu(event, shot) {
   const menu = $("clip-menu");
   if (!menu || !shot) return;
-  menu.innerHTML = `<button type="button" data-menu="crop">Face crop</button><hr><button type="button" data-menu="edit">Edit mask</button><button type="button" data-menu="clear" ${shot.has_mask ? "" : "disabled"}>Clear mask</button><button type="button" data-menu="create">Create mask</button>`;
+  menu.innerHTML = `<button type="button" data-menu="crop">Image Resize</button><hr><button type="button" data-menu="edit">Edit mask</button><button type="button" data-menu="clear" ${shot.has_mask ? "" : "disabled"}>Clear mask</button><button type="button" data-menu="create">Create mask</button>`;
   placeMenu(menu, event);
   menu.onclick = async (click) => {
     const picked = click.target.closest("[data-menu]");

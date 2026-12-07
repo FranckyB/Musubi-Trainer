@@ -39,12 +39,13 @@ from typing import Callable
 import numpy as np
 from PIL import Image, ImageOps
 
-from .dataset_masks import mask_path_for, training_images
+from .dataset_masks import IMAGE_EXTENSIONS, mask_path_for, training_images
 
 BUCKET = 16
 MIN_FACE_PX = 400
 MEGAPIXELS = ("0.25", "0.37", "0.5", "0.75", "1.0", "1.5", "2.0", "2.4", "3.0", "4.2")
 MODES = ("resize_face", "resize", "face", "detail")
+ORIGINALS_DIR = "originals"
 FACE_MODES = ("resize_face", "face")
 ZOOMS = ("face", "shoulders", "upper")
 RATIOS = ("auto", "1x1", "3x4", "4x3")
@@ -438,6 +439,23 @@ def detail_spot(cx: float, cy: float, width: int, height: int, side: int) -> tup
     return min(max(0, round(cx - side / 2)), width - side), min(max(0, round(cy - side / 2)), height - side)
 
 
+def face_too_small(face_width: int, image_size: tuple[int, int], min_face: int) -> bool:
+    """True when a face in a large photo is under the minimum and should be skipped.
+
+    A low-resolution picture cannot contain a face of ``min_face`` pixels, so a
+    real face there is still cropped. A small face in a large photo is not.
+    """
+    if min_face <= 0 or face_width >= min_face:
+        return False
+    width, height = image_size
+    if max(width, height) <= min_face:
+        return False
+    short_side = min(width, height)
+    if short_side > 0 and face_width * 4 >= short_side:
+        return False
+    return True
+
+
 def select_face(faces: list[FaceBox], target: str) -> tuple[FaceBox | None, str]:
     """Fizgig's face target: largest, or largest of one gender, falling back to the largest."""
     if not faces:
@@ -508,6 +526,60 @@ def run_crops(
     return report
 
 
+def _originals_dir(folder: Path) -> Path:
+    """``originals``, or ``originals_2`` when that folder already holds pictures."""
+    number = 1
+    while True:
+        name = ORIGINALS_DIR if number == 1 else f"{ORIGINALS_DIR}_{number}"
+        candidate = folder / name
+        if not candidate.is_dir() or not any(
+            path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS for path in candidate.iterdir()
+        ):
+            return candidate
+        number += 1
+
+
+def _archive_original(path: Path) -> Path:
+    folder = _originals_dir(path.parent)
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / path.name
+    number = 2
+    while dest.exists():
+        dest = folder / f"{path.stem}_{number}{path.suffix}"
+        number += 1
+    shutil.move(str(path), str(dest))
+    return dest
+
+
+def _resize_and_archive(dataset: Path, path: Path, image: Image.Image, area: int, report: CropReport) -> None:
+    """Write the resized PNG in the dataset and move the source into ``originals``."""
+    original_size = image.size
+    resized, changed = resize_image(image, area)
+    output = path.with_name(f"{path.stem}.png")
+    if output.resolve() == path.resolve() and not changed:
+        report.left_alone += 1
+        report.results.append(_line(path.name, "already at or under the target size. Original kept."))
+        return
+    same_file = output.resolve() == path.resolve()
+    if same_file:
+        archived = _archive_original(path)
+        _atomic_png(resized, output)
+    else:
+        _reject_same_file(path, output)
+        _atomic_png(resized, output)
+        archived = _archive_original(path)
+    mask = mask_path_for(dataset, path)
+    if mask.is_file():
+        shutil.copy2(mask, archived.parent / mask.name)
+    _resize_mask(dataset, path, output, resized.size)
+    report.resized += 1
+    report.results.append(_line(
+        path.name,
+        f"resized {original_size[0]}×{original_size[1]} → {resized.size[0]}×{resized.size[1]} "
+        f"as {output.name}. Original moved to {archived.parent.name}/.",
+    ))
+
+
 def _one(
     dataset: Path,
     path: Path,
@@ -517,48 +589,61 @@ def _one(
     report: CropReport,
 ) -> None:
     image = load_image(path)
-    original_size = image.size
     chosen: FaceBox | None = None
     note = ""
+    crop_only = options.mode == "face"
     if options.crops_faces:
         if finder is None:
             report.no_face += 1
-            report.results.append(_line(path.name, "no face, no crop. Original kept."))
-            return
-        faces = finder(image)
-        chosen, note = select_face(faces, options.face)
-        if chosen is None:
-            report.no_face += 1
-            report.results.append(_line(path.name, "no face, no crop. Original kept."))
-            return
-        if chosen.width < options.min_face:
-            report.too_small += 1
             report.results.append(_line(
                 path.name,
-                f"face is {chosen.width} px wide, under {options.min_face}, skipped. Original kept.",
+                "no face, no crop. Original kept." if crop_only else "no face, no crop.",
             ))
-            chosen = None
-    if options.resizes:
-        resized, changed = resize_image(image, area)
-        if changed:
-            dest = path.with_name(f"{path.stem}__resized.png")
-            _reject_same_file(path, dest)
-            _atomic_png(resized, dest)
-            _resize_mask(dataset, path, dest, resized.size)
-            report.resized += 1
-            report.results.append(_line(
-                path.name,
-                f"resized {original_size[0]}×{original_size[1]} → {resized.size[0]}×{resized.size[1]} "
-                f"as {dest.name}. Original kept.",
-            ))
-        elif options.mode == "resize":
-            report.left_alone += 1
-            report.results.append(_line(path.name, "already at or under the target size. Original kept."))
+            if crop_only:
+                return
+        else:
+            faces = finder(image)
+            chosen, note = select_face(faces, options.face)
+            if chosen is None:
+                report.no_face += 1
+                report.results.append(_line(
+                    path.name,
+                    "no face, no crop. Original kept." if crop_only else "no face, no crop.",
+                ))
+                if crop_only:
+                    return
+            elif face_too_small(chosen.width, image.size, options.min_face):
+                report.too_small += 1
+                report.results.append(_line(
+                    path.name,
+                    f"face is {chosen.width} px wide, under {options.min_face}, skipped."
+                    + (" Original kept." if crop_only else ""),
+                ))
+                chosen = None
+                if crop_only:
+                    return
     if options.mode == "detail":
         _detail(dataset, path, image, options, report)
         return
-    if chosen is None:
-        return
+    if chosen is not None:
+        _write_crop(dataset, path, image, options, chosen, note, area, report, keep_original=not options.resizes)
+    if options.resizes:
+        _resize_and_archive(dataset, path, image, area, report)
+    return
+
+
+def _write_crop(
+    dataset: Path,
+    path: Path,
+    image: Image.Image,
+    options: CropOptions,
+    chosen: FaceBox,
+    note: str,
+    area: int,
+    report: CropReport,
+    *,
+    keep_original: bool,
+) -> None:
     _intended, visible = subject_box(chosen.bbox, options.zoom, options.padding, image.size)
     ratio = options.ratio if options.ratio != "auto" else choose_ratio(
         (visible[2] - visible[0]) / max(1.0, visible[3] - visible[1])
@@ -578,7 +663,8 @@ def _one(
     extra = f" {note}" if note else ""
     report.results.append(_line(
         path.name,
-        f"{RATIO_LABEL[ratio]}, {ZOOM_LABEL[options.zoom]}. Wrote {dest.name}.{extra} Original kept.",
+        f"{RATIO_LABEL[ratio]}, {ZOOM_LABEL[options.zoom]}. Wrote {dest.name}.{extra}"
+        + (" Original kept." if keep_original else ""),
     ))
 
 
