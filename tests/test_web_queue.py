@@ -20,6 +20,47 @@ from src.web.train_queue import TrainQueue, _run_saved_job, prepare_job_folder
 
 
 class QueueActionTests(unittest.TestCase):
+    def test_krea2_normalization_persistence_and_dispatch(self) -> None:
+        from unittest.mock import patch
+
+        self.queue.create_jobs([{"name": "Normalize", "datasets": ["Ada"], "model": "krea2",
+                                 "masked": True, "krea2_normalize_mask_loss": True}])
+        job = self.queue._read("Normalize")
+        job["training_dir"] = str(self.jobs / "Normalize")
+        self.assertEqual(job["krea2_normalize_mask_loss"], "1")
+        self.assertEqual(self.queue._read("AdaRun")["krea2_normalize_mask_loss"], "0")
+        copy = self.queue.duplicate_job("Normalize")
+        self.assertEqual(self.queue._read(copy["name"])["krea2_normalize_mask_loss"], "1")
+        self.queue.edit_job(copy["name"], {"name": copy["name"], "datasets": ["Ada"], "model": "krea2",
+                                          "masked": True, "krea2_normalize_mask_loss": False})
+        self.assertEqual(self.queue._read(copy["name"])["krea2_normalize_mask_loss"], "0")
+        calls = []
+
+        def run(runtime, *, krea2_normalize_mask_loss):
+            calls.append(krea2_normalize_mask_loss)
+            return 0
+
+        with patch("src.app_settings.load_settings", return_value={}), patch(
+            "src.runtime_config.runtime_config_for_model", return_value=self.merge_runtime()
+        ), patch("src.train_dispatch.run_job_for_model", return_value=run):
+            _run_saved_job(job, lambda _: None, lambda: False)
+            job.pop("krea2_normalize_mask_loss")
+            _run_saved_job(job, lambda _: None, lambda: False)
+        self.assertEqual(calls, [True, False])
+
+    def test_krea2_mask_choice_is_persisted_and_restored_for_runner(self) -> None:
+        from unittest.mock import patch
+        from src.dataset_masks import masked_choice
+
+        self.queue.create_jobs([{"name": "MaskedKrea", "datasets": ["Ada"], "model": "krea2", "masked": True}])
+        self.assertEqual(self.queue._read("MaskedKrea")["masked_loss"], "1")
+        choices = []
+        self.queue._runner = lambda *args: choices.append(masked_choice()) or 0
+        with patch("src.web.train_queue.prepare_job_folder", return_value=self.jobs / "MaskedKrea/output"):
+            self.queue._run_current("MaskedKrea")
+        self.assertEqual(choices, [True])
+        self.assertIsNone(masked_choice())
+
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -62,6 +103,25 @@ class QueueActionTests(unittest.TestCase):
             settings[app_settings.MODEL_PATHS_KEY] = "{}"
             with self.assertRaisesRegex(DatasetError, "MiniMax H3 model paths"):
                 _run_saved_job(job, lambda _: None, lambda: False)
+
+    def test_krea2_forwards_checkpointing_choice(self) -> None:
+        from unittest import mock
+
+        job = self.queue._read("AdaRun")
+        job["model"] = "krea2"
+        job["training_dir"] = str(self.jobs / "AdaRun")
+        with mock.patch("src.app_settings.load_settings", return_value={}), mock.patch(
+            "src.runtime_config.runtime_config_for_model", return_value=self.merge_runtime()
+        ), mock.patch("src.train_krea2.run_steps_for_model") as pipeline, mock.patch(
+            "src.train_krea2.write_recorded_completed_steps"
+        ):
+            for value in ("0", "1"):
+                job["enable_grad_ckpt"] = value
+                self.assertEqual(_run_saved_job(job, lambda _: None, lambda: False), 0)
+        self.assertEqual(
+            [call.kwargs["enable_gradient_checkpointing"] for call in pipeline.call_args_list],
+            [False, True],
+        )
 
     def test_minimax_reports_standalone_audio_mixed_with_video(self) -> None:
         folder = self.datasets / "Ada"
@@ -509,6 +569,28 @@ class QueueActionTests(unittest.TestCase):
         self.assertEqual(stored["training_dir"], str(self.jobs / "AdaRun_copy"))
         self.assertEqual(stored["output_dir"], str(self.jobs / "AdaRun_copy" / "output"))
 
+    def test_running_job_can_be_duplicated_without_its_artifacts(self) -> None:
+        job = self.queue._read("AdaRun")
+        job.update(model="krea2", masked_loss="1", krea2_normalize_mask_loss="1")
+        self.queue._write(job)
+        original_dir = self.jobs / "AdaRun"
+        (original_dir / "output").mkdir()
+        (original_dir / "output" / "step.safetensors").write_text("checkpoint")
+        (original_dir / "cache").mkdir()
+        (original_dir / "cache" / "latent.safetensors").write_text("cache")
+        self.queue._state = "running"
+        self.queue._name = "AdaRun"
+        result = self.queue.duplicate_job("AdaRun")
+        copy = self.queue._read(result["name"])
+        self.assertEqual(copy["masked_loss"], "1")
+        self.assertEqual(copy["krea2_normalize_mask_loss"], "1")
+        self.assertEqual(copy["status"], "queued")
+        self.assertEqual(copy["hold"], "0")
+        self.assertFalse((self.jobs / result["name"] / "output").exists())
+        self.assertFalse((self.jobs / result["name"] / "cache").exists())
+        self.assertTrue((original_dir / "output" / "step.safetensors").is_file())
+        self.assertEqual(self.queue._name, "AdaRun")
+
     def test_duplicate_does_not_use_an_existing_unmanaged_folder(self) -> None:
         existing = self.jobs / "AdaRun_copy"
         existing.mkdir()
@@ -698,6 +780,8 @@ class QueueActionTests(unittest.TestCase):
         self.assertIn("--no_sort", command)
         self.assertEqual(command[command.index("--sigma_rel") + 1], "0.25")
         self.assertTrue((comfy / "loras" / "training" / "AdaRun" / result["file"]).is_file())
+        self.assertFalse((output / result["file"]).exists())
+        self.assertEqual(Path(result["comfy"]), Path(command[command.index("--output_file") + 1]))
         self.assertEqual(Path(command[command.index("--output_file") + 1]).name, result["file"])
 
     def test_merge_reports_missing_trainer_and_missing_output(self) -> None:
@@ -732,8 +816,9 @@ class QueueActionTests(unittest.TestCase):
         for filename in filenames:
             self.assertEqual((dest / filename).read_bytes(), (output / filename).read_bytes())
         self.assertFalse((dest / "training.json").exists())
-        with self.assertRaisesRegex(DatasetError, "already exists"):
-            self.queue.send_to_comfy("AdaRun", "move", str(comfy))
+        skipped = self.queue.send_to_comfy("AdaRun", "move", str(comfy))
+        self.assertEqual(skipped["files"], [])
+        self.assertCountEqual(skipped["skipped"], filenames)
         self.assertTrue(all((output / filename).exists() for filename in filenames))
         for filename in filenames:
             (dest / filename).unlink()
@@ -742,6 +827,124 @@ class QueueActionTests(unittest.TestCase):
         self.assertTrue(all((dest / filename).exists() for filename in filenames))
         self.assertFalse(any((output / filename).exists() for filename in filenames))
         self.assertTrue((output / "training.json").exists())
+
+    def test_existing_merge_does_not_block_other_comfy_transfers(self) -> None:
+        for action in ("copy", "move"):
+            with self.subTest(action=action):
+                output = self.jobs / "AdaRun" / "output"
+                output.mkdir(exist_ok=True)
+                filenames = ["AdaRun-step100.safetensors", "AdaRun.safetensors"]
+                merged = "AdaRun_sigma_rel_NoOverfit_100-200.safetensors"
+                for filename in [*filenames, merged]:
+                    (output / filename).write_bytes(b"source")
+                comfy = Path(self._tmp.name) / action / "models"
+                dest = comfy / "loras/training/AdaRun"
+                dest.mkdir(parents=True)
+                (dest / merged).write_bytes(b"existing-merge")
+                result = self.queue.send_to_comfy("AdaRun", action, str(comfy))
+                self.assertCountEqual(result["files"], filenames)
+                self.assertEqual(result["skipped"], [merged])
+                self.assertEqual((dest / merged).read_bytes(), b"existing-merge")
+                self.assertEqual((output / merged).read_bytes(), b"source")
+                for filename in filenames:
+                    self.assertEqual((dest / filename).read_bytes(), b"source")
+                    self.assertEqual((output / filename).exists(), action == "copy")
+
+    def test_merge_to_comfy_uses_unique_destination_without_local_copy(self) -> None:
+        from unittest import mock
+        from src.lora_merge_utils import next_merged_output_path
+
+        output = self.jobs / "AdaRun/output"
+        output.mkdir()
+        files = ["AdaRun-step100.safetensors", "AdaRun-step200.safetensors"]
+        for filename in files:
+            (output / filename).touch()
+        comfy = Path(self._tmp.name) / "Comfy/models"
+        dest = comfy / "loras/training/AdaRun"
+        dest.mkdir(parents=True)
+        existing = next_merged_output_path("AdaRun", dest, "beta", "balanced", files)
+        existing.write_bytes(b"existing")
+
+        def write_output(command, **kwargs):
+            Path(command[command.index("--output_file") + 1]).write_bytes(b"new")
+
+        with mock.patch("src.runtime_config.runtime_config_for_model", return_value=self.merge_runtime()), mock.patch(
+            "src.train_utils.run_command", side_effect=write_output
+        ):
+            result = self.queue.merge_loras("AdaRun", None, "balanced", "beta",
+                                            send_to_comfy=True, comfy_path=str(comfy))
+            self.assertEqual(Path(result["comfy"]).parent, dest)
+            self.assertEqual(Path(result["comfy"]).read_bytes(), b"new")
+            self.assertNotEqual(result["file"], existing.name)
+            self.assertEqual(existing.read_bytes(), b"existing")
+            self.assertFalse((output / result["file"]).exists())
+            local = self.queue.merge_loras("AdaRun", None, "balanced", "beta")
+            self.assertTrue((output / local["file"]).is_file())
+            self.assertNotIn("comfy", local)
+
+    def test_ema_uses_moved_comfy_checkpoints_and_prefers_local_duplicates(self) -> None:
+        from unittest import mock
+
+        comfy = Path(self._tmp.name) / "Comfy/models"
+        dest = comfy / "loras/training/AdaRun"
+        dest.mkdir(parents=True)
+        first = "AdaRun-step100.safetensors"
+        second = "AdaRun-step200.safetensors"
+        for filename in (first, second, "AdaRun.safetensors", "AdaRun_beta_100-200.safetensors"):
+            (dest / filename).write_bytes(b"comfy")
+        self.assertEqual(self.queue.ema_checkpoint_files("AdaRun", str(comfy)), [first, second])
+        self.assertEqual(self.queue.ema_comfy_checkpoint_files("AdaRun", str(comfy)), [first, second])
+        output = self.jobs / "AdaRun/output"
+        self.assertFalse(output.exists())
+
+        def write_output(command, **kwargs):
+            Path(command[command.index("--output_file") + 1]).write_bytes(b"merged")
+
+        with mock.patch("src.runtime_config.runtime_config_for_model", return_value=self.merge_runtime()), mock.patch(
+            "src.train_utils.run_command", side_effect=write_output
+        ) as run:
+            result = self.queue.merge_loras("AdaRun", None, "balanced", "beta", comfy_path=str(comfy))
+            command = run.call_args.args[0]
+            self.assertEqual(command[4:command.index("--output_file")], [str(dest / first), str(dest / second)])
+            self.assertTrue((output / result["file"]).is_file())
+            (output / first).write_bytes(b"local")
+            self.assertEqual(self.queue.ema_comfy_checkpoint_files("AdaRun", str(comfy)), [second])
+            self.queue.merge_loras("AdaRun", [second, first], "balanced", "beta",
+                                   send_to_comfy=True, comfy_path=str(comfy))
+            command = run.call_args.args[0]
+            self.assertEqual(command[4:command.index("--output_file")], [str(output / first), str(dest / second)])
+            self.assertEqual((dest / first).read_bytes(), b"comfy")
+            self.assertEqual((output / first).read_bytes(), b"local")
+            with self.assertRaisesRegex(DatasetError, "not in this job"):
+                self.queue.merge_loras("AdaRun", ["../other.safetensors", first], "balanced", "beta",
+                                       comfy_path=str(comfy))
+
+    def test_ema_discovery_does_not_create_comfy_folders(self) -> None:
+        comfy = Path(self._tmp.name) / "Unconfigured/models"
+        self.assertEqual(self.queue.ema_checkpoint_files("AdaRun", str(comfy)), [])
+        self.assertFalse(comfy.exists())
+
+    def test_comfy_transfer_and_merge_do_not_overwrite_dangling_symlinks(self) -> None:
+        from src.lora_merge_utils import next_merged_output_path
+
+        output = self.jobs / "AdaRun/output"
+        output.mkdir()
+        filename = "AdaRun.safetensors"
+        (output / filename).write_bytes(b"source")
+        comfy = Path(self._tmp.name) / "Comfy/models"
+        dest = comfy / "loras/training/AdaRun"
+        dest.mkdir(parents=True)
+        target = dest / filename
+        target.symlink_to(dest / "missing")
+        result = self.queue.send_to_comfy("AdaRun", "move", str(comfy))
+        self.assertEqual(result["files"], [])
+        self.assertEqual(result["skipped"], [filename])
+        self.assertTrue((output / filename).exists())
+        self.assertTrue(target.is_symlink())
+        merge_path = next_merged_output_path("AdaRun", dest, "beta", "balanced", ["step100", "step200"])
+        merge_path.symlink_to(dest / "missing-merge")
+        self.assertNotEqual(next_merged_output_path("AdaRun", dest, "beta", "balanced",
+                                                   ["step100", "step200"]), merge_path)
 
     def test_send_to_comfy_validates_configuration_action_and_running_jobs(self) -> None:
         output = self.jobs / "AdaRun" / "output"

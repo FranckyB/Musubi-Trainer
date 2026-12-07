@@ -96,24 +96,26 @@ def checkpoint_step(filename: str) -> int | None:
     return int(match.group(1))
 
 
-def comfy_loras_dir(comfy_path: str) -> Path:
+def comfy_loras_dir(comfy_path: str, *, create: bool = True) -> Path:
     raw = (comfy_path or "").strip()
     if not raw:
         raise DatasetError("Set the ComfyUI models folder in Settings before Send to Comfy.")
     root = Path(raw).expanduser()
     dest = root if root.name.casefold() == "loras" else root / "loras"
-    dest.mkdir(parents=True, exist_ok=True)
+    if create:
+        dest.mkdir(parents=True, exist_ok=True)
     return dest
 
 
-def comfy_job_dir(comfy_path: str, name: str) -> Path:
+def comfy_job_dir(comfy_path: str, name: str, *, create: bool = True) -> Path:
     if not is_valid_folder_name(name):
         raise DatasetError("Invalid job name.")
-    root = (comfy_loras_dir(comfy_path) / "training").resolve()
+    root = (comfy_loras_dir(comfy_path, create=create) / "training").resolve()
     dest = (root / name).resolve()
     if dest.parent != root:
         raise DatasetError("The ComfyUI job folder must be inside the LoRA folder.")
-    dest.mkdir(parents=True, exist_ok=True)
+    if create:
+        dest.mkdir(parents=True, exist_ok=True)
     return dest
 
 
@@ -439,7 +441,6 @@ class TrainQueue:
 
     @_locked
     def duplicate_job(self, name: str) -> dict[str, object]:
-        self._ensure_not_running(name)
         source = self._read(name)
         duplicate_name = self._unused_name(f"{name}_copy")
         try:
@@ -788,25 +789,43 @@ class TrainQueue:
             key=str.casefold,
         )
 
-    def ema_checkpoint_files(self, name: str) -> list[str]:
+    def _ema_sources(self, name: str, comfy_path: str = "") -> dict[str, Path]:
+        folders = [self._output_dir(name).resolve()]
+        if comfy_path.strip():
+            folders.append(comfy_job_dir(comfy_path, name, create=False))
+        sources: dict[str, Path] = {}
+        for folder in folders:
+            if not folder.is_dir():
+                continue
+            for path in folder.iterdir():
+                if path.suffix.lower() != ".safetensors" or not path.is_file():
+                    continue
+                resolved = path.resolve()
+                if resolved.parent != folder:
+                    raise DatasetError(f"{path.name} is outside its EMA source folder.")
+                sources.setdefault(path.name, resolved)
+        return sources
+
+    def ema_checkpoint_files(self, name: str, comfy_path: str = "") -> list[str]:
         """Every checkpoint that has a step number, earliest step first.
 
         The finished LoRA (no step number in the name) is left out, and so are
         earlier merges. Order is the training order, not a manual pick.
         """
-        folder = self._output_dir(name)
-        if not folder.is_dir():
-            return []
         ranked: list[tuple[int, str]] = []
-        for path in folder.iterdir():
-            if not path.is_file() or path.suffix.lower() != ".safetensors":
-                continue
-            step = checkpoint_step(path.name)
+        for filename in self._ema_sources(name, comfy_path):
+            step = checkpoint_step(filename)
             if step is None:
                 continue
-            ranked.append((step, path.name))
+            ranked.append((step, filename))
         ranked.sort(key=lambda item: (item[0], item[1].casefold()))
         return [filename for _, filename in ranked]
+
+    def ema_comfy_checkpoint_files(self, name: str, comfy_path: str = "") -> list[str]:
+        local = self._output_dir(name).resolve()
+        sources = self._ema_sources(name, comfy_path)
+        return [filename for filename in self.ema_checkpoint_files(name, comfy_path)
+                if sources[filename].parent != local]
 
     def send_to_comfy(self, name: str, action: str, comfy_path: str) -> dict[str, object]:
         if action not in {"copy", "move"}:
@@ -823,16 +842,21 @@ class TrainQueue:
         for source in sources:
             if source.parent != folder:
                 raise DatasetError(f"{source.name} is outside this job's output folder.")
-            if (dest / source.name).exists() or (dest / source.name).is_symlink():
-                raise DatasetError(f"Destination already exists: {dest / source.name}. No files were transferred.")
+        transferred: list[str] = []
+        skipped: list[str] = []
         for source in sources:
+            if (dest / source.name).exists() or (dest / source.name).is_symlink():
+                skipped.append(source.name)
+                self._note(f"Send to Comfy: skipped existing destination {dest / source.name}; source retained.")
+                continue
             target = dest / source.name
             if action == "move":
                 shutil.move(str(source), str(target))
             else:
                 shutil.copy2(source, target)
             self._note(f"Send to Comfy: {action} {source} → {target}")
-        return {"files": files, "destination": str(dest), "action": action}
+            transferred.append(source.name)
+        return {"files": transferred, "skipped": skipped, "destination": str(dest), "action": action}
 
     def merge_loras(
         self,
@@ -850,13 +874,15 @@ class TrainQueue:
         from ..train_utils import run_command
 
         folder = self._output_dir(name).resolve()
+        sources = self._ema_sources(name, comfy_path)
         chosen: list[Path] = []
         keep_order = False
         if files is not None:
             for item in files:
-                path = (folder / Path(str(item)).name).resolve()
-                if path.parent != folder or not path.is_file():
-                    raise DatasetError(f"{item} is not in this job's output.")
+                filename = str(item)
+                path = sources.get(filename)
+                if path is None:
+                    raise DatasetError(f"{item} is not in this job's output or configured ComfyUI folder.")
                 chosen.append(path)
             if len(set(chosen)) != len(chosen):
                 raise DatasetError("Choose distinct checkpoints to merge.")
@@ -865,16 +891,16 @@ class TrainQueue:
                 keep_order = True
         else:
             keep_order = True
-            for filename in self.ema_checkpoint_files(name):
-                path = (folder / filename).resolve()
-                if path.parent == folder and path.is_file():
-                    chosen.append(path)
+            for filename in self.ema_checkpoint_files(name, comfy_path):
+                chosen.append(sources[filename])
         if len(chosen) < 2:
             raise DatasetError("This job needs at least two step checkpoints to merge.")
         dest_dir = comfy_job_dir(comfy_path, name) if send_to_comfy else None
         modes = post_hoc_ema_mode_args_for_preset(preset or "balanced")
         tokens = list(modes.get(mode) or modes["beta"])
-        output = next_merged_output_path(name, folder, mode or "beta", preset or "balanced", [path.name for path in chosen])
+        output = next_merged_output_path(name, dest_dir if dest_dir is not None else folder,
+                                         mode or "beta", preset or "balanced", [path.name for path in chosen])
+        output.parent.mkdir(parents=True, exist_ok=True)
         runtime = runtime_config_for_model(app_settings.load_settings(), "klein-base-9b")
         if runtime is None or runtime.musubi_python is None or not runtime.musubi_python.is_file():
             raise DatasetError("EMA Merge requires the trainer Python environment. Run the app setup first.")
@@ -892,6 +918,7 @@ class TrainQueue:
         if keep_order:
             command.append("--no_sort")
         self._note(f"EMA Merge: {name} ({mode or 'beta'} / {preset or 'balanced'}), {len(chosen)} checkpoints.")
+        self._note("EMA Merge sources: " + ", ".join(str(path) for path in chosen))
         run_command(
             command, cwd=runtime.musubi_dir, logger=self._note, stream_to_logger=True,
         )
@@ -900,12 +927,7 @@ class TrainQueue:
         self._note(f"EMA Merge saved {output}.")
         result = {"file": output.name}
         if dest_dir is not None:
-            target = dest_dir / output.name
-            if target.exists() or target.is_symlink():
-                raise DatasetError(f"EMA Merge saved {output}, but ComfyUI destination already exists: {target}")
-            shutil.copy2(output, target)
-            self._note(f"EMA Merge sent to Comfy: {target}")
-            result["comfy"] = str(target)
+            result["comfy"] = str(output)
         return result
 
     def output_folder(self, name: str) -> Path:
@@ -1137,6 +1159,7 @@ class TrainQueue:
         }
         if masked is not None:
             job["masked_loss"] = _flag(masked)
+        job["krea2_normalize_mask_loss"] = _flag(spec.get("krea2_normalize_mask_loss"))
         return job
 
     def _unused_name(self, name: str) -> str:
@@ -1475,6 +1498,7 @@ def _run_saved_job(job: dict[str, str], logger: Callable[[str], None], cancel: C
         "enable_fp8_dit": is_truthy(job.get("enable_fp8", "0")),
         "enable_gradient_checkpointing": is_truthy(job.get("enable_grad_ckpt", "1"), default=True),
         "enable_gradient_checkpointing_cpu_offload": is_truthy(job.get("enable_gc", "0")),
+        "krea2_normalize_mask_loss": is_truthy(job.get("krea2_normalize_mask_loss", "0")),
         "enable_training_logging": is_truthy(settings.get(app_settings.TRAIN_ENABLE_LOGGING_KEY), default=True),
         "training_log_backend": get_train_log_backend_setting(settings),
         "training_log_tracker_name": settings.get(app_settings.TRAIN_LOG_TRACKER_NAME_KEY, "").strip(),

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import io
 import sys
 import tempfile
 import threading
@@ -340,6 +341,126 @@ class DatasetApiTests(unittest.TestCase):
         with self.assertRaises(DatasetError):
             jobs.clear_masks("Ada")
         self.assertTrue((self.root / "Ada" / "0001-masklabel.png").exists())
+
+    def test_regenerate_mask_preview_is_undoable_without_writing(self) -> None:
+        import numpy as np
+
+        dataset = self.root / "Ada"
+        original = (dataset / "0001-masklabel.png").read_bytes()
+        app = App(self.root, self.archives)
+        server = TrainerServer(("127.0.0.1", 0), app)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_address[1]}/api/datasets/Ada/masks/0001.png/regenerate"
+        request = urllib.request.Request(url, data=json.dumps({"kind": "person", "floor": 0.1}).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+
+        class FakeSegmenter:
+            def classes(self, image):
+                result = np.zeros((image.height, image.width, 6), dtype=np.float32)
+                result[..., 0] = 1
+                result[:, :5, 0] = 0
+                return result
+
+        with patch("src.dataset_masks.open_segmenter", return_value=FakeSegmenter()):
+            with urllib.request.urlopen(request) as response:
+                self.assertEqual(response.headers.get_content_type(), "image/png")
+                with Image.open(io.BytesIO(response.read())) as mask:
+                    self.assertEqual((mask.size, mask.getpixel((0, 0)), mask.getpixel((9, 0))), ((10, 20), 255, 26))
+        self.assertEqual((dataset / "0001-masklabel.png").read_bytes(), original)
+        self.assertFalse((dataset / "masks" / "0001.png").exists())
+        app.jobs._begin("mask", "Ada", 1)
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request)
+        self.assertEqual(error.exception.code, 409)
+        error.exception.close()
+
+    def test_edit_mask_http_saves_grayscale_and_rejects_invalid_or_busy(self) -> None:
+        dataset = self.root / "Ada"
+        app = App(self.root, self.archives)
+        server = TrainerServer(("127.0.0.1", 0), app)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_address[1]}/api/datasets/Ada/masks/"
+
+        def png(size: tuple[int, int], value: int) -> bytes:
+            data = io.BytesIO()
+            Image.new("L", size, value).save(data, format="PNG")
+            return data.getvalue()
+
+        def put(filename: str, data: bytes) -> None:
+            request = urllib.request.Request(base + filename, data=data, method="PUT",
+                                             headers={"Content-Type": "image/png"})
+            with urllib.request.urlopen(request) as response:
+                self.assertEqual(json.load(response), {"ok": True})
+
+        put("0001.png", png((10, 20), 128))
+        target = dataset / "masks" / "0001.png"
+        with Image.open(target) as mask:
+            self.assertEqual((mask.mode, mask.size, mask.getpixel((0, 0))), ("L", (10, 20), 128))
+        self.assertFalse((dataset / "0001-masklabel.png").exists())
+        before = target.read_bytes()
+        for filename, data, code in (
+            ("0001.png", png((2, 2), 0), 400),
+            ("0001.png", b"not a png", 400),
+            ("%2E%2E%2F0001.png", png((10, 20), 0), 404),
+        ):
+            with self.subTest(filename=filename), self.assertRaises(urllib.error.HTTPError) as error:
+                put(filename, data)
+            self.assertEqual(error.exception.code, code)
+            error.exception.close()
+            self.assertEqual(target.read_bytes(), before)
+        app.jobs._begin("mask", "Ada", 1)
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            put("0001.png", png((10, 20), 0))
+        self.assertEqual(error.exception.code, 409)
+        error.exception.close()
+        self.assertEqual(target.read_bytes(), before)
+
+    def test_edit_mask_uses_upright_dimensions_and_keeps_black(self) -> None:
+        from src.web.datasets import save_edited_mask
+
+        image = self.root / "Ada" / "rotated.jpg"
+        exif = Image.Exif()
+        exif[274] = 6
+        Image.new("RGB", (4, 8)).save(image, exif=exif)
+        payload = io.BytesIO()
+        Image.new("L", (8, 4), 0).save(payload, format="PNG")
+        save_edited_mask(self.root, "Ada", image.name, payload.getvalue())
+        with Image.open(self.root / "Ada" / "masks" / "rotated.png") as mask:
+            self.assertEqual((mask.mode, mask.size, mask.getextrema()), ("L", (8, 4), (0, 0)))
+
+    def test_krea2_mask_validation_distinguishes_size_from_mode(self) -> None:
+        from src.krea2_masked_loss import mask_sources
+
+        dataset = self.root / "Ada"
+        image_dir = self.root / "validation-images"
+        image_dir.mkdir()
+        _rgb(image_dir / "one.png", (10, 20))
+        masks = image_dir / "masks"
+        masks.mkdir()
+        config = dataset / "validation.toml"
+        config.write_text(f'[[datasets]]\nimage_directory = "{image_dir.as_posix()}"\n')
+        target = masks / "one.png"
+        Image.new("L", (8, 16), 128).save(target)
+        with self.assertRaisesRegex(RuntimeError, r"has size \(8, 16\); expected image size \(10, 20\)"):
+            mask_sources(config)
+        Image.new("RGB", (10, 20)).save(target)
+        with self.assertRaisesRegex(RuntimeError, "has mode RGB; expected grayscale"):
+            mask_sources(config)
+        Image.new("L", (10, 20), 128).save(target)
+        self.assertEqual(mask_sources(config)[0][:2], (image_dir / "one.png", target))
+
+    def test_edit_mask_composites_transparency_over_black(self) -> None:
+        from src.web.datasets import save_edited_mask
+
+        payload = io.BytesIO()
+        Image.new("RGBA", (10, 20), (255, 255, 255, 128)).save(payload, format="PNG")
+        save_edited_mask(self.root, "Ada", "0001.png", payload.getvalue())
+        with Image.open(self.root / "Ada" / "masks" / "0001.png") as mask:
+            self.assertEqual((mask.mode, mask.getpixel((0, 0))), ("L", 128))
 
     def test_caption_and_mask_stop_can_close_when_idle_or_finished(self) -> None:
         jobs = ToolJobs(self.root)

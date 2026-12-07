@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import re
 import shutil
+import io
+import tempfile
 from difflib import SequenceMatcher
 from glob import escape as escape_glob
 from pathlib import Path
 from urllib.parse import quote
 
-from PIL import Image
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from ..dataset_masks import (
     MASK_DIR_NAME,
@@ -116,6 +118,42 @@ def mask_file(dataset: Path, stem: str) -> Path:
     if found is None:
         raise DatasetError("No mask for this picture.", 404)
     return found
+
+
+def save_edited_mask(root: Path, name: str, filename: str, data: bytes) -> None:
+    dataset = dataset_dir(root, name)
+    if not dataset.is_dir():
+        raise DatasetError("Dataset folder not found.", 404)
+    image = training_image_file(dataset, filename)
+    target = mask_path_for(dataset, image)
+    if not _contained(dataset, target):
+        raise DatasetError("Mask is outside the dataset.")
+    try:
+        with Image.open(image) as photo:
+            size = ImageOps.exif_transpose(photo).size
+        with Image.open(io.BytesIO(data)) as uploaded:
+            if uploaded.format != "PNG" or uploaded.size != size:
+                raise DatasetError(f"Mask must be a PNG matching the upright picture size {size[0]} x {size[1]}.")
+            uploaded.load()
+            rgba = uploaded.convert("RGBA")
+            black = Image.new("RGBA", size, (0, 0, 0, 255))
+            mask = Image.alpha_composite(black, rgba).convert("L")
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise DatasetError("Could not read the picture or mask.") from exc
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".png", delete=False) as file:
+            temporary = Path(file.name)
+            mask.save(file, format="PNG")
+        temporary.replace(target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    for extra in image.parent.iterdir():
+        if (extra.is_file() and extra.stem.casefold() == f"{image.stem}-masklabel".casefold()
+                and extra.suffix.lower() in IMAGE_EXTENSIONS | {".webp"} and _contained(dataset, extra)):
+            extra.unlink()
 
 
 def _caption_text(image: Path) -> str:

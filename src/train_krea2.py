@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Callable
 
 from .runtime_config import RuntimeConfig
+from .dataset_masks import masked_choice
+from .krea2_masked_loss import mask_sources
 from .train_utils import (
     build_config_file_command,
     clear_dataset_cache_directories,
@@ -70,6 +72,15 @@ def _network_settings(network_type: str, lora_module: str) -> tuple[str, bool]:
     selected = (network_type or "lora").strip().lower()
     use_lokr = selected == "lokr"
     return ("networks.lokr" if use_lokr else lora_module, use_lokr)
+
+
+def _validate_krea2_text_encoder(text_encoder_path: Path) -> None:
+    if "convrot" in text_encoder_path.name.casefold():
+        raise RuntimeError(
+            "Krea2 text caching and sampling do not support ConvRot text encoders in the "
+            "installed Musubi loader. Select the Qwen3-VL-4B bf16 text encoder in Settings. "
+            "A ConvRot RAW DiT can still be used for training."
+        )
 
 
 def _validate_krea2_sampling_options(
@@ -203,6 +214,7 @@ def run_steps_for_model(
     enable_cuda_allow_tf32: bool = False,
     enable_cuda_cudnn_benchmark: bool = False,
     enable_fp8_dit: bool = False,
+    enable_gradient_checkpointing: bool = True,
     enable_gradient_checkpointing_cpu_offload: bool = False,
     enable_training_logging: bool = False,
     training_log_backend: str = "tensorboard",
@@ -220,6 +232,8 @@ def run_steps_for_model(
     output_name_override: str | None = None,
     output_dir_override: Path | None = None,
     generate_training_args_only: bool = False,
+    masked_loss: bool | None = None,
+    krea2_normalize_mask_loss: bool = False,
     logger: Callable[[str], None] = print,
     cancel_requested: Callable[[], bool] | None = None,
 ) -> None:
@@ -249,11 +263,10 @@ def run_steps_for_model(
             "Run Step 1 (Prepare Dataset) first."
         )
 
-    if do_cache_latents or do_cache_text:
-        cleared_cache_dirs = clear_dataset_cache_directories(dataset_config, logger)
-        if cleared_cache_dirs > 0:
-            plural = "y" if cleared_cache_dirs == 1 else "ies"
-            logger(f"  cache reset: cleared {cleared_cache_dirs} cache director{plural}")
+    use_masks = masked_choice() is True if masked_loss is None else masked_loss
+    if use_masks:
+        sources = mask_sources(dataset_config)
+        logger(f"  experimental Krea2 masked loss: {len(sources)} images; masks will be aligned to cached latents.")
 
     # Resolve model paths
     dit_path = require_model_file(runtime_config.dit, "Krea2 RAW DiT")
@@ -272,6 +285,10 @@ def run_steps_for_model(
         raise RuntimeError("Krea2 guidance_scale must be greater than 0.")
     if turbo_lora_path is not None and turbo_lora_multiplier <= 0:
         raise RuntimeError("Krea2 turbo_lora_multiplier must be greater than 0.")
+    if enable_gradient_checkpointing_cpu_offload and not enable_gradient_checkpointing:
+        raise RuntimeError("Krea2 gradient checkpointing CPU offload requires gradient checkpointing.")
+    if do_cache_text or (do_train and sample_prompts_path is not None):
+        _validate_krea2_text_encoder(text_encoder_path)
     # Musubi only loads pre-quantized *_int8_convrot checkpoints when --convrot_int8 is set.
     convrot_int8 = "convrot" in dit_path.name.lower()
     logger(f"  precision: DiT {'ConvRot int8' if convrot_int8 else 'bf16'} (from model file name)")
@@ -287,6 +304,12 @@ def run_steps_for_model(
         convrot_int8=convrot_int8,
         blocks_to_swap=max(0, int(blocks_to_swap)),
     )
+
+    if do_cache_latents or do_cache_text:
+        cleared_cache_dirs = clear_dataset_cache_directories(dataset_config, logger)
+        if cleared_cache_dirs > 0:
+            plural = "y" if cleared_cache_dirs == 1 else "ies"
+            logger(f"  cache reset: cleared {cleared_cache_dirs} cache director{plural}")
 
     # Step 2: cache latents
     if do_cache_latents:
@@ -431,7 +454,7 @@ def run_steps_for_model(
         runtime_lines = [
             'mixed_precision = "bf16"',
             "sdpa = true",
-            "gradient_checkpointing = true",
+            f"gradient_checkpointing = {'true' if enable_gradient_checkpointing else 'false'}",
             f"gradient_checkpointing_cpu_offload = {'true' if enable_gradient_checkpointing_cpu_offload else 'false'}",
             "persistent_data_loader_workers = true",
             f"max_data_loader_n_workers = {resolved_workers}",
@@ -443,6 +466,9 @@ def run_steps_for_model(
             f"cuda_allow_tf32 = {'true' if (compile_enabled and enable_cuda_allow_tf32) else 'false'}",
             f"cuda_cudnn_benchmark = {'true' if (compile_enabled and enable_cuda_cudnn_benchmark) else 'false'}",
         ]
+        if use_masks:
+            runtime_lines.append("masked_loss = true")
+            runtime_lines.append(f"krea2_normalize_mask_loss = {'true' if krea2_normalize_mask_loss else 'false'}")
         checkpoint_lines = [
             f"save_every_n_steps = {save_every_n_steps}",
             "save_state = true",
@@ -513,7 +539,8 @@ def run_steps_for_model(
         if generate_training_args_only:
             logger("  training args generated (no training launched)")
         else:
-            launch_args = build_config_file_command(musubi_python, "krea2_train_network.py", train_config_path)
+            train_script = str(Path(__file__).with_name("krea2_masked_loss.py")) if use_masks else "krea2_train_network.py"
+            launch_args = build_config_file_command(musubi_python, train_script, train_config_path)
             logger(f"  command: {format_command_for_log(launch_args)}")
             try:
                 run_command(
@@ -530,7 +557,7 @@ def run_steps_for_model(
             except Exception as exc:
                 raise RuntimeError(
                     f"Training launch failed for Krea2 ({model_name}).\n"
-                    "Verify Settings > Krea2 > RAW DiT, VAE, and Text Encoder paths.\n"
+                    "Check the details below for model-path, dataset, or cache errors.\n"
                     f"Details: {exc}"
                 ) from exc
 
@@ -587,8 +614,11 @@ def run_job(
     turbo_lora_multiplier: float = 1.0,
     generate_training_args_only: bool = False,
     save_every_n_steps: int = DEFAULT_SAVE_EVERY_N_STEPS,
+    enable_gradient_checkpointing: bool = True,
     cancel_requested: Callable[[], bool] | None = None,
     on_error: Callable[[str], None] | None = None,
+    masked_loss: bool | None = None,
+    krea2_normalize_mask_loss: bool = False,
 ) -> int:
     if not dataset_name.strip():
         message = "No dataset selected for job."
@@ -679,6 +709,8 @@ def run_job(
             blocks_to_swap=max(0, int(blocks_to_swap)),
             timestep_sampling=timestep_sampling,
             weighting_scheme=weighting_scheme,
+            masked_loss=masked_loss,
+            krea2_normalize_mask_loss=krea2_normalize_mask_loss,
             discrete_flow_shift=discrete_flow_shift,
             sample_prompts_path=sample_prompts_path,
             sample_every_n_epochs=sample_every_n_epochs,
@@ -694,6 +726,7 @@ def run_job(
             enable_cuda_allow_tf32=enable_cuda_allow_tf32,
             enable_cuda_cudnn_benchmark=enable_cuda_cudnn_benchmark,
             enable_fp8_dit=enable_fp8_dit,
+            enable_gradient_checkpointing=enable_gradient_checkpointing,
             enable_gradient_checkpointing_cpu_offload=enable_gradient_checkpointing_cpu_offload,
             enable_training_logging=enable_training_logging,
             training_log_backend=training_log_backend,

@@ -1,6 +1,6 @@
 # Musubi-Trainer
 
-Musubi-Trainer is a launcher for dataset management and queued LoRA jobs using Musubi-Tuner / sd-scripts.
+Musubi-Trainer is a browser-based launcher for dataset management and queued LoRA jobs using Musubi-Tuner / sd-scripts.
 Those trainer checkouts are not vendored in this repository; link existing folders in Settings or explicitly choose Auto-Download to install them into `Trainers/`.
 
 The app is now job-first:
@@ -11,15 +11,15 @@ The app is now job-first:
 
 ## Current Support
 
-- Model families: Klein (FLUX.2), Krea2, MiniMax H3, LTX, Wan, Z-Image, Qwen
+- Model families: SDXL / Pony / Illustrious, FLUX.2 / Klein, Krea2, MiniMax H3, LTX, Wan, Z-Image, Qwen, MOSS-Image
 - Tested in this launcher: Klein and LTX
-- Platform focus: Windows
+- Setup scripts are provided for Windows and Linux.
 
 ## Current Stage Note
 
 - Multi-family support is now available.
 - Ongoing validation and quality-of-life updates continue across families.
-- Datasets should be prepared first (images). The web app creates empty `.txt` files for missing captions.
+- Datasets can contain images, audio, or video. Prepare the media and captions needed for the chosen trainer.
 
 ## Highlights
 
@@ -67,7 +67,7 @@ server errors include their traceback. Routine polling requests are not logged.
    Image/video previews, audio playback, captions, masks and Edit remain available while selecting. Selected cards
    use blue fill/frame, with Select all/none, a selected count, and Delete selected below the grid.
    Delete selected asks once before removing the chosen files, captions, masks and saved originals;
-   unselected clips are kept. Failed deletions are reported by filename and remain selected for retry.
+   unselected items are kept. Failed deletions are reported by filename and remain selected for retry.
    Transcription and Auto-split retry on CPU if Whisper's CUDA libraries cannot load;
    the terminal logs a warning, and processing is slower.
    Fix audio checks for music/noise, separates music when detected, denoises as needed, then normalizes
@@ -109,8 +109,29 @@ server errors include their traceback. Routine polling requests are not logged.
    Edit text previews show the revised caption once, with inserted or replaced words in bold white.
    Duplicates uses compact grouped thumbnails: Keep images cannot be selected, while copies start
    selected for moving outside training. Click or drag to adjust copies; Select all/none is below the list.
-   Right-click an image to create or clear its mask. The Masks tool can generate masks for the
+   Right-click an image to create, edit, or clear its mask. The Masks tool can generate masks for the
    dataset or clear all masks after confirmation. Single-image generation replaces its existing mask.
+   **Edit masks** opens a workspace with Brush, Eraser and Blur tools, plus size, softness, strength, zoom, overlay,
+   mask-only view, and undo. Hold Ctrl while drawing to erase, or Shift to blur the mask;
+   Shift takes precedence if both are held. The toolbar highlights the temporary tool and returns
+   to your selection when the keys are released. Use `[` and `]` to adjust brush size; the outline
+   under the pointer previews its size when not drawing. Use Ctrl+Z to undo and `1`, `2`, `3`
+   to switch between overlay, mask and picture views. Click the brush or eraser color square,
+   then click the picture to sample that color from the underlying mask, even in overlay or picture
+   view. The corresponding tool is selected after sampling; press Esc to cancel. Brush color can also be set
+   directly from 0 (black) to 255 (white). The eraser has an independent color from 0% (black)
+   to 100% (white), including when held temporarily with Ctrl; for example, 10% paints a
+   background weight of approximately 10%. Strength controls how strongly either color is applied.
+   **Expand & feather mask** grows and feathers the entire mask without reducing existing weights;
+   its radius is in original-image pixels. Undo reverses the effect. Regenerate creates a new working mask for the current picture using the
+   current Masks settings; it can be undone and does not replace the saved mask until Save.
+   Pictures without masks start white; navigating saves edits. Save closes the editor when it was
+   opened for a single picture (or the dataset contains only one picture), while
+   closing with unsaved edits asks before discarding them. Edited masks are grayscale PNGs at
+   the upright picture's full resolution; white trains fully, black contributes no loss, and gray
+   gives partial weight. Stop mask generation before saving edits.
+   Krea2 requires masks to match source-image dimensions exactly. A size mismatch does not mean
+   your edits are lost: back up and align the existing mask to its source rather than regenerating it.
    Generated masks appear automatically: only the selected image for single-image generation,
    or all available masks during batch generation.
    The mask visibility toggle sits beside Masks and matches the toolbar button height.
@@ -145,6 +166,10 @@ INT8 file size. The first caption includes model loading; subsequent captions re
 The backend logs load/preprocessing/generation times and device placement, including warnings
 when a downloaded checkpoint is automatically placed partly on CPU/disk. CPU image preprocessing
 is normal and does not imply the language model runs on CPU.
+
+Florence-2 large uses the official Transformers-converted `florence-community/Florence-2-large`
+checkpoint. The first use downloads it to `Models/Florence-2-large-native` (or the Hugging Face
+cache if selected). The older `Models/Florence-2-large` files are left untouched.
 
 Settings → Models shows **Ready** beside a family, even when collapsed, if at least one of its
 models has every required component configured and found on disk. Hover over Ready to see which
@@ -198,6 +223,56 @@ These settings follow the installed trainer guides:
   profile examples, not model quality guarantees. Wan 2.2 expert selection and training timestep
   ranges require additional care; the Wan 2.1 example is not an expert-specific recommendation.
 - Prodigy profiles use learning rate `1`, not the AdamW8bit rates above.
+- **Krea2 — Fast Likeness ConvRot** is a 32 GB-oriented starting point for a RAW ConvRot DiT:
+  768px, rank/alpha 32, AdamW8bit at `1e-4`, 4,000 steps, and checkpoints every 500 steps.
+  Compare checkpoints: the appropriate number of steps depends on dataset size and repeats.
+  Select both datasets in one job,
+  leave the main dataset at 1 repeat, and set the smaller dataset to 4 repeats individually.
+  Their effective contributions are approximately image count × repeats (so 4 repeats
+  balances a dataset with one quarter as many images), not four unique images.
+  ConvRot is detected from the DiT filename; FP8 must remain off. Use the bf16 Qwen3-VL-4B
+  text encoder for caching and sampling: the inspected Musubi Krea2 loader does not support
+  ConvRot text encoders, although the application's Qwen3-VL captioner can dequantize them.
+  Automatic Krea2 discovery excludes their usual filenames, and manually
+  selected filenames containing `convrot` produce an explicit error before caching.
+  The preset disables gradient checkpointing, activation CPU offload, and block swapping for
+  speed; this combination has not been validated on every 32 GB GPU. If you run out of VRAM,
+  enable gradient checkpointing first, then reduce resolution or add block swapping. Compile
+  is off to avoid startup overhead; benchmark it on your GPU for longer runs.
+- **Experimental Krea2 masked loss** is available through **Use mask** in the browser's
+  Create/Edit Job Training section. New Krea2 jobs default to Use mask and Normalize mask
+  loss enabled; existing jobs retain their saved choices. Both options can be turned off
+  for comparisons. Generate masks for every image in both datasets before saving a masked
+  job. Dataset repeats apply to masks automatically.
+  Masks must be grayscale PNGs at `masks/<image-stem>.png`, matching image dimensions.
+  Normalize EXIF-rotated source images and regenerate their masks first.
+  The compatibility launcher uses the installed trainer's exact bucket resize/center crop,
+  area-downsamples masks to the VAE latent grid, and weights spatial MSE: white = 1,
+  black = 0, gray = partial weight (including any background floor already in the PNG).
+  **Normalize mask loss** is a Krea2-only toggle, on by default for new jobs, available when Use mask
+  is enabled. Off: loss is averaged over the full grid, so smaller foregrounds reduce loss
+  magnitude. On: weights are normalized to mean 1 separately for each image, preserving
+  training strength regardless of foreground area (including grayscale/background-floor
+  weights). All-black masks still contribute zero loss. The choice is saved per job and
+  logged at training startup; duplicate a job with a new output name to compare both modes.
+  Existing jobs without this setting keep normalization off.
+  Hover or focus the Use mask and Normalize mask loss labels for explanations; only
+  coverage and missing-mask warnings remain visible in the form. The toggles and mask
+  coverage share one row, wrapping when space is limited.
+  Black pixels do not contribute directly to loss,
+  but the full image still provides model context. This is not masked attention or inpainting.
+  The tracked compatibility launcher leaves the installed Musubi sources untouched and
+  refreshes embedded masks on every masked training launch, including resume. Missing,
+  invalid, stale, or bucket-incompatible caches fail explicitly: re-cache latents after
+  changing source images or resolution. Cache lookup follows the installed trainer's
+  Krea2 architecture identifier (`kr2`), not the display name. Plain image-directory
+  datasets only are supported.
+  Browser-created masked jobs retain their choice when launched from the desktop queue.
+  CPU mask/cache/loss tests cover this implementation; GPU training and output quality
+  are not yet verified. For a first test, duplicate your job with a new output name,
+  use a small fully masked dataset, run 20 steps/save every 10, and check logs for
+  `Prepared ... aligned Krea2 loss masks` and finite training loss before a full run.
+  Trainer updates that change the batch API require updating this compatibility launcher.
 - The inspected Musubi checkout does not contain `ltx2_train_network.py` or its LTX guide.
   Existing LTX profiles are retained, not newly certified; use a compatible LTX trainer checkout.
 - Create Job and Edit Job initially expand all sections only when the complete form fits the viewport.
@@ -207,7 +282,7 @@ These settings follow the installed trainer guides:
 
 Expected workspace layout under this repo:
 
-- Datasets/<DatasetName>/... source images and captions
+- Datasets/<DatasetName>/... source images, audio or video, and captions
 - Jobs/_order.json queue order metadata
 - Jobs/<JobName>/settings.json persisted job settings
 - Jobs/<JobName>/dataset.toml generated per-job dataset config
@@ -220,6 +295,8 @@ Expected workspace layout under this repo:
 
 - Python 3.11 required on Windows (`Setup.bat`); Python 3.12 on Linux (`Setup.sh`)
 - Unified dependencies from `requirements.txt` (Trainer + Tuner helpers)
+- An NVIDIA driver compatible with the selected PyTorch CUDA profile for GPU training.
+- `ffmpeg` and `ffprobe` on `PATH` for audio/video tools.
 - Kohya trainer checkouts under `Trainers/` (installed only when you choose Auto-Download):
   - `Trainers/musubi-main` → [kohya-ss/musubi-tuner](https://github.com/kohya-ss/musubi-tuner)
   - `Trainers/sd-scripts` → [kohya-ss/sd-scripts](https://github.com/kohya-ss/sd-scripts)
@@ -235,7 +312,7 @@ Setup.bat
 On Linux:
 
 ```bash
-./Setup.sh
+bash Setup.sh
 ```
 
 `Setup.bat` attempts to auto-download a matching SageAttention wheel from:
@@ -248,6 +325,22 @@ and run Setup with `--sage-wheel` pointing to the downloaded file.
 `triton-windows` dependency, and tries to install the standard `sageattention`
 pip package automatically. If that optional install fails, Setup continues and
 you can rerun it with `--sage-wheel` pointing to a compatible local wheel.
+
+Run scripts with `bash` from the extracted repository: no executable permission or
+`chmod` is required. For example, use `bash Setup.sh --cuda cu128` to select a
+different PyTorch profile; `bash Setup.sh --help` lists the options. Rerunning
+setup updates the shared environment, including missing dependencies.
+
+On supported Linux architectures, setup installs CUDA 12 cuBLAS for Faster
+Whisper alongside the selected PyTorch CUDA profile. CTranslate2 also requires
+cuDNN 9 built for CUDA 12. Setup checks whether cuBLAS and cuDNN can load, but
+loading alone does not guarantee their compatibility with a particular driver
+or GPU. If transcription falls back to CPU, check the terminal warning and
+the [Faster Whisper GPU requirements](https://github.com/SYSTRAN/faster-whisper#gpu).
+Do not install CUDA 12 and CUDA 13 cuDNN wheels into the same environment
+without checking for file conflicts with PyTorch. On Windows, the NVIDIA
+libraries for Faster Whisper must be installed separately on `PATH` as
+described in those upstream instructions.
 
 Launch opens a page on this computer, at `http://127.0.0.1:8780/`. No Tk runtime is required.
 
@@ -263,16 +356,30 @@ Launch.bat
 On Linux:
 
 ```bash
-./Launch.sh
+bash Launch.sh
 ```
 
-`Launch.bat` prefers `venv\Scripts\pythonw.exe` then `venv\Scripts\python.exe`.
+`Launch.bat` activates the shared virtual environment and starts the web server with `python`.
 
 `Launch.sh` runs the app with `venv/bin/python` and reports if the shared venv has not been created yet.
 
+### Legacy desktop app
+
+The browser UI is the primary interface. The older Tk desktop interface remains available:
+run `bash Launch-Desktop.sh` on Linux, or `venv\Scripts\python.exe -m src.app` on Windows
+from the repository root. The desktop app needs a working Tk installation and does not
+necessarily include newer web features.
+
+The desktop code is not confined to one file: `src/app.py` contains much of its UI and
+workflow, with additional windows under `src/ui/windows/`. The web UI and server live
+under `src/web/`. Both interfaces also use shared settings, training launchers, and
+other modules under `src/`, as well as the same workspace files. Removing the desktop
+therefore requires checking these shared dependencies; removing all of `src/` or assuming
+that every module imported by the desktop is desktop-only would break the web app.
+
 ## First-Time Setup
 
-1. Run `Setup.bat` / `Setup.sh`, then `Launch.bat` / `Launch.sh`.
+1. Run `Setup.bat` then `Launch.bat` on Windows, or `bash Setup.sh` then `bash Launch.sh` on Linux.
 2. Missing trainers are reported without downloading anything. Open Settings → General to Browse to existing trainer folders and Save, or choose Auto-Download to clone into `Trainers/musubi-main` and `Trainers/sd-scripts`.
 3. Open Settings → Models and download or point at the model files you need (for example Klein Model / VAE / Text Encoder).
 4. Save Settings.
@@ -340,18 +447,30 @@ If one job fails, the queue continues with the next runnable job.
 
 ## LoRA merge
 
-Select one or more jobs in the queue and choose **EMA Merge Selected**. Jobs need at least two step checkpoints in their output folder. Choose the merge mode and preset, and optionally send the result to the configured ComfyUI LoRA folder. Merged files are written alongside the checkpoints.
+Select one or more jobs in the queue and choose **EMA Merge Selected**. Jobs need at least two step checkpoints in their output or configured ComfyUI job folder. Choose the merge mode and preset. Merged files are written to the job's local output folder unless **Send to Comfy** is checked, which writes directly to the configured ComfyUI LoRA folder without keeping a local merged copy. Existing merge filenames receive a numbered suffix.
+EMA also finds moved checkpoints in the configured ComfyUI `loras/training/<job name>/`
+folder, including in the single-job checkpoint picker. Local files take precedence for
+duplicate filenames; checkpoints from both folders are combined in step order. Finished
+LoRAs and earlier merges are excluded from automatic selection. Source files remain untouched.
+**Send to Comfy** starts checked when any selected source checkpoint comes from ComfyUI.
+In the checkpoint picker this default follows selection until you manually change the toggle.
 
 **Send to Comfy** on the queue toolbar sends all `.safetensors` LoRA files from selected jobs'
 output folders, including checkpoints and earlier merges. Choose **Copy** to retain originals or
 **Move** to remove them from job output (which also removes them from subsequent EMA/resume use).
 Both this tool and EMA's Send to Comfy option use `loras/training/<job name>/` under the configured ComfyUI
-models folder. Existing destination files are not overwritten; running jobs cannot be transferred.
+models folder. Existing destination files are skipped without overwriting them or deleting their
+local sources, including during Move; other files still transfer. The notification reports skipped
+counts and the activity log lists filenames. Running jobs cannot be transferred.
 
 **Reset Jobs** (before Delete jobs) confirms before clearing selected jobs' LoRAs, checkpoints,
 caches, logs, and progress for a fresh run, keeping their settings and source datasets.
 The right-click **Reset Job (Fresh Start)** action uses the same confirmation and reset.
 Copies already sent to ComfyUI are untouched. Held jobs remain paused; running jobs must be stopped first.
+
+Right-click a job and choose **Duplicate Job** to create a fresh queued copy beside it,
+including its settings and datasets but not its output, caches, or training progress.
+The source can remain running; the copy becomes eligible to run while the queue is active.
 
 Datasets, job rows, and EMA checkpoints share click-and-drag selection: click to toggle,
 or hold and sweep across items to select/deselect several. Selected items use blue highlights.
@@ -359,6 +478,7 @@ Dataset thumbnails do not start native image dragging. Job controls and reorder 
 Multi-selection UI convention: use whole-item toggle selection with click-and-drag painting,
 not selection checkboxes. Highlight with a lighter blue fill and frame, without a left accent bar.
 In selection dialogs (including Restore and EMA), place Select all/none below the items.
+Restore datasets and Restore jobs open with no items selected; select the items to restore.
 Keep keyboard activation and clearly distinguish selection from enable/disable controls.
 
 Create/Edit Job groups controls by purpose: Training, Data & batching, Sampling & loss,
@@ -368,6 +488,8 @@ headings. Krea2 training preview controls are hidden for now; existing job and p
 settings are preserved and may still affect training. Neutral section headers
 reserve blue for selected controls and primary actions. A compact estimate shares the footer
 with Cancel/Save; hover over it for detailed statistics.
+Integer inputs have up/down steppers, including per-dataset repeats. Dataset remove buttons
+align with the repeats inputs.
 Hover over underlined setting names in Create/Edit Job and Settings for short explanations;
 keyboard users can focus the underlined name to show the same help. Training output is always
 shown in full in the web app log.
@@ -396,17 +518,28 @@ Right-click opens the app's context menu where one is available; otherwise the b
 
 ## CLI Mode (Optional)
 
-You can still run from CLI for direct execution:
+To run the browser server without the launch script:
 
 ```bat
-python -m src.web
+venv\Scripts\python.exe -m src.web --open
 ```
 
-Optional flags:
+On Linux, use `venv/bin/python -m src.web --open`. The web server accepts `--port`
+and `--open`; see `python -m src.web --help` for all options.
+
+The legacy desktop entry point also supports direct training of named datasets:
+
+```bash
+venv/bin/python -m src.app DATASET_NAME
+```
+
+On Windows, use `venv\Scripts\python.exe` instead. This legacy CLI uses the
+FLUX.2 training path and existing settings, not the web job queue. Optional step flags are:
 
 - --prep-dataset
 - --cache-latents
 - --cache-text
 - --train
 
-If no step flags are supplied, all steps are enabled.
+If names are supplied without step flags, all steps are enabled. Without names,
+`src.app` launches the legacy desktop UI.

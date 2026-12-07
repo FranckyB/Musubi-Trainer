@@ -12,6 +12,8 @@ ai-edge-litert>=1.0.1
 openai-whisper
 audio-separator==0.30.2
 faster-whisper
+# CTranslate2 needs CUDA 12 cuBLAS even when PyTorch uses CUDA 13.
+nvidia-cublas-cu12>=12,<13; sys_platform == "linux" and (platform_machine == "x86_64" or platform_machine == "aarch64")
 numpy>=1.26.0
 
 # Musubi-Tuner / sd-scripts core (keep in sync with upstream pyproject / requirements)

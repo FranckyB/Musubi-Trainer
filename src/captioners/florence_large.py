@@ -6,8 +6,8 @@ from typing import Any
 
 from .common import empty_cuda_cache, model_ref, torch_device, with_trigger
 
-MODEL_ID = "microsoft/Florence-2-large"
-FOLDER_NAME = "Florence-2-large"
+MODEL_ID = "florence-community/Florence-2-large"
+FOLDER_NAME = "Florence-2-large-native"
 TASKS = {
     "Caption": "<CAPTION>",
     "Detailed caption": "<DETAILED_CAPTION>",
@@ -21,13 +21,11 @@ def _load(ref: str) -> tuple[Any, Any, str, Any]:
     if _loaded["model"] is not None and _loaded["ref"] == ref:
         return _loaded["model"], _loaded["processor"], _loaded["device"], _loaded["dtype"]
 
-    from transformers import AutoModelForCausalLM, AutoProcessor
+    from transformers import AutoProcessor, Florence2ForConditionalGeneration
 
     device, dtype = torch_device()
-    model = AutoModelForCausalLM.from_pretrained(
-        ref, torch_dtype=dtype, trust_remote_code=True, attn_implementation="eager"
-    ).to(device).eval()
-    processor = AutoProcessor.from_pretrained(ref, trust_remote_code=True)
+    model = Florence2ForConditionalGeneration.from_pretrained(ref, dtype=dtype).to(device).eval()
+    processor = AutoProcessor.from_pretrained(ref)
     _loaded.update(ref=ref, model=model, processor=processor, device=device, dtype=dtype)
     return model, processor, device, dtype
 

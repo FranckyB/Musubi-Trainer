@@ -6,7 +6,7 @@ cd "$SCRIPT_DIR"
 
 PY="venv/bin/python"
 if [[ ! -x "$PY" ]]; then
-    echo "Missing venv/bin/python. Run ./Setup.sh first." >&2
+    echo "Missing venv/bin/python. Run bash Setup.sh first." >&2
     exit 1
 fi
 
