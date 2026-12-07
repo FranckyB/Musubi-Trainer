@@ -2224,6 +2224,7 @@ function openModal(html, kind) {
   if ($("modal-card")._settingHelpCleanup) $("modal-card")._settingHelpCleanup();
   $("modal-card").innerHTML = html;
   $("modal").hidden = false;
+  $("modal-card").scrollTop = 0;
   if (kind === "job" || kind === "settings") attachSettingHelp($("modal-card"));
 }
 function closeModal() {
@@ -2255,6 +2256,7 @@ function closeModal() {
   $("modal-card").classList.remove("compact", "sheet", "bench", "job", "settings", "ema", "restore", "face-crop", "mask-editor");
   $("modal-card").removeAttribute("aria-labelledby");
   $("modal-card").innerHTML = "";
+  $("modal-card").scrollTop = 0;
 }
 
 function renderSettings() {
@@ -4568,12 +4570,16 @@ async function openDuplicates() {
   }
 }
 $("open-dupes").onclick = openDuplicates;
-function openFaceCrop() {
+function openFaceCrop(shot = null) {
   const d = datasetByName(editorName);
   if (!d || !isImageDataset(d)) return;
+  const target = shot && typeof shot.file === "string" ? shot : null;
   const megapixels = ["0.25", "0.37", "0.5", "0.75", "1.0", "1.5", "2.0", "2.4", "3.0", "4.2"];
+  const scope = target
+    ? `Looks at ${esc(target.file)}, writes the new file beside it, and leaves the original where it is.`
+    : "Looks at each picture, writes the new file beside it, and leaves the original where it is.";
   openModal(`<h2 id="crop-title">Face crop</h2>
-    <p class="note">Looks at each picture, writes the new file beside it, and leaves the original where it is.</p>
+    <p class="note">${scope}</p>
     <fieldset class="crop-modes">
       <legend>What to do</legend>
       <label class="choice"><input type="radio" name="crop-mode" value="resize_face" checked> Resize + face close-ups — recommended for people</label>
@@ -4610,7 +4616,7 @@ function openFaceCrop() {
         <span class="field-help">Pixels in the photo. A smaller face is skipped. 0 keeps every face.</span></label>
       <details>
         <summary>Anime / furry / drawn characters</summary>
-        <p class="choice-hint">People’s faces use InsightFace. Anime, furry, and drawn characters use the same YOLO face model Fizgig uses. Nothing else is invented.</p>
+        <p class="choice-hint">People’s faces use InsightFace. Anime, furry, and drawn characters use the same YOLO face model Fizgig uses. The first run downloads a missing face finder. Nothing else is invented.</p>
         <label class="field">Face finder<select id="crop-detector">
           <option value="insightface" selected>People (InsightFace)</option>
           <option value="yolo">Anime / furry / drawn (YOLO)</option>
@@ -4650,6 +4656,7 @@ function openFaceCrop() {
       detector: $("crop-detector").value,
       yolo_model: $("crop-yolo").value.trim(),
     };
+    if (target) body.file = target.file;
     $("crop-run").disabled = true;
     try {
       const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/crops`, { method: "POST", body });
@@ -4662,7 +4669,7 @@ function openFaceCrop() {
     }
   };
 }
-$("open-crop").onclick = openFaceCrop;
+$("open-crop").onclick = () => openFaceCrop();
 function openMasks(shot = null) {
   const d = datasetByName(editorName);
   if (!d) return;
@@ -5197,12 +5204,13 @@ function showClipMenu(event, shot) {
 function showImageMenu(event, shot) {
   const menu = $("clip-menu");
   if (!menu || !shot) return;
-  menu.innerHTML = `<button type="button" data-menu="edit">Edit mask</button><button type="button" data-menu="clear" ${shot.has_mask ? "" : "disabled"}>Clear mask</button><button type="button" data-menu="create">Create mask</button>`;
+  menu.innerHTML = `<button type="button" data-menu="crop">Face crop</button><hr><button type="button" data-menu="edit">Edit mask</button><button type="button" data-menu="clear" ${shot.has_mask ? "" : "disabled"}>Clear mask</button><button type="button" data-menu="create">Create mask</button>`;
   placeMenu(menu, event);
   menu.onclick = async (click) => {
     const picked = click.target.closest("[data-menu]");
     if (!picked || picked.disabled) return;
     hideClipMenu();
+    if (picked.dataset.menu === "crop") { openFaceCrop(shot); return; }
     if (picked.dataset.menu === "edit") { openMaskEditor(shot); return; }
     if (picked.dataset.menu === "create") { openMasks(shot); return; }
     const d = datasetByName(editorName);

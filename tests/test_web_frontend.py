@@ -307,6 +307,52 @@ const runAudio = async (task, stems) => {submitted = audioBody(task, stems);};
         self.assertIn("border-radius: 0", html[html.index("input[type=\"checkbox\"]"):html.index("input[type=\"checkbox\"]:focus-visible")])
         self.assertNotIn("open-crop", html[html.index("id=\"open-captions\""):html.index("id=\"open-masks\"")])
 
+    def test_image_menu_opens_face_crop_for_that_picture(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        menu = html[html.index("function showImageMenu("):html.index('$("grid").addEventListener("dblclick"')]
+        self.assertIn('const menu = $("clip-menu");', menu)
+        self.assertRegex(
+            menu,
+            r'data-menu="crop">Face crop</button><hr><button type="button" data-menu="edit">Edit mask',
+        )
+        self.assertIn('if (picked.dataset.menu === "crop") { openFaceCrop(shot); return; }', menu)
+        opener = html[html.index("function openFaceCrop("):html.index('$("open-crop").onclick')]
+        self.assertIn('const target = shot && typeof shot.file === "string" ? shot : null;', opener)
+        self.assertIn("Looks at ${esc(target.file)}", opener)
+        self.assertIn("Looks at each picture", opener)
+        self.assertIn("if (target) body.file = target.file;", opener)
+        self.assertIn(', "sheet")', opener)
+        self.assertIn('$("open-crop").onclick = () => openFaceCrop();', html)
+        self.assertRegex(
+            html,
+            r'id="open-dupes"[^>]*>Duplicates</button>\s*<button class="tool-btn" id="open-crop"[^>]*>Face crop</button>',
+        )
+        self.assertIn(".clip-menu { position: fixed; z-index: 9; min-width: 196px; background: #2b3038;", html)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify dialog scroll")
+    def test_opening_a_dialog_starts_at_the_top(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        opener = html[html.index("function openModal("):html.index("function closeModal(")]
+        checks = """
+const assert = require("node:assert/strict");
+const card = {
+  classList: { add() {}, remove() {} },
+  removeAttribute() {},
+  innerHTML: "",
+  scrollTop: 278,
+};
+const modal = { hidden: true };
+const $ = (id) => id === "modal-card" ? card : id === "modal" ? modal : null;
+function closeNest() {}
+function attachSettingHelp() {}
+""" + opener + """
+openModal("<h2>Face crop</h2>", "sheet");
+assert.equal(card.scrollTop, 0);
+assert.equal(modal.hidden, false);
+"""
+        result = subprocess.run(["node"], input=checks, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify automatic mask display")
     def test_generated_masks_show_single_target_or_entire_batch(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()

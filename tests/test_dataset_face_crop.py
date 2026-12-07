@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 import shutil
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
@@ -16,18 +19,21 @@ if str(REPO) not in sys.path:
 from PIL import Image
 
 from src.dataset_face_crop import (
+    INSIGHTFACE_FILES,
     CropOptions,
     FaceBox,
     choose_ratio,
     detail_centre,
+    ensure_insightface_models,
     exact_size,
     frame_box,
+    insightface_model_dir,
     run_crops,
     source_images,
     subject_box,
     target_area,
 )
-from src.web.datasets import create_dataset
+from src.web.datasets import DatasetError, create_dataset
 from src.web.server import ToolJobs
 
 
@@ -200,6 +206,29 @@ class RunTests(unittest.TestCase):
         self.assertTrue((self.folder / "again__resized.png").is_file())
         self.assertIn("Originals kept", status["message"])
 
+    def test_one_file_leaves_the_other_pictures_alone(self) -> None:
+        self._save("one.jpg", (1800, 1200))
+        other = self._save("two.jpg", (1800, 1200))
+        before = other.read_bytes()
+        jobs = ToolJobs(self.root)
+        jobs.start_crops("People", {"mode": "resize", "megapixels": "0.25", "file": "one.jpg"})
+        status = _wait(jobs)
+        self.assertEqual(status["state"], "done", status)
+        self.assertEqual(status["total"], 1)
+        self.assertTrue((self.folder / "one__resized.png").is_file())
+        self.assertFalse((self.folder / "two__resized.png").exists())
+        self.assertEqual(other.read_bytes(), before)
+        self.assertEqual(len(status["results"]), 1)
+        self.assertTrue(str(status["results"][0]["file"]).startswith("one.jpg"))
+
+    def test_a_crop_file_is_refused(self) -> None:
+        self._save("shot.png", (900, 900))
+        shutil.copyfile(self.folder / "shot.png", self.folder / "shot__resized.png")
+        jobs = ToolJobs(self.root)
+        with self.assertRaises(DatasetError) as caught:
+            jobs.start_crops("People", {"mode": "resize", "megapixels": "0.25", "file": "shot__resized.png"})
+        self.assertIn("already a crop", str(caught.exception))
+
     def test_outputs_are_not_cropped_again(self) -> None:
         self._save("shot.png", (900, 900))
         shutil.copyfile(self.folder / "shot.png", self.folder / "shot__face_1x1.png")
@@ -210,6 +239,95 @@ class RunTests(unittest.TestCase):
         report = run_crops(self.folder, CropOptions(mode="face", ratio="1x1", padding=0, min_face=0), detect=detect)
         self.assertEqual(report.crops, 1)
         self.assertEqual(sorted(path.name for path in self.folder.iterdir()), ["shot.png", "shot__face_1x1.png"])
+
+
+class MissingFaceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.dataset = create_dataset(self.root, "People")
+        self.folder = self.root / "People"
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_resize_and_face_writes_nothing_when_no_face_is_found(self) -> None:
+        source = self.folder / "plain.jpg"
+        from PIL import Image
+        Image.new("RGB", (1800, 1200), (40, 80, 120)).save(source)
+        before = source.read_bytes()
+        report = run_crops(
+            self.folder,
+            CropOptions(mode="resize_face", megapixels=0.25),
+            detect=lambda _image: [],
+        )
+        self.assertEqual(report.no_face, 1)
+        self.assertEqual(report.crops, 0)
+        self.assertEqual(report.resized, 0)
+        self.assertEqual(source.read_bytes(), before)
+        self.assertEqual(list(self.folder.iterdir()), [source])
+
+
+class FaceModelDownloadTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name) / "insightface"
+        self._old = os.environ.get("INSIGHTFACE_HOME")
+        os.environ["INSIGHTFACE_HOME"] = str(self.home)
+
+    def tearDown(self) -> None:
+        if self._old is None:
+            os.environ.pop("INSIGHTFACE_HOME", None)
+        else:
+            os.environ["INSIGHTFACE_HOME"] = self._old
+        self.tmp.cleanup()
+
+    def test_missing_face_finder_is_downloaded_and_checked(self) -> None:
+        payload = b"face-finder"
+        digest = hashlib.sha256(payload).hexdigest()
+        files = {"det_10g.onnx": digest, "genderage.onnx": digest}
+        notes: list[str] = []
+
+        def fake_download(**kwargs):
+            path = Path(self.tmp.name) / kwargs["filename"].replace("/", "_")
+            path.write_bytes(payload)
+            return str(path)
+
+        with patch.dict(INSIGHTFACE_FILES, files, clear=True), patch(
+            "huggingface_hub.hf_hub_download", side_effect=fake_download
+        ) as download:
+            folder = ensure_insightface_models(log=notes.append)
+            self.assertEqual(download.call_count, 2)
+            folder = ensure_insightface_models(log=notes.append)
+            self.assertEqual(download.call_count, 2)
+        self.assertEqual(folder, insightface_model_dir())
+        self.assertEqual((folder / "det_10g.onnx").read_bytes(), payload)
+        self.assertEqual((folder / "genderage.onnx").read_bytes(), payload)
+        self.assertTrue(any("det_10g.onnx" in line for line in notes))
+
+    def test_a_bad_download_is_not_kept(self) -> None:
+        def fake_download(**kwargs):
+            path = Path(self.tmp.name) / "bad.onnx"
+            path.write_bytes(b"not-the-model")
+            return str(path)
+
+        with patch.dict(INSIGHTFACE_FILES, {"det_10g.onnx": "0" * 64}, clear=True), patch(
+            "huggingface_hub.hf_hub_download", side_effect=fake_download
+        ):
+            with self.assertRaises(RuntimeError) as caught:
+                ensure_insightface_models()
+        self.assertIn("checksum", str(caught.exception))
+        self.assertFalse((insightface_model_dir() / "det_10g.onnx").exists())
+
+    def test_a_file_already_there_is_left_alone(self) -> None:
+        folder = insightface_model_dir()
+        folder.mkdir(parents=True)
+        for name in ("det_10g.onnx", "genderage.onnx"):
+            (folder / name).write_bytes(b"already-here")
+        with patch("huggingface_hub.hf_hub_download") as download:
+            ensure_insightface_models()
+        download.assert_not_called()
+        self.assertEqual((folder / "det_10g.onnx").read_bytes(), b"already-here")
 
 
 class RatioFrameTests(unittest.TestCase):

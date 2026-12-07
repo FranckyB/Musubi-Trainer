@@ -16,9 +16,11 @@ Original files are never moved, deleted, or overwritten. New files are
 written beside them.
 
 People's faces use InsightFace buffalo_l (RetinaFace + gender/age), the same
-finder Fizgig uses. Anime, furry, and drawn faces use Fizgig's YOLO ONNX
-path (the deepghs anime head model when no other ``.onnx`` is set). There is
-no third detector.
+finder Fizgig uses. The first run downloads ``det_10g.onnx`` and
+``genderage.onnx`` into InsightFace's model folder when they are not already
+there, and checks each file. Anime, furry, and drawn faces use Fizgig's YOLO
+ONNX path (the deepghs anime head model when no other ``.onnx`` is set); that
+model is downloaded the same way. There is no third detector.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ import hashlib
 import math
 import os
 import random
+import shutil
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -66,8 +69,19 @@ RATIO_ASPECT = {"1x1": 1.0, "3x4": 0.75, "4x3": 4.0 / 3.0}
 # Tie order for choose_ratio: min() keeps the first of an equal distance.
 RATIO_PREFERENCE = ("3x4", "1x1", "4x3")
 
+# Fizgig's two buffalo_l files (public-data/insightface, pinned). InsightFace
+# looks in ~/.insightface/models/buffalo_l and would otherwise fetch the whole
+# pack. A file that is already there is left alone.
+INSIGHTFACE_REPO = "public-data/insightface"
+INSIGHTFACE_REVISION = "33c1063c49c785b7652d3fd529f86fa4f149392b"
+INSIGHTFACE_FILES = {
+    "det_10g.onnx": "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
+    "genderage.onnx": "4fde69b1c810857b88c64a335084f1c3fe8f01246c9a191b48c7bb756d6652fb",
+}
+_MODEL_LOCK = threading.Lock()
+
 # Fizgig's default anime/furry head model (deepghs, MIT). Used only when the
-# YOLO finder is selected and no local .onnx was given.
+# YOLO finder is selected and no local .onnx was given. The first run downloads it.
 DEFAULT_YOLO = {
     "repo": "deepghs/anime_head_detection",
     "file": "head_detect_v2.0_s/model.onnx",
@@ -450,12 +464,25 @@ def run_crops(
     detect: Callable[[Image.Image], list[FaceBox]] | None = None,
     stop: Callable[[], bool] | None = None,
     progress: Callable[[int, str, list[dict[str, str]]], None] | None = None,
+    images: list[Path] | None = None,
 ) -> CropReport:
-    """Run one prep over the dataset's own pictures. Derivatives are not sources."""
+    """Run one prep over the dataset's own pictures. Derivatives are not sources.
+
+    ``images`` limits the run to those files. Callers pass originals only.
+    """
     report = CropReport()
-    images = source_images(dataset)
+    images = source_images(dataset) if images is None else [
+        path for path in images if not is_output_name(path.name)
+    ]
     finder = detect
     if finder is None and options.uses_faces:
+        if options.detector in ("insightface", "auto"):
+            try:
+                import insightface  # noqa: F401
+            except Exception:
+                pass
+            else:
+                ensure_insightface_models(log=lambda line: progress(0, line, []) if progress else None)
         model = FaceFinder(options.detector, options.yolo_model)
         model.load()
         finder = model.detect
@@ -491,6 +518,26 @@ def _one(
 ) -> None:
     image = load_image(path)
     original_size = image.size
+    chosen: FaceBox | None = None
+    note = ""
+    if options.crops_faces:
+        if finder is None:
+            report.no_face += 1
+            report.results.append(_line(path.name, "no face, no crop. Original kept."))
+            return
+        faces = finder(image)
+        chosen, note = select_face(faces, options.face)
+        if chosen is None:
+            report.no_face += 1
+            report.results.append(_line(path.name, "no face, no crop. Original kept."))
+            return
+        if chosen.width < options.min_face:
+            report.too_small += 1
+            report.results.append(_line(
+                path.name,
+                f"face is {chosen.width} px wide, under {options.min_face}, skipped. Original kept.",
+            ))
+            chosen = None
     if options.resizes:
         resized, changed = resize_image(image, area)
         if changed:
@@ -510,20 +557,7 @@ def _one(
     if options.mode == "detail":
         _detail(dataset, path, image, options, report)
         return
-    if not options.crops_faces or finder is None:
-        return
-    faces = finder(image)
-    chosen, note = select_face(faces, options.face)
     if chosen is None:
-        report.no_face += 1
-        report.results.append(_line(path.name, "no face, no crop. Original kept."))
-        return
-    if chosen.width < options.min_face:
-        report.too_small += 1
-        report.results.append(_line(
-            path.name,
-            f"face is {chosen.width} px wide, under {options.min_face}, skipped. Original kept.",
-        ))
         return
     _intended, visible = subject_box(chosen.bbox, options.zoom, options.padding, image.size)
     ratio = options.ratio if options.ratio != "auto" else choose_ratio(
@@ -575,6 +609,64 @@ def _reject_same_file(source: Path, dest: Path) -> None:
         raise RuntimeError(f"Refusing to overwrite {source.name}.")
 
 
+def insightface_root() -> Path:
+    """Where InsightFace keeps buffalo_l. INSIGHTFACE_HOME, or ~/.insightface."""
+    raw = os.environ.get("INSIGHTFACE_HOME", "").strip()
+    return Path(raw).expanduser() if raw else Path.home() / ".insightface"
+
+
+def insightface_model_dir() -> Path:
+    return insightface_root() / "models" / "buffalo_l"
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def ensure_insightface_models(log: Callable[[str], None] | None = None) -> Path:
+    """Download det_10g and genderage when they are not already on disk.
+
+    Files the user already has are not replaced. A download that does not match
+    Fizgig's checksum is deleted and the run stops.
+    """
+    folder = insightface_model_dir()
+    with _MODEL_LOCK:
+        folder.mkdir(parents=True, exist_ok=True)
+        missing = [name for name in INSIGHTFACE_FILES if not (folder / name).is_file()]
+        if not missing:
+            return folder
+        try:
+            from huggingface_hub import hf_hub_download
+        except Exception as exc:
+            raise RuntimeError("Could not download the face finder. huggingface_hub is not installed.") from exc
+        for name in missing:
+            if log:
+                log(f"Downloading the face finder ({name})…")
+            dest = folder / name
+            tmp = dest.with_name(name + ".download")
+            try:
+                got = Path(hf_hub_download(
+                    repo_id=INSIGHTFACE_REPO,
+                    filename=f"models/buffalo_l/{name}",
+                    revision=INSIGHTFACE_REVISION,
+                ))
+                if _sha256(got) != INSIGHTFACE_FILES[name]:
+                    raise RuntimeError(f"The face finder download ({name}) didn't match its checksum.")
+                shutil.copyfile(got, tmp)
+                os.replace(tmp, dest)
+            except RuntimeError:
+                tmp.unlink(missing_ok=True)
+                raise
+            except Exception as exc:
+                tmp.unlink(missing_ok=True)
+                raise RuntimeError(f"Could not download the face finder ({name}).") from exc
+        return folder
+
+
 def detector_problem(options: CropOptions) -> str:
     """A sentence when this finder cannot start, or "" when it can."""
     if not options.uses_faces:
@@ -591,10 +683,7 @@ def detector_problem(options: CropOptions) -> str:
                     "Resize only and detail crops still work."
                 )
         else:
-            model = Path.home() / ".insightface" / "models" / "buffalo_l" / "det_10g.onnx"
-            if options.detector == "insightface" and not model.is_file():
-                return "InsightFace's det_10g.onnx is not in ~/.insightface/models/buffalo_l."
-            if options.detector == "auto" and model.is_file():
+            if options.detector == "auto" and (insightface_model_dir() / "det_10g.onnx").is_file():
                 return ""
     if options.detector in ("yolo", "auto"):
         try:
@@ -631,16 +720,21 @@ class FaceFinder:
             raise RuntimeError(problem or "No face finder is available.")
 
     def _load_insight(self) -> None:
-        model = Path.home() / ".insightface" / "models" / "buffalo_l" / "det_10g.onnx"
-        if not model.is_file():
+        try:
+            folder = ensure_insightface_models()
+        except RuntimeError:
             if self.detector == "insightface":
-                raise RuntimeError("InsightFace's det_10g.onnx is not in ~/.insightface/models/buffalo_l.")
+                raise
+            return
+        if not (folder / "det_10g.onnx").is_file():
+            if self.detector == "insightface":
+                raise RuntimeError("The face finder did not download.")
             return
         from insightface.app import FaceAnalysis
 
         app = FaceAnalysis(
             name="buffalo_l",
-            root=str(Path.home() / ".insightface"),
+            root=str(insightface_root()),
             allowed_modules=["detection", "genderage"],
             providers=["CPUExecutionProvider"],
         )
