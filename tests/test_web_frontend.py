@@ -29,6 +29,148 @@ class _Scripts(HTMLParser):
 
 
 class WebFrontendTests(unittest.TestCase):
+    def test_mask_editor_is_available_from_dialog_and_image_menu(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        self.assertRegex(html, r"(?m)^function openMaskEditor\(initialShot = null\)")
+        self.assertIn('id="mask-edit"', html)
+        self.assertIn('data-menu="edit">Edit mask', html)
+        self.assertIn('if (state.dirty && !await save()) return;', html)
+        self.assertIn('Discard mask changes', html)
+        self.assertIn('maskEditorTool(event, state.selectedTool)', html)
+        self.assertIn('button.dataset.maskTool === active', html)
+        self.assertIn('data-mask-tool="brush"', html)
+        self.assertIn('data-mask-tool="erase"', html)
+        self.assertIn('data-mask-tool="blur"', html)
+        self.assertIn('id="me-expand-apply"', html)
+        self.assertIn('maskEditorExpand(data.data, width, height, radius)', html)
+        self.assertIn('ctx.globalCompositeOperation = "lighten"', html)
+        self.assertIn('id="me-regenerate"', html)
+        self.assertIn('rememberUndo();\n      state.mask.getContext("2d").drawImage(regenerated, 0, 0)', html)
+        self.assertNotIn('data-mask-tool="pick"', html)
+        self.assertIn('aria-label="Sample brush color from mask"', html)
+        self.assertIn('aria-label="Sample eraser color from mask"', html)
+        self.assertIn('state.eraseValue = value; eraseColor.value = Math.round(value * 100 / 255)', html)
+        self.assertIn('state.pickTarget = null; state.selectedTool = target; showTool(event)', html)
+        self.assertIn('window.addEventListener("keydown", adjustSize, true)', html)
+        self.assertIn('window.removeEventListener("keydown", adjustSize, true)', html)
+        self.assertIn('event.key.toLowerCase() === "z"', html)
+        self.assertIn('!state.saving && !state.loading && !state.stroke', html)
+        self.assertIn('{ "1": "overlay", "2": "mask", "3": "picture" }[event.key]', html)
+        self.assertIn('if (await save() && (initialShot || d.shots.length === 1)) closeModal();', html)
+        self.assertIn('id="me-outline"', html)
+        self.assertIn('id="me-color" type="range" min="0" max="255"', html)
+        self.assertIn('id="me-erase-color" type="range" min="0" max="100" value="0"', html)
+        self.assertIn('tool === "erase" ? state.eraseValue : Number(color.value)', html)
+        for control in ("size", "soft", "strength"):
+            self.assertIn(f'<label class="mask-control" for="me-{control}">', html)
+        for control in ("color", "erase-color"):
+            self.assertIn(f'<label class="mask-control-head" for="me-{control}">', html)
+        self.assertIn('.mask-editor-workspace { display: grid; flex: none;', html)
+        self.assertIn('state.mask.getContext("2d").getImageData(x, y, 1, 1)', html)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required")
+    def test_mask_editor_modifier_tools(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        helper = html[html.index("function maskEditorTool("):html.index("function openMaskEditor(")]
+        checks = """
+const assert = require("assert");
+assert.equal(maskEditorTool({}, "brush"), "brush");
+assert.equal(maskEditorTool({}, "erase"), "erase");
+assert.equal(maskEditorTool({ctrlKey: true}, "brush"), "erase");
+assert.equal(maskEditorTool({ctrlKey: true}, "erase"), "erase");
+assert.equal(maskEditorTool({shiftKey: true}, "erase"), "blur");
+assert.equal(maskEditorTool({shiftKey: true, ctrlKey: true}, "brush"), "blur");
+assert.equal(maskEditorTool({}, "blur"), "blur");
+assert.equal(maskEditorTool({ctrlKey: true}, "blur"), "erase");
+assert.equal(maskEditorSize(40, "[", 2, 200), 35);
+assert.equal(maskEditorSize(40, "]", 2, 200), 45);
+assert.equal(maskEditorSize(2, "[", 2, 200), 2);
+assert.equal(maskEditorSize(200, "]", 2, 200), 200);
+const pixels = new Uint8ClampedArray(5 * 5 * 4);
+pixels[(2 * 5 + 2) * 4] = 200;
+const expanded = maskEditorExpand(pixels, 5, 5, 1);
+assert.equal(expanded[1 * 5 + 1], 200);
+assert.equal(expanded[3 * 5 + 3], 200);
+assert.equal(expanded[0], 0);
+"""
+        subprocess.run(["node"], input=helper + checks, text=True, capture_output=True, check=True)
+
+    def test_ema_export_default_follows_comfy_sources_until_user_override(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        ema = html[html.index("function openEmaDialog("):html.index("async function persistQueueOrder(")]
+        self.assertIn('comfyFiles.length ? "checked"', ema)
+        self.assertIn('if (!sendChoiceExplicit)', ema)
+        self.assertIn('comfyFiles.includes(row.dataset.file)', ema)
+        self.assertIn('data.comfy_files || []', ema)
+        self.assertIn('sources.some((data) => data.comfy_files?.length)', ema)
+
+    def test_send_to_comfy_reports_skipped_files(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        send = html[html.index("function openSendToComfy("):html.index("function openEmaDialog(")]
+        self.assertIn('skipped += (result.skipped || []).length', send)
+        self.assertIn('skipped existing files (sources retained)', send)
+        self.assertIn('Skipped ${skipped} existing file', send)
+
+    def test_job_context_menu_allows_duplicating_running_jobs(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        menu = html[html.index("function showJobMenu("):html.index("function bindPaintSelection(")]
+        button = next(line for line in menu.splitlines() if 'data-job-action="duplicate"' in line)
+        self.assertNotIn("disabled", button)
+        self.assertIn('if (action === "duplicate")', html)
+        self.assertIn('api("/api/jobs/duplicate"', html)
+
+    def test_krea2_mask_defaults_preserve_saved_choices(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        self.assertIn('const supported = SD_SCRIPTS.has(model) || model === "krea2"', html)
+        self.assertIn('model === "krea2" || !!(items && !missing.length)', html)
+        self.assertIn("Krea2 masked loss is experimental.", html)
+        self.assertIn('if (masked && missing.length)', html)
+        self.assertIn('let normalizeMaskChoice = model === "krea2"', html)
+        self.assertIn('normalizeMaskChoice = model === "krea2"', html)
+        self.assertIn('maskedChoice = existingSettings.masked_loss === "1"', html)
+        self.assertIn('id="job-normalize-mask"', html)
+        self.assertIn('krea2_normalize_mask_loss: model === "krea2" && masked && normalizeMaskChoice', html)
+        self.assertIn('normalizeMaskChoice = existingSettings.krea2_normalize_mask_loss === "1"', html)
+        help_map = html[html.index("const SETTING_HELP ="):html.index("function attachSettingHelp(")]
+        self.assertIn('"Normalize mask loss": "Off: smaller foregrounds contribute less.', help_map)
+        job = html[html.index("async function openJob("):html.index("function audioBody(")]
+        self.assertNotIn("Off: smaller foregrounds contribute less.", job)
+        self.assertNotIn("The background weight is already in the PNG.", job)
+        self.assertIn('const scripts = SD_SCRIPTS.has(model)', job)
+        self.assertNotIn('const scripts = supported', job)
+        self.assertIn('<div class="job-cols job-mask-options">', job)
+        self.assertIn('pictures have a mask.`}</p></div>', job)
+        self.assertIn('.job-mask-options { display: flex; flex-wrap: wrap;', html)
+        self.assertIn('.job-mask-options .setting-help-label { align-self: center; }', html)
+        self.assertIn('padding-left: 20px; border-left: 1px solid var(--line)', html)
+
+    def test_integer_job_fields_have_unit_steppers_and_remove_buttons_align(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        job = html[html.index("async function openJob("):html.index("function audioBody(")]
+        for label, minimum in (
+            ("Training steps", 1), ("Save every N steps", 1), ("LR warmup steps", 0),
+            ("LoKr factor", -1), ("Data loader workers", 1), ("Blocks to swap", 0),
+            ("Batch size", 1), ("Grad accumulation", 1),
+        ):
+            with self.subTest(label=label):
+                self.assertIn(f'{label}<input type="number" min="{minimum}" step="1"', job)
+        self.assertIn('id="repeats" type="number" min="1" step="1"', job)
+        self.assertIn('class="ds-repeats" type="number" min="1" step="1"', job)
+        self.assertIn('Learning rate<input value=', job)
+        self.assertIn('Discrete flow shift<input value=', job)
+        self.assertIn('input[type="number"]::-webkit-inner-spin-button { opacity: 1; }', html)
+        self.assertIn('.dset-row [data-drop] { align-self: end; height: 28px; }', html)
+
+    def test_restore_pickers_start_with_no_selection(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        picker = html[html.index("function openRestorePicker("):html.index("async function deleteDatasets(")]
+        jobs = html[html.index("async function openRestoreJobs("):html.index("function captioner()")]
+        self.assertIn('data-name="${esc(entry.name)}" aria-pressed="false"', picker)
+        self.assertIn('$("restore-run").disabled = count === 0', picker)
+        self.assertIn('openRestorePicker("datasets"', picker)
+        self.assertIn('openRestorePicker("jobs"', jobs)
+        self.assertNotIn("initiallyChecked", picker)
+
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify split controls")
     def test_minimax_toggle_restores_split_settings_and_submits_mode(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
@@ -342,6 +484,7 @@ const history = {
         html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
         dialog = html[html.index("function openFixAudio("):html.index("function refreshClipSelection(")]
         poll = html[html.index("function pollTool("):html.index("async function restoreToolActivity(")]
+        labels = html[html.index("function toolKindLabel("):html.index("function toolProgressMessage(")]
         run = html[html.index("async function runAudio("):html.index("function openTranscribe(")]
         checks = """
 const assert = require("node:assert/strict");
@@ -388,7 +531,7 @@ const setInterval = fn => { completion = fn; return 1; };
 const clearInterval = () => {};
 """
         helpers = html[html.index("function toolFeedbackHtml("):html.index("function pollTool(")]
-        checks += helpers + poll + run + dialog + """
+        checks += labels + helpers + poll + run + dialog + """
 (async () => {
   openFixAudio();
   await $("audio-run").onclick();
@@ -528,10 +671,10 @@ const toast=message=>messages.push(message), log=message=>messages.push(message)
   assert.equal($("clip-delete-selected").disabled,true);
   assert.equal(clipSelectionIgnored({target:{closest:()=>({})}}),true,"playback and editing controls stay separate");
   assert.equal(clipSelectionIgnored({target:{closest:()=>null}}),false,"card names/borders select");
-  await listeners.click({target:{closest:selector=>selector===".clip[data-shot]" ? rows[0] : null}});
+  await listeners.click({target:{closest:selector=>selector===".pic[data-shot]" ? rows[0] : null}});
   assert.equal(clipSelected.has("one & two.wav"),true);
   await listeners.click({target:{closest:selector=>{
-    if(selector===".clip[data-shot]" || selector===".clip") return rows[0];
+    if(selector===".pic[data-shot]" || selector===".clip") return rows[0];
     if(selector==="button, textarea, .frame") return {};
     return null;
   }}});
@@ -547,13 +690,24 @@ const toast=message=>messages.push(message), log=message=>messages.push(message)
   confirmation=true; confirmed=[];
   await $("clip-delete-selected").onclick();
   assert.equal(confirmed.length,1);
-  assert.match(confirmed[0],/2 selected clips.*captions and saved originals/);
+  assert.match(confirmed[0],/2 selected items.*captions, masks and saved originals/);
   assert.deepEqual(requests.map(({path})=>decodeURIComponent(path.split("/").pop())),["one & two","three"]);
   assert.ok(requests.every(({options})=>options.method==="DELETE"));
   assert.equal(shelf,1); assert.equal(reloaded,1); assert.equal(closed,1);
   assert.equal(clipSelected.size,0);
   assert.equal($("modal-card").dataset.busy,undefined);
-  requests=[];confirmed=[];failed="three";
+  for (const media of ["image","video"]) {
+    dataset.media=media; failed=""; requests=[];confirmed=[];
+    clipSelected.clear();refreshClipSelection();
+    assert.equal($("clip-selection-tools").hidden,false);
+    await listeners.click({target:{closest:selector=>selector===".pic[data-shot]" ? rows[0] : null}});
+    assert.equal(clipSelected.size,1);
+    await $("clip-delete-selected").onclick();
+    assert.equal(confirmed.length,1);
+    assert.equal(requests.length,1);
+    assert.equal(clipSelected.size,0);
+  }
+  requests=[];confirmed=[];failed="three";closed=1;
   $("clip-select-all").onclick();
   assert.equal($("clip-selection-count").textContent,"3 selected");
   $("clip-select-all").onclick();
@@ -573,7 +727,8 @@ const toast=message=>messages.push(message), log=message=>messages.push(message)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('id="open-delete-clips"', html)
         self.assertIn('.clip-selection-tools[hidden] { display: none; }', html)
-        self.assertIn('$("open-delete-clips").hidden = image;', html)
+        self.assertNotIn('$("open-delete-clips").hidden = image;', html)
+        self.assertIn('.pic.selected { background: #213750; border-color: #3c608b; }', html)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify popup progress")
     def test_dataset_tools_share_scoped_progress_footers(self) -> None:
@@ -935,7 +1090,7 @@ assert.equal(stopped, false);
     def test_activity_survives_navigation_and_reconnects_running_tools(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src" / "web" / "static" / "index.html").read_text(encoding="utf-8")
         status = html[html.index("function setToolStatus("):html.index("async function refreshShotCaptions(")]
-        poll = html[html.index("function toolProgressMessage("):html.index("async function runCaptions(")]
+        poll = html[html.index("function toolKindLabel("):html.index("async function runCaptions(")]
         checks = r"""
 const assert = require("node:assert/strict");
 const elements = {

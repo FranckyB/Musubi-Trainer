@@ -6,8 +6,10 @@ code. The queue starts the same trainers as the desktop app.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import logging
+import math
 import time
 import webbrowser
 import mimetypes
@@ -23,7 +25,7 @@ from .. import app_settings
 from ..captioners import caption_image, captioner_by_id, list_captioners, unload_captioner
 from ..trainers_bootstrap import ensure_or_update, trainer_status
 from .caption_prefs import default_model, read_choices, store_choices
-from ..dataset_masks import KINDS, generate_masks, training_images
+from ..dataset_masks import KINDS, generate_mask_preview, generate_masks, training_images
 from .model_settings import browse_directory, read_model_settings, scan_model_paths, validate_model_paths, write_model_settings
 from .native_pick import NativePickUnavailable, pick_path
 from .reveal import RevealUnavailable, open_in_file_manager
@@ -49,6 +51,7 @@ from .datasets import (
     remove_image,
     replace_captions,
     restore_datasets,
+    save_edited_mask,
     media_file,
     training_image_file,
     write_caption,
@@ -176,6 +179,34 @@ class ToolJobs:
             if self._mask["state"] == "running" and self._mask["dataset"] == name:
                 raise DatasetError("Stop mask generation before clearing a mask.", 409)
             clear_image_masks(self.datasets_root, name, filename)
+
+    def save_mask(self, name: str, filename: str, data: bytes) -> None:
+        with self._lock:
+            if self._mask["state"] == "running" and self._mask["dataset"] == name:
+                raise DatasetError("Stop mask generation before saving a mask.", 409)
+            save_edited_mask(self.datasets_root, name, filename, data)
+
+    def regenerate_mask(self, name: str, filename: str, kind: str, floor: float) -> bytes:
+        if kind not in KINDS:
+            raise DatasetError("Unknown mask kind.")
+        if not math.isfinite(floor) or not 0 <= floor <= 1:
+            raise DatasetError("Background weight must be between 0 and 1.")
+        dataset = dataset_dir(self.datasets_root, name)
+        if not dataset.is_dir():
+            raise DatasetError("Dataset folder not found.", 404)
+        image = training_image_file(dataset, filename)
+        self._begin("mask", name, 1)
+        try:
+            mask = generate_mask_preview(image, kind, floor)
+            if self._cancelled("mask"):
+                raise DatasetError("Mask regeneration was stopped.")
+            output = io.BytesIO()
+            mask.save(output, format="PNG")
+            self._finish("mask", "Mask regenerated in editor.")
+            return output.getvalue()
+        except Exception as exc:
+            self._fail("mask", str(exc))
+            raise
 
     def cancel(self, kind: str, *, allow_idle: bool = False) -> dict[str, object]:
         if kind not in {"mask", "caption", "audio", "crop"}:
@@ -719,7 +750,10 @@ class TrainerHandler(BaseHTTPRequestHandler):
             return
         if method == "GET" and parts == ["api", "jobs", "ema-checkpoints"]:
             query = parse_qs(urlparse(self.path).query)
-            self._json(200, {"files": app.queue.ema_checkpoint_files((query.get("name") or [""])[0])})
+            comfy = str(read_model_settings().get("comfy_path") or "")
+            name = (query.get("name") or [""])[0]
+            self._json(200, {"files": app.queue.ema_checkpoint_files(name, comfy),
+                             "comfy_files": app.queue.ema_comfy_checkpoint_files(name, comfy)})
             return
         if method == "GET" and len(parts) == 4 and parts[:2] == ["api", "jobs"] and parts[3] == "thumbnail":
             self._file(app.queue.job_thumbnail(parts[2]), "image/png")
@@ -1034,6 +1068,25 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 filename,
             )
             self._json(200, job)
+            return
+        if method == "POST" and len(parts) == 6 and parts[:2] == ["api", "datasets"] and parts[3] == "masks" and parts[5] == "regenerate":
+            body = self._body()
+            data = app.jobs.regenerate_mask(parts[2], parts[4], str(body.get("kind", "person")), float(body.get("floor", 0.1)))
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if method == "PUT" and len(parts) == 5 and parts[:2] == ["api", "datasets"] and parts[3] == "masks":
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            if length <= 0 or length > 64_000_000:
+                raise DatasetError("Mask upload is empty or too large.", 413)
+            data = self.rfile.read(length)
+            if len(data) != length:
+                raise DatasetError("Mask upload was incomplete.")
+            app.jobs.save_mask(parts[2], parts[4], data)
+            self._json(200, {"ok": True})
             return
         if method == "DELETE" and len(parts) in (4, 5) and parts[:2] == ["api", "datasets"] and parts[3] == "masks":
             app.jobs.clear_masks(parts[2], parts[4] if len(parts) == 5 else None)

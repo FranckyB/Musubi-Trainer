@@ -6022,6 +6022,9 @@ def _launch_ui_impl() -> int:
                                 except ValueError:
                                     run_job_kwargs["ltx_first_frame_conditioning_p"] = 0.1
                             elif job_run_fn is _run_job_krea2:
+                                run_job_kwargs["enable_gradient_checkpointing"] = flag_to_bool(job.get("enable_grad_ckpt", "1"))
+                                run_job_kwargs["masked_loss"] = flag_to_bool(job.get("masked_loss", "0"))
+                                run_job_kwargs["krea2_normalize_mask_loss"] = flag_to_bool(job.get("krea2_normalize_mask_loss", "0"))
                                 try:
                                     model_paths_payload = json.loads(settings_state.get(app_settings.MODEL_PATHS_KEY, "{}") or "{}")
                                 except Exception:

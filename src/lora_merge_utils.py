@@ -65,13 +65,13 @@ def next_merged_output_path(
     else:
         base_name = f"{dataset_name}_{selection_token}"
     candidate = output_dir / f"{base_name}.safetensors"
-    if not candidate.exists():
+    if not candidate.exists() and not candidate.is_symlink():
         return candidate
 
     index = 2
     while True:
         candidate = output_dir / f"{base_name}_{index}.safetensors"
-        if not candidate.exists():
+        if not candidate.exists() and not candidate.is_symlink():
             return candidate
         index += 1
 
