@@ -338,6 +338,26 @@ class MissingFaceTests(unittest.TestCase):
         self.assertFalse(face_too_small(280, (900, 1200), 400))
         self.assertTrue(face_too_small(120, (2400, 1800), 400))
 
+    def test_resize_fallback_moves_a_png_that_does_not_shrink(self) -> None:
+        source = self.folder / "0015.png"
+        from PIL import Image
+        Image.new("RGB", (640, 800), (80, 90, 100)).save(source)
+        before = source.read_bytes()
+        report = run_crops(
+            self.folder,
+            CropOptions(mode="resize_face", megapixels=4.2, zoom="shoulders", ratio="1x1"),
+            detect=lambda _image: [],
+        )
+        self.assertEqual(report.no_face, 1)
+        self.assertEqual(report.crops, 0)
+        self.assertEqual(report.resized, 1)
+        self.assertEqual((self.folder / "originals" / "0015.png").read_bytes(), before)
+        self.assertEqual(source.read_bytes(), before)
+        self.assertFalse(list(self.folder.glob("0015__shoulders_*.png")))
+        plain = run_crops(self.folder, CropOptions(mode="resize", megapixels=4.2))
+        self.assertEqual(plain.resized, 1)
+        self.assertTrue((self.folder / "originals_2" / "0015.png").is_file())
+
 
 class FaceModelDownloadTests(unittest.TestCase):
     def setUp(self) -> None:

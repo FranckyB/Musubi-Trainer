@@ -114,13 +114,13 @@ class FaceBox:
 
 @dataclass
 class CropOptions:
-    mode: str = "resize_face"
+    mode: str = "face"
     megapixels: float = 1.0
     face: str = "largest"
     zoom: str = "face"
     ratio: str = "auto"
-    padding: float = 20.0
-    min_face: int = MIN_FACE_PX
+    padding: float = 30.0
+    min_face: int = 512
     detector: str = "insightface"
     yolo_model: str = ""
 
@@ -168,7 +168,7 @@ class CropReport:
 
 def parse_options(body: dict) -> CropOptions:
     """Check the sheet's fields. Raises ValueError with a sentence for the UI."""
-    mode = str(body.get("mode") or "resize_face")
+    mode = str(body.get("mode") or "face")
     if mode not in MODES:
         raise ValueError("Pick what to do.")
     raw_mp = str(body.get("megapixels") if body.get("megapixels") is not None else "1.0").strip()
@@ -184,13 +184,13 @@ def parse_options(body: dict) -> CropOptions:
     if ratio not in RATIOS:
         raise ValueError("Pick a ratio.")
     try:
-        padding = float(body.get("padding", 20))
+        padding = float(body.get("padding", 30))
     except (TypeError, ValueError):
         raise ValueError("Padding is a percentage.") from None
     if not math.isfinite(padding) or not 0 <= padding <= 300:
         raise ValueError("Padding is a percentage from 0 to 300.")
     try:
-        min_face = int(float(body.get("min_face", MIN_FACE_PX)))
+        min_face = int(float(body.get("min_face", 512)))
     except (TypeError, ValueError):
         raise ValueError("Min face width is a number of pixels.") from None
     if min_face < 0 or min_face > 10000:
@@ -556,10 +556,6 @@ def _resize_and_archive(dataset: Path, path: Path, image: Image.Image, area: int
     original_size = image.size
     resized, changed = resize_image(image, area)
     output = path.with_name(f"{path.stem}.png")
-    if output.resolve() == path.resolve() and not changed:
-        report.left_alone += 1
-        report.results.append(_line(path.name, "already at or under the target size. Original kept."))
-        return
     same_file = output.resolve() == path.resolve()
     if same_file:
         archived = _archive_original(path)
@@ -573,10 +569,14 @@ def _resize_and_archive(dataset: Path, path: Path, image: Image.Image, area: int
         shutil.copy2(mask, archived.parent / mask.name)
     _resize_mask(dataset, path, output, resized.size)
     report.resized += 1
+    change = (
+        f"resized {original_size[0]}×{original_size[1]} → {resized.size[0]}×{resized.size[1]} as {output.name}"
+        if changed else
+        f"already at or under the target size, kept as {output.name}"
+    )
     report.results.append(_line(
         path.name,
-        f"resized {original_size[0]}×{original_size[1]} → {resized.size[0]}×{resized.size[1]} "
-        f"as {output.name}. Original moved to {archived.parent.name}/.",
+        f"{change}. Original moved to {archived.parent.name}/.",
     ))
 
 

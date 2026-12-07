@@ -4582,10 +4582,10 @@ function openFaceCrop(shot = null) {
     <p class="note">${scope}</p>
     <fieldset class="crop-modes">
       <legend>What to do</legend>
-      <label class="choice"><input type="radio" name="crop-mode" value="resize_face" checked> Face crop + resized image</label>
-      <p class="choice-hint">Writes a face crop and a resized image. The original moves to originals/. If the face cannot be cropped, it only resizes and moves the original.</p>
-      <label class="choice"><input type="radio" name="crop-mode" value="face"> Face crop</label>
+      <label class="choice"><input type="radio" name="crop-mode" value="face" checked> Face crop</label>
       <p class="choice-hint">Crops the face and leaves the original where it is. If it cannot find a usable face, it writes nothing.</p>
+      <label class="choice"><input type="radio" name="crop-mode" value="resize_face"> Face crop + resized image</label>
+      <p class="choice-hint">Writes a face crop and a resized image. The original moves to originals/. If the face cannot be cropped, it only resizes and moves the original.</p>
       <label class="choice"><input type="radio" name="crop-mode" value="resize"> Image resized</label>
       <p class="choice-hint">Resizes the picture and moves the original to originals/.</p>
     </fieldset>
@@ -4608,9 +4608,9 @@ function openFaceCrop(shot = null) {
         <option value="male">Largest male face</option>
         <option value="female">Largest female face</option>
       </select></label>
-      <label class="field">Padding<input id="crop-padding" type="number" min="0" max="300" step="1" value="20">
+      <label class="field">Padding<input id="crop-padding" type="number" min="0" max="300" step="1" value="30">
         <span class="field-help">Percent around the subject.</span></label>
-      <label class="field">Min face width<input id="crop-min" type="number" min="0" max="10000" step="1" value="400">
+      <label class="field">Min face width<input id="crop-min" type="number" min="0" max="10000" step="1" value="512">
         <span class="field-help">Pixels in a large photo. A smaller face there is skipped. A low-resolution picture is still cropped. 0 keeps every face.</span></label>
       <details>
         <summary>Anime / furry / drawn characters</summary>
@@ -4634,7 +4634,7 @@ function openFaceCrop(shot = null) {
   $("modal-card").setAttribute("aria-labelledby", "crop-title");
   const faceFields = $("crop-face-fields");
   const syncMode = () => {
-    const mode = document.querySelector("input[name='crop-mode']:checked")?.value || "resize_face";
+    const mode = document.querySelector("input[name='crop-mode']:checked")?.value || "face";
     faceFields.hidden = mode === "resize";
   };
   document.querySelectorAll("input[name='crop-mode']").forEach((input) => { input.onchange = syncMode; });
@@ -4642,7 +4642,7 @@ function openFaceCrop(shot = null) {
   $("modal-close").onclick = closeModal;
   $("crop-stop").onclick = () => stopDatasetTool("crops");
   $("crop-run").onclick = async () => {
-    const mode = document.querySelector("input[name='crop-mode']:checked")?.value || "resize_face";
+    const mode = document.querySelector("input[name='crop-mode']:checked")?.value || "face";
     const body = {
       mode,
       megapixels: $("crop-mp").value,
