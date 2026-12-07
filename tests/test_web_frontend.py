@@ -1069,6 +1069,8 @@ assert.equal(stopped, false);
         html = (Path(__file__).resolve().parents[1] / "src" / "web" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertNotIn("Leave this off to caption only the pictures without one", html)
         self.assertNotIn("caption-model-hint", html)
+        self.assertIn("if (previous && previous !== captionerId)", html)
+        self.assertGreaterEqual(html.count('"/api/captioners/unload"'), 2)
         self.assertIn('Max tokens <span class="field-help">(How long a caption may be.)</span>', html)
         self.assertNotIn('<p class="hint">How long a caption may be.</p>', html)
         self.assertEqual(html.count('$("modal-card").classList.add("dataset-tool");'), 5)

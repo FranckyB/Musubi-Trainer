@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import app_settings
+from .common import release_loaded
 
 MODEL_ID = "Disty0/Florence-2-base-PromptGen-v2.0"
 FOLDER_NAME = "Florence-2-base-PromptGen-v2.0-native"
@@ -57,6 +58,8 @@ def model_ref() -> str:
 def _load(ref: str) -> tuple[Any, Any, str, Any]:
     if _loaded["model"] is not None and _loaded["ref"] == ref:
         return _loaded["model"], _loaded["processor"], _loaded["device"], _loaded["dtype"]
+    if _loaded["model"] is not None:
+        unload_model()
 
     import torch
     from transformers import AutoProcessor, Florence2ForConditionalGeneration
@@ -74,18 +77,8 @@ def _load(ref: str) -> tuple[Any, Any, str, Any]:
 
 
 def unload_model() -> None:
-    model = _loaded.get("model")
-    _loaded.update(ref="", model=None, processor=None, device="", dtype=None)
-    if model is None:
-        return
-    del model
-    try:
-        import torch
-
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-    except Exception:
-        return
+    release_loaded(_loaded, "model", "processor")
+    _loaded.update(ref="", device="", dtype=None)
 
 
 def caption_file(image_path: Path, task: str, trigger: str = "", max_tokens: int = 120) -> str:

@@ -10,7 +10,7 @@ import logging
 import time
 from typing import Any
 
-from .common import empty_cuda_cache, model_ref, with_trigger
+from .common import release_loaded, with_trigger
 from .qwen_files import find_text_encoder
 from .qwen_profiles import resolve_instruction
 
@@ -109,7 +109,7 @@ CONFIGS = {
 CAPTION_MEGAPIXELS = 1.0
 _VISION_PIXELS = 1024 * 1024
 
-_loaded: dict[str, Any] = {"ref": "", "model": None, "processor": None}
+_loaded: dict[str, Any] = {"id": "", "ref": "", "model": None, "processor": None}
 _logger = logging.getLogger(__name__)
 
 
@@ -156,33 +156,23 @@ def _load_local(model_id: str, path: Path) -> Any:
 
 def _load(model_id: str) -> tuple[Any, Any]:
     base_id = base_model_id(model_id)
-    repo_id, folder_name = MODELS[base_id]
-    weights = find_text_encoder(model_id)
-    if model_id.endswith("-convrot") and weights is None:
-        raise RuntimeError(f"No converted Qwen3-VL { '8B' if base_id.endswith('8b') else '4B' } text encoder is on disk.")
-    ref = str(weights) if weights is not None else model_ref(repo_id, folder_name)
-    if _loaded["model"] is not None and _loaded["ref"] == ref:
+    repo_id = MODELS[base_id][0]
+    weights = find_text_encoder(base_id)
+    if weights is None:
+        size = "8B" if base_id.endswith("8b") else "4B"
+        raise RuntimeError(f"No Qwen3-VL {size} text encoder is set in Preferences.")
+    ref = str(weights)
+    if _loaded["model"] is not None and _loaded["ref"] == ref and _loaded.get("id") == base_id:
         return _loaded["model"], _loaded["processor"]
     if _loaded["model"] is not None:
         unload_model()
 
-    import torch
     from transformers import AutoProcessor
 
     started = time.perf_counter()
     processor = AutoProcessor.from_pretrained(_processor_source(repo_id))
-    if weights is not None:
-        model = _load_local(model_id, weights)
-    else:
-        try:
-            from transformers import Qwen3VLForConditionalGeneration as Model
-        except ImportError:
-            from transformers import AutoModelForImageTextToText as Model
-        if torch.cuda.is_available():
-            model = Model.from_pretrained(ref, torch_dtype=torch.bfloat16, device_map="auto").eval()
-        else:
-            model = Model.from_pretrained(ref, torch_dtype=torch.float32).eval()
-    _loaded.update(ref=ref, model=model, processor=processor)
+    model = _load_local(model_id, weights)
+    _loaded.update(id=base_id, ref=ref, model=model, processor=processor)
     placement = getattr(model, "hf_device_map", None) or {"model": str(model.device)}
     _logger.warning("%s loaded in %.1fs; placement: %s", model_id, time.perf_counter() - started, placement)
     if any(str(device) in {"cpu", "disk"} for device in placement.values()):
@@ -191,11 +181,8 @@ def _load(model_id: str) -> tuple[Any, Any]:
 
 
 def unload_model() -> None:
-    model = _loaded.get("model")
-    _loaded.update(ref="", model=None, processor=None)
-    if model is not None:
-        del model
-    empty_cuda_cache()
+    release_loaded(_loaded, "model", "processor")
+    _loaded.update(id="", ref="")
 
 
 def cap_image(image: Any, megapixels: float = CAPTION_MEGAPIXELS) -> Any:
@@ -250,7 +237,9 @@ def _strip_preamble(text: str) -> str:
     return out if out else text.strip()
 
 
-def caption_file(
+def _generate(
+    model: Any,
+    processor: Any,
     model_id: str,
     image_path: Path,
     task: str,
@@ -259,8 +248,6 @@ def caption_file(
     instruction: str = "",
     concept: str = "",
 ) -> str:
-    if base_model_id(model_id) not in MODELS:
-        raise ValueError(f"Unknown Qwen3-VL model {model_id}")
     # Resolve before any weight load so an unknown profile cannot start a download.
     prompt = resolve_instruction(task, instruction, concept)
 
@@ -268,7 +255,6 @@ def caption_file(
     import torch
 
     started = time.perf_counter()
-    model, processor = _load(model_id)
     loaded_at = time.perf_counter()
     limit_vision_pixels(processor)
     with Image.open(image_path) as opened:
@@ -301,3 +287,22 @@ def caption_file(
         inputs["input_ids"].shape[1], trimmed.shape[1],
     )
     return with_trigger(text, trigger)
+
+
+def caption_file(
+    model_id: str,
+    image_path: Path,
+    task: str,
+    trigger: str = "",
+    max_tokens: int = 120,
+    instruction: str = "",
+    concept: str = "",
+) -> str:
+    if base_model_id(model_id) not in MODELS:
+        raise ValueError(f"Unknown Qwen3-VL model {model_id}")
+    # Resolve before any weight load so an unknown profile cannot start a download.
+    resolve_instruction(task, instruction, concept)
+    model, processor = _load(model_id)
+    return _generate(
+        model, processor, model_id, image_path, task, trigger, max_tokens, instruction, concept
+    )

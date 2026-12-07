@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .common import empty_cuda_cache, model_ref, with_trigger
+from .common import model_ref, release_loaded, with_trigger
 
 MODEL_ID = "SmilingWolf/wd-eva02-large-tagger-v3"
 FOLDER_NAME = "wd-eva02-large-tagger-v3"
@@ -41,6 +41,8 @@ def _load(ref: str) -> tuple[Any, list[str], list[int], int, str, Any]:
             _loaded["model"], _loaded["names"], _loaded["category"],
             _loaded["size"], _loaded["device"], _loaded["dtype"],
         )
+    if _loaded["model"] is not None:
+        unload_model()
 
     import timm
     import torch
@@ -68,11 +70,8 @@ def _load(ref: str) -> tuple[Any, list[str], list[int], int, str, Any]:
 
 
 def unload_model() -> None:
-    model = _loaded.get("model")
-    _loaded.update(ref="", model=None, names=None, category=None, size=0, device="", dtype=None)
-    if model is not None:
-        del model
-    empty_cuda_cache()
+    release_loaded(_loaded, "model")
+    _loaded.update(ref="", names=None, category=None, size=0, device="", dtype=None)
 
 
 def caption_file(image_path: Path, task: str, trigger: str = "", max_tokens: int = 120) -> str:

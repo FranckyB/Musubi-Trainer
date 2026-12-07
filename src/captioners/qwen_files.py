@@ -1,160 +1,20 @@
-"""Locate the Qwen3-VL text encoder already set for training and turn it into weights.
+"""Turn a Qwen text-encoder file into weights.
 
-Captioning uses that file. A 4B or 8B ``.safetensors`` from Settings, or one sitting
-in the text-encoder folder, is the same checkpoint the trainer conditions on.
-
-Finding a file on disk must stay light: the Captions sheet and ``/api/captioners`` call
-``find_text_encoder`` only to show a hint. Torch stays out of that path so opening the
-sheet does not init CUDA/triton or pull transformers.
+Captioning loads the file set in Preferences. Torch stays out of
+``find_text_encoder`` so opening the Captions sheet does not init CUDA.
 """
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
-from .. import app_settings
-
-_SIZES = {
-    "qwen3-vl-4b": "4b",
-    "qwen3-vl-8b": "8b",
-    "qwen3-vl-4b-convrot": "4b",
-    "qwen3-vl-8b-convrot": "8b",
-}
-
-
-def _size_token(name: str) -> str:
-    lowered = name.lower().replace("_", "").replace("-", "")
-    if "qwen3vl" not in lowered or "32b" in lowered:
-        return ""
-    if "8b" in lowered:
-        return "8b"
-    if "4b" in lowered:
-        return "4b"
-    return ""
-
-
-def is_converted(path: Path) -> bool:
-    """Comfy / Krea int8 ConvRot text encoders. Fizgig's captioner will not load these."""
-    name = path.name.lower().replace("_", "").replace("-", "")
-    return "convrot" in name or "int8" in name
-
-
-def _rank(path: Path) -> tuple[int, int, int]:
-    name = path.name.lower()
-    if is_converted(path):
-        quality = 1
-    elif any(mark in name for mark in ("fp8", "nvfp4", "awq", "gptq")):
-        quality = 2
-    else:
-        quality = 0
-    # A file whose name says convrot wins over a plain int8 export of the same size.
-    convrot = 0 if "convrot" in name else 1
-    return quality, convrot, len(str(path))
-
-
-def _configured_encoder(size: str) -> Path | None:
-    raw = app_settings.load_settings().get(app_settings.MODEL_PATHS_KEY, "")
-    try:
-        paths = json.loads(raw) if raw.strip() else {}
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(paths, dict):
-        return None
-    for components in paths.values():
-        if not isinstance(components, dict):
-            continue
-        candidate = Path(str(components.get("text_encoder", "") or "")).expanduser()
-        if _size_token(candidate.name) == size and candidate.is_file():
-            return candidate
-    return None
-
-
-def _search_roots() -> list[Path]:
-    roots: list[Path] = []
-    settings = app_settings.load_settings()
-    raw_paths = settings.get(app_settings.MODEL_PATHS_KEY, "")
-    try:
-        paths = json.loads(raw_paths) if raw_paths.strip() else {}
-    except json.JSONDecodeError:
-        paths = {}
-    if isinstance(paths, dict):
-        for components in paths.values():
-            if not isinstance(components, dict):
-                continue
-            for value in components.values():
-                parent = Path(str(value or "")).expanduser().parent
-                if parent.is_dir():
-                    roots.append(parent)
-    raw_extra = settings.get(app_settings.EXTRA_SEARCH_PATHS_KEY, "")
-    try:
-        extra = json.loads(raw_extra) if raw_extra.strip() else []
-    except json.JSONDecodeError:
-        extra = []
-    if isinstance(extra, list):
-        roots.extend(Path(str(item)).expanduser() for item in extra if str(item).strip())
-    roots.append(app_settings._workspace_root() / "Models")
-    unique: list[Path] = []
-    seen: set[str] = set()
-    for root in roots:
-        key = str(root)
-        if key not in seen:
-            seen.add(key)
-            unique.append(root)
-    return unique
-
-
-def _iter_encoders(root: Path):
-    if not root.is_dir():
-        return
-    bases: list[Path] = []
-    if root.name == "text_encoders" or root.name == "Models":
-        bases.append(root)
-    nested = root / "text_encoders"
-    if nested.is_dir():
-        bases.append(nested)
-    for base in bases:
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = [name for name in dirnames if not name.startswith(".")]
-            for name in filenames:
-                if name.endswith(".safetensors") and _size_token(name):
-                    yield Path(dirpath) / name
-
-
-def _encoders(size: str) -> list[Path]:
-    found = [path for root in _search_roots() for path in _iter_encoders(root) if _size_token(path.name) == size]
-    configured = _configured_encoder(size)
-    if configured is not None and all(path.resolve() != configured.resolve() for path in found):
-        found.append(configured)
-    return found
-
 
 def find_text_encoder(model_id: str) -> Path | None:
-    """The 4B or 8B text encoder to caption with, or None when none is on disk.
+    """The Preferences file for this caption model, bf16 or ConvRot."""
+    from .encoder_choices import path_for
 
-    ``qwen3-vl-4b-convrot`` and ``qwen3-vl-8b-convrot`` are the converted
-    int8 ConvRot files. The plain ids keep a bf16 file when one is set, and
-    fall back to a converted file only when that is all that is on disk.
-    """
-    size = _SIZES.get(model_id, "")
-    if not size:
-        return None
-    found = _encoders(size)
-    converted = [path for path in found if is_converted(path)]
-    if model_id.endswith("-convrot"):
-        if not converted:
-            return None
-        return min(converted, key=_rank)
-    plain = [path for path in found if not is_converted(path)]
-    if plain:
-        configured = _configured_encoder(size)
-        if configured is not None and not is_converted(configured):
-            return configured
-        return min(plain, key=_rank)
-    if not found:
-        return None
-    return min(found, key=_rank)
+    return path_for(model_id)
 
 
 def _quant_spec(tensor: Any) -> dict[str, object]:
