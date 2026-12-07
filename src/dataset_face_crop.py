@@ -195,10 +195,7 @@ def parse_options(body: dict) -> CropOptions:
         raise ValueError("Min face width is a number of pixels.") from None
     if min_face < 0 or min_face > 10000:
         raise ValueError("Min face width is from 0 to 10000 px.")
-    detector = str(body.get("detector") or "insightface")
-    if detector not in DETECTORS:
-        raise ValueError("Pick a face finder.")
-    yolo = str(body.get("yolo_model") or "").strip().strip('"')
+    # People use InsightFace. The sheet does not offer a YOLO finder, and this run does not download one.
     return CropOptions(
         mode=mode,
         megapixels=float(raw_mp),
@@ -207,8 +204,8 @@ def parse_options(body: dict) -> CropOptions:
         ratio=ratio,
         padding=padding,
         min_face=min_face,
-        detector=detector,
-        yolo_model=yolo,
+        detector="insightface",
+        yolo_model="",
     )
 
 
