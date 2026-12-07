@@ -123,15 +123,15 @@ class DatasetApiTests(unittest.TestCase):
 
         with patch("src.web.server.caption_image", side_effect=fake_caption):
             try:
-                jobs.start_captions("Ada", "florence-large", "Caption", False, None, "")
+                jobs.start_captions("Ada", "florence-promptgen", "Caption", False, None, "")
                 self.assertTrue(first.wait(5))
                 snapshot = jobs.snapshot("caption")
-                self.assertIn("Preparing Florence-2 large", snapshot["message"])
+                self.assertIn("Preparing Florence-2 PromptGen", snapshot["message"])
                 self.assertEqual(snapshot["done"], 0)
                 release_first.set()
                 self.assertTrue(second.wait(5))
                 snapshot = jobs.snapshot("caption")
-                self.assertIn("Florence-2 large ready", snapshot["message"])
+                self.assertIn("Florence-2 PromptGen ready", snapshot["message"])
                 self.assertEqual(snapshot["done"], 1)
             finally:
                 release_first.set()
@@ -155,7 +155,7 @@ class DatasetApiTests(unittest.TestCase):
 
         with patch("src.web.server.caption_image", side_effect=fake_caption):
             try:
-                jobs.start_captions("Ada", "florence-large", "Caption", False, None, "")
+                jobs.start_captions("Ada", "florence-promptgen", "Caption", False, None, "")
                 self.assertTrue(started.wait(5))
                 jobs.cancel("caption")
             finally:

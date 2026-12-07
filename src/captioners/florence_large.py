@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .common import empty_cuda_cache, model_ref, torch_device, with_trigger
+from .common import model_ref, release_loaded, torch_device, with_trigger
 
 MODEL_ID = "florence-community/Florence-2-large"
 FOLDER_NAME = "Florence-2-large-native"
@@ -20,6 +20,8 @@ _loaded: dict[str, Any] = {"ref": "", "model": None, "processor": None, "device"
 def _load(ref: str) -> tuple[Any, Any, str, Any]:
     if _loaded["model"] is not None and _loaded["ref"] == ref:
         return _loaded["model"], _loaded["processor"], _loaded["device"], _loaded["dtype"]
+    if _loaded["model"] is not None:
+        unload_model()
 
     from transformers import AutoProcessor, Florence2ForConditionalGeneration
 
@@ -31,11 +33,8 @@ def _load(ref: str) -> tuple[Any, Any, str, Any]:
 
 
 def unload_model() -> None:
-    model = _loaded.get("model")
-    _loaded.update(ref="", model=None, processor=None, device="", dtype=None)
-    if model is not None:
-        del model
-    empty_cuda_cache()
+    release_loaded(_loaded, "model", "processor")
+    _loaded.update(ref="", device="", dtype=None)
 
 
 def caption_file(image_path: Path, task: str, trigger: str = "", max_tokens: int = 120) -> str:

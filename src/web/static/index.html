@@ -916,6 +916,7 @@ let lightboxStem = "";
 let captionEpoch = 0;
 const captionTimers = new Map();
 let captionerId = "";
+let captionUnload = Promise.resolve();
 let logLines = ["Ready. Click a dataset to select it. Edit opens the folder."];
 let toolTimer = null;
 
@@ -1985,6 +1986,7 @@ async function runCaptions(onlyMissing, stems) {
     toast(message);
     return;
   }
+  await captionUnload;
   updateModalToolStatus("captions", d.name, "Preparing captioning…");
   setModalToolProcessing("captions", d.name, true);
   try {
@@ -4356,9 +4358,15 @@ function openCaptions(stem) {
   syncCaptionRunEnabled();
   const keepChoice = () => { readCaptionForm(); syncCaptionRunEnabled(); };
   $("caption-model").onchange = () => {
+    const previous = captionerId;
     captionerId = $("caption-model").value;
     fillCaptionTasks(captionSettings.task);
     keepChoice();
+    if (previous && previous !== captionerId) {
+      captionUnload = api("/api/captioners/unload", { method: "POST", body: {} }).catch((error) => {
+        toast(error.message);
+      });
+    }
   };
   $("caption-task").onchange = () => { applyProfileTokens(); keepChoice(); };
   $("cap-tokens").onchange = keepChoice;
