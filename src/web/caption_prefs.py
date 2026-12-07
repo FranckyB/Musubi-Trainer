@@ -17,6 +17,8 @@ _TASKS = {
     "florence-large": {"Caption", "Detailed caption", "More detailed caption"},
     "qwen3-vl-8b": _QWEN_TASKS,
     "qwen3-vl-4b": _QWEN_TASKS,
+    "qwen3-vl-8b-convrot": _QWEN_TASKS,
+    "qwen3-vl-4b-convrot": _QWEN_TASKS,
     "joycaption": {"Descriptive", "Straightforward", "Stable Diffusion prompt", "Art critic"},
     "wd-eva02": {"Booru tags"},
 }

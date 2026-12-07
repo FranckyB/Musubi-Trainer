@@ -1416,6 +1416,8 @@ function fillCaptionTasks(selectedTask) {
     return;
   }
   const known = labels.includes(selectedTask);
+  select.removeAttribute("size");
+  select.multiple = false;
   select.innerHTML = labels.map((task) => `<option ${task === selectedTask ? "selected" : ""}>${esc(task)}</option>`).join("");
   if (!known) select.selectedIndex = 0;
   if (profiles && !known) applyProfileTokens();

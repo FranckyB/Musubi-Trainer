@@ -2,7 +2,7 @@
 
 Text only. The Captions sheet and ``/api/captioners`` can list these without
 importing torch or downloading a checkpoint. The wording is Fizgig's
-``krea2/caption_text.py`` task menu, including Custom.
+preset tasks from ``krea2/caption_text.py``.
 """
 from __future__ import annotations
 
@@ -99,8 +99,6 @@ STYLE_CAPTION_INSTRUCTION = (
     "what is depicted."
 )
 
-CUSTOM_LABEL = "Custom…"
-
 
 @dataclass(frozen=True)
 class Profile:
@@ -121,7 +119,6 @@ PROFILES: tuple[Profile, ...] = (
     Profile("object_exhaustive", "Exhaustive detail (object or product)", OBJECT_EXHAUSTIVE_CAPTION_INSTRUCTION, 240),
     Profile("concept", "Training caption (concept: a pose, action or effect)", CONCEPT_CAPTION_INSTRUCTION, 120),
     Profile("style", "Style — contents only (trigger word names the style)", STYLE_CAPTION_INSTRUCTION, 160),
-    Profile("custom", CUSTOM_LABEL, CAPTION_INSTRUCTION, 120),
 )
 
 PROFILE_LABELS: tuple[str, ...] = tuple(profile.label for profile in PROFILES)
@@ -149,15 +146,12 @@ def profile_for(task: str) -> Profile | None:
 
 
 def resolve_instruction(task: str, instruction: str = "", concept: str = "") -> str:
-    """The text Qwen is told for this profile. Custom uses the edited instruction."""
+    """The shipped text for this preset. ``instruction`` is unused."""
+    del instruction
     profile = profile_for(task)
     if profile is None:
         raise ValueError(f"Unknown Qwen3-VL task {task}")
-    if profile.key == "custom":
-        text = str(instruction or "").strip() or profile.instruction
-    else:
-        text = profile.instruction
-    return with_concept(text, concept)
+    return with_concept(profile.instruction, concept)
 
 
 def profiles_for_api() -> list[dict[str, object]]:

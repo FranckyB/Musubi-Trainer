@@ -16,7 +16,12 @@ from typing import Any
 
 from .. import app_settings
 
-_SIZES = {"qwen3-vl-4b": "4b", "qwen3-vl-8b": "8b"}
+_SIZES = {
+    "qwen3-vl-4b": "4b",
+    "qwen3-vl-8b": "8b",
+    "qwen3-vl-4b-convrot": "4b",
+    "qwen3-vl-8b-convrot": "8b",
+}
 
 
 def _size_token(name: str) -> str:
@@ -30,15 +35,23 @@ def _size_token(name: str) -> str:
     return ""
 
 
-def _rank(path: Path) -> tuple[int, int]:
+def is_converted(path: Path) -> bool:
+    """Comfy / Krea int8 ConvRot text encoders. Fizgig's captioner will not load these."""
+    name = path.name.lower().replace("_", "").replace("-", "")
+    return "convrot" in name or "int8" in name
+
+
+def _rank(path: Path) -> tuple[int, int, int]:
     name = path.name.lower()
-    if any(mark in name for mark in ("fp8", "nvfp4", "awq", "gptq")):
-        quality = 2
-    elif "int8" in name:
+    if is_converted(path):
         quality = 1
+    elif any(mark in name for mark in ("fp8", "nvfp4", "awq", "gptq")):
+        quality = 2
     else:
         quality = 0
-    return quality, len(str(path))
+    # A file whose name says convrot wins over a plain int8 export of the same size.
+    convrot = 0 if "convrot" in name else 1
+    return quality, convrot, len(str(path))
 
 
 def _configured_encoder(size: str) -> Path | None:
@@ -109,15 +122,36 @@ def _iter_encoders(root: Path):
                     yield Path(dirpath) / name
 
 
+def _encoders(size: str) -> list[Path]:
+    found = [path for root in _search_roots() for path in _iter_encoders(root) if _size_token(path.name) == size]
+    configured = _configured_encoder(size)
+    if configured is not None and all(path.resolve() != configured.resolve() for path in found):
+        found.append(configured)
+    return found
+
+
 def find_text_encoder(model_id: str) -> Path | None:
-    """The 4B or 8B text encoder to caption with, or None when none is on disk."""
+    """The 4B or 8B text encoder to caption with, or None when none is on disk.
+
+    ``qwen3-vl-4b-convrot`` and ``qwen3-vl-8b-convrot`` are the converted
+    int8 ConvRot files. The plain ids keep a bf16 file when one is set, and
+    fall back to a converted file only when that is all that is on disk.
+    """
     size = _SIZES.get(model_id, "")
     if not size:
         return None
-    configured = _configured_encoder(size)
-    if configured is not None:
-        return configured
-    found = [path for root in _search_roots() for path in _iter_encoders(root) if _size_token(path.name) == size]
+    found = _encoders(size)
+    converted = [path for path in found if is_converted(path)]
+    if model_id.endswith("-convrot"):
+        if not converted:
+            return None
+        return min(converted, key=_rank)
+    plain = [path for path in found if not is_converted(path)]
+    if plain:
+        configured = _configured_encoder(size)
+        if configured is not None and not is_converted(configured):
+            return configured
+        return min(plain, key=_rank)
     if not found:
         return None
     return min(found, key=_rank)
@@ -203,9 +237,14 @@ def load_state_dict(path: Path, device: str = "cpu") -> dict[str, Any]:
             continue
         tensor = value.to(device=device)
         if key.endswith(".weight") and value.dtype == torch.int8:
-            scale_key = key + "_scale"
-            if scale_key not in raw:
+            module = key[: -len(".weight")]
+            scale = raw.get(module + ".weight_scale")
+            if scale is None:
+                scale = raw.get(module + ".scale_weight")
+            if scale is None:
                 raise RuntimeError(f"{path.name} is missing the scale for {key}.")
-            tensor = _dequantize(tensor, raw[scale_key].to(device=device), specs.get(key[: -len(".weight")], {}))
+            spec = dict(specs.get(module, {}))
+            spec.setdefault("format", "int8_tensorwise")
+            tensor = _dequantize(tensor, scale.to(device=device), spec)
         weights[_hf_key(key)] = tensor
     return weights

@@ -10,12 +10,7 @@ if str(REPO) not in sys.path:
 
 from src.captioners import CAPTIONERS, caption_image
 from src.captioners.joycaption import prompt_for
-from src.captioners.qwen_profiles import (
-    CAPTION_INSTRUCTION,
-    CUSTOM_LABEL,
-    PROFILE_LABELS,
-    resolve_instruction,
-)
+from src.captioners.qwen_profiles import CAPTION_INSTRUCTION, PROFILE_LABELS, resolve_instruction
 from src.captioners.wd_tagger import CHARACTER, GENERAL_MIN, RATING, select_tags
 
 
@@ -68,17 +63,16 @@ class CaptionerTests(unittest.TestCase):
         labels = [item["tasks"] for item in CAPTIONERS if item["id"] == "qwen3-vl-4b"][0]
         self.assertEqual(labels, list(PROFILE_LABELS))
         self.assertEqual(labels[0], "Training caption (person or character)")
-        self.assertEqual(labels[-1], CUSTOM_LABEL)
-        self.assertIn("Style — contents only (trigger word names the style)", labels)
+        self.assertEqual(labels[-1], "Style — contents only (trigger word names the style)")
+        self.assertNotIn("Custom…", labels)
         self.assertIn("single sentence", resolve_instruction(labels[0]))
         self.assertEqual(resolve_instruction(labels[0]), CAPTION_INSTRUCTION)
         concept = resolve_instruction("concept", concept="a backflip")
         self.assertIn("a backflip", concept)
         self.assertNotIn("{concept}", concept)
-        edited = "Name only the hats."
-        self.assertEqual(resolve_instruction(CUSTOM_LABEL, edited), edited)
-        self.assertEqual(resolve_instruction("custom", ""), CAPTION_INSTRUCTION)
         self.assertIn("2-3 factual sentences", resolve_instruction("Detailed"))
+        with self.assertRaises(ValueError):
+            resolve_instruction("Custom…")
         with self.assertRaises(ValueError):
             resolve_instruction("Not a profile")
 

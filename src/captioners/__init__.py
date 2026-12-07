@@ -76,7 +76,20 @@ def list_captioners() -> list[dict[str, object]]:
             else:
                 row["detail"] = "No text encoder of this size is set. The Instruct checkpoint downloads the first time you caption."
             row["profiles"] = profiles_for_api()
+            converted = find_text_encoder(model_id + "-convrot")
+            plain = found
+            same = (
+                converted is not None
+                and plain is not None
+                and converted.resolve() == plain.resolve()
+            )
         listed.append(row)
+        if model_id.startswith("qwen3-vl") and converted is not None and not same:
+            extra = dict(row)
+            extra["id"] = model_id + "-convrot"
+            extra["label"] = f"{row['label']} (converted)"
+            extra["detail"] = f"Uses {converted.name}, a converted text encoder."
+            listed.append(extra)
     return listed
 
 
@@ -84,6 +97,13 @@ def captioner_by_id(model_id: str) -> dict[str, object] | None:
     for item in CAPTIONERS:
         if item["id"] == model_id:
             return dict(item)
+    if model_id.endswith("-convrot"):
+        base = captioner_by_id(model_id.removesuffix("-convrot"))
+        if base is None:
+            return None
+        base["id"] = model_id
+        base["label"] = f"{base['label']} (converted)"
+        return base
     return None
 
 
@@ -141,7 +161,7 @@ def caption_image(
         from .florence_large import caption_file
 
         return caption_file(image_path, task, trigger, max_tokens=max_tokens)
-    if model_id in {"qwen3-vl-8b", "qwen3-vl-4b"}:
+    if model_id.startswith("qwen3-vl"):
         from .qwen3vl import caption_file
 
         return caption_file(

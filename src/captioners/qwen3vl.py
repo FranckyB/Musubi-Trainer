@@ -127,6 +127,10 @@ def _processor_source(repo_id: str) -> str:
     return repo_id
 
 
+def base_model_id(model_id: str) -> str:
+    return model_id.removesuffix("-convrot") if model_id.endswith("-convrot") else model_id
+
+
 def _load_local(model_id: str, path: Path) -> Any:
     import torch
     from accelerate import init_empty_weights
@@ -134,7 +138,7 @@ def _load_local(model_id: str, path: Path) -> Any:
 
     from .qwen_files import load_state_dict
 
-    config = Qwen3VLConfig.from_dict(CONFIGS[model_id])
+    config = Qwen3VLConfig.from_dict(CONFIGS[base_model_id(model_id)])
     with init_empty_weights():
         model = Qwen3VLForConditionalGeneration._from_config(config)
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -151,8 +155,11 @@ def _load_local(model_id: str, path: Path) -> Any:
 
 
 def _load(model_id: str) -> tuple[Any, Any]:
-    repo_id, folder_name = MODELS[model_id]
+    base_id = base_model_id(model_id)
+    repo_id, folder_name = MODELS[base_id]
     weights = find_text_encoder(model_id)
+    if model_id.endswith("-convrot") and weights is None:
+        raise RuntimeError(f"No converted Qwen3-VL { '8B' if base_id.endswith('8b') else '4B' } text encoder is on disk.")
     ref = str(weights) if weights is not None else model_ref(repo_id, folder_name)
     if _loaded["model"] is not None and _loaded["ref"] == ref:
         return _loaded["model"], _loaded["processor"]
@@ -252,7 +259,7 @@ def caption_file(
     instruction: str = "",
     concept: str = "",
 ) -> str:
-    if model_id not in MODELS:
+    if base_model_id(model_id) not in MODELS:
         raise ValueError(f"Unknown Qwen3-VL model {model_id}")
     # Resolve before any weight load so an unknown profile cannot start a download.
     prompt = resolve_instruction(task, instruction, concept)
