@@ -29,6 +29,7 @@ from src.dataset_face_crop import (
     exact_size,
     frame_box,
     insightface_model_dir,
+    parse_options,
     run_crops,
     source_images,
     subject_box,
@@ -357,6 +358,13 @@ class MissingFaceTests(unittest.TestCase):
         plain = run_crops(self.folder, CropOptions(mode="resize", megapixels=4.2))
         self.assertEqual(plain.resized, 1)
         self.assertTrue((self.folder / "originals_2" / "0015.png").is_file())
+
+
+class InsightFaceOnlyTests(unittest.TestCase):
+    def test_a_yolo_request_does_not_select_that_finder(self) -> None:
+        options = parse_options({"mode": "face", "detector": "yolo", "yolo_model": "anime.onnx"})
+        self.assertEqual(options.detector, "insightface")
+        self.assertEqual(options.yolo_model, "")
 
 
 class FaceModelDownloadTests(unittest.TestCase):
