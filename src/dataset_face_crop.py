@@ -114,13 +114,13 @@ class FaceBox:
 
 @dataclass
 class CropOptions:
-    mode: str = "resize_face"
+    mode: str = "face"
     megapixels: float = 1.0
     face: str = "largest"
     zoom: str = "face"
     ratio: str = "auto"
-    padding: float = 20.0
-    min_face: int = MIN_FACE_PX
+    padding: float = 30.0
+    min_face: int = 512
     detector: str = "insightface"
     yolo_model: str = ""
 
@@ -168,7 +168,7 @@ class CropReport:
 
 def parse_options(body: dict) -> CropOptions:
     """Check the sheet's fields. Raises ValueError with a sentence for the UI."""
-    mode = str(body.get("mode") or "resize_face")
+    mode = str(body.get("mode") or "face")
     if mode not in MODES:
         raise ValueError("Pick what to do.")
     raw_mp = str(body.get("megapixels") if body.get("megapixels") is not None else "1.0").strip()
@@ -184,13 +184,13 @@ def parse_options(body: dict) -> CropOptions:
     if ratio not in RATIOS:
         raise ValueError("Pick a ratio.")
     try:
-        padding = float(body.get("padding", 20))
+        padding = float(body.get("padding", 30))
     except (TypeError, ValueError):
         raise ValueError("Padding is a percentage.") from None
     if not math.isfinite(padding) or not 0 <= padding <= 300:
         raise ValueError("Padding is a percentage from 0 to 300.")
     try:
-        min_face = int(float(body.get("min_face", MIN_FACE_PX)))
+        min_face = int(float(body.get("min_face", 512)))
     except (TypeError, ValueError):
         raise ValueError("Min face width is a number of pixels.") from None
     if min_face < 0 or min_face > 10000:
