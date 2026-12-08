@@ -16,6 +16,7 @@ from urllib.parse import quote
 
 from PIL import Image, ImageDraw, ImageOps
 
+from ..captioners import training_captioner_guard
 from ..dataset_masks import reset_masked_choice, set_masked_choice
 from ..launcher_shared import (
     DATASET_NAME_PATTERN,
@@ -451,8 +452,8 @@ class TrainQueue:
             raise DatasetError("Source job has no datasets.")
         for item in datasets:
             dataset_name = _text(item.get("name")) if isinstance(item, dict) else _text(item)
-            if not DATASET_NAME_PATTERN.fullmatch(dataset_name) or not (self.datasets_root / dataset_name).is_dir():
-                raise DatasetError(f"Dataset folder not found: {dataset_name}.", 404)
+            if not DATASET_NAME_PATTERN.fullmatch(dataset_name):
+                raise DatasetError(f"Invalid dataset name: {dataset_name}.")
         duplicate = dict(source)
         duplicate.update(
             id=duplicate_name,
@@ -1005,13 +1006,15 @@ class TrainQueue:
         explicit = "masked_loss" in job
         token = set_masked_choice(choice if explicit else None)
         try:
-            output_dir = prepare_job_folder(self.jobs_root, self.datasets_root, job)
-            # Re-read so a stop that landed during prep is not overwritten.
-            job = self._read(name)
-            job["output_dir"] = str(output_dir)
-            job["training_dir"] = str(self.jobs_root / name)
-            self._write(job)
-            code = self._runner(job, self._note, self._cancel.is_set)
+            self._note("Unloading caption models before training…")
+            with training_captioner_guard():
+                output_dir = prepare_job_folder(self.jobs_root, self.datasets_root, job)
+                # Re-read so a stop that landed during prep is not overwritten.
+                job = self._read(name)
+                job["output_dir"] = str(output_dir)
+                job["training_dir"] = str(self.jobs_root / name)
+                self._write(job)
+                code = self._runner(job, self._note, self._cancel.is_set)
             if self._cancel.is_set():
                 status = "cancelled"
                 message = "Stopped."

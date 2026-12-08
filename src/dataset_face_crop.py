@@ -12,8 +12,8 @@ The resize, face pick, and detail-crop spot follow Fizgig's Image Prep
   width/height is closest on a log scale. An exact tie prefers 3×4, then
   1×1, then 4×3. A fixed ratio skips that choice.
 
-Original files are never moved, deleted, or overwritten. New files are
-written beside them.
+Face-only crops are written beside their originals. Resize modes move
+originals into ``originals/`` and write resized PNGs beside that folder.
 
 People's faces use InsightFace buffalo_l (RetinaFace + gender/age), the same
 finder Fizgig uses. The first run downloads ``det_10g.onnx`` and
@@ -191,7 +191,7 @@ def parse_options(body: dict) -> CropOptions:
         raise ValueError("Padding is a percentage from 0 to 300.")
     try:
         min_face = int(float(body.get("min_face", 512)))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ValueError("Min face width is a number of pixels.") from None
     if min_face < 0 or min_face > 10000:
         raise ValueError("Min face width is from 0 to 10000 px.")
@@ -210,12 +210,8 @@ def parse_options(body: dict) -> CropOptions:
 
 
 def target_area(mp: float) -> int:
-    """Training's target area: the square side floored to the 16px bucket.
-
-    1.0 MP is 992×992, the same figure Fizgig's prep uses.
-    """
-    side = max(BUCKET, int(math.sqrt(max(0.0, mp) * 1_000_000)) // BUCKET * BUCKET)
-    return side * side
+    """Requested pixel area, without training-bucket rounding."""
+    return max(1, round(mp * 1_000_000))
 
 
 def output_size(size: tuple[int, int], area: int) -> tuple[int, int]:
@@ -224,13 +220,13 @@ def output_size(size: tuple[int, int], area: int) -> tuple[int, int]:
         return width, height
     scale = math.sqrt(area / (width * height))
     return (
-        max(BUCKET, int(width * scale) // BUCKET * BUCKET),
-        max(BUCKET, int(height * scale) // BUCKET * BUCKET),
+        max(1, int(width * scale)),
+        max(1, int(height * scale)),
     )
 
 
 def resize_image(img: Image.Image, area: int) -> tuple[Image.Image, bool]:
-    """Shrink to about ``area`` pixels, aspect kept, never upscaling."""
+    """Shrink toward ``area`` pixels, aspect kept to pixel precision, never upscaling."""
     if img.size[0] * img.size[1] <= area:
         return img, False
     new = output_size(img.size, area)
@@ -385,17 +381,6 @@ def _crop_mask(dataset: Path, source: Path, output: Path, box: tuple[int, int, i
     _atomic_png(cropped, mask_path_for(dataset, output))
 
 
-def _resize_mask(dataset: Path, source: Path, output: Path, size: tuple[int, int]) -> None:
-    mask_file = mask_path_for(dataset, source)
-    if not mask_file.is_file():
-        return
-    with Image.open(mask_file) as mask:
-        mask = mask.convert("L")
-        if mask.size != size:
-            mask = mask.resize(size, Image.NEAREST)
-        _atomic_png(mask, mask_path_for(dataset, output))
-
-
 def _detail_map(gray: Image.Image) -> np.ndarray:
     values = np.asarray(gray, dtype=np.float32)
     return np.abs(np.diff(values, axis=0))[:, :-1] + np.abs(np.diff(values, axis=1))[:-1, :]
@@ -472,6 +457,19 @@ def _line(file_name: str, text: str) -> dict[str, str]:
     return {"file": file_name, "line": f"{file_name}: {text}"}
 
 
+def load_face_detector(options: CropOptions, log: Callable[[str], None] | None = None) -> Callable[[Image.Image], list[FaceBox]]:
+    if options.detector in ("insightface", "auto"):
+        try:
+            import insightface  # noqa: F401
+        except ImportError:
+            pass
+        else:
+            ensure_insightface_models(log=log)
+    model = FaceFinder(options.detector, options.yolo_model)
+    model.load()
+    return model.detect
+
+
 def run_crops(
     dataset: Path,
     options: CropOptions,
@@ -481,26 +479,17 @@ def run_crops(
     progress: Callable[[int, str, list[dict[str, str]]], None] | None = None,
     images: list[Path] | None = None,
 ) -> CropReport:
-    """Run one prep over the dataset's own pictures. Derivatives are not sources.
+    """Run one prep over dataset pictures. Only resize accepts crop derivatives.
 
-    ``images`` limits the run to those files. Callers pass originals only.
+    ``images`` limits the run to those files.
     """
     report = CropReport()
-    images = source_images(dataset) if images is None else [
-        path for path in images if not is_output_name(path.name)
+    images = (training_images(dataset) if options.mode == "resize" else source_images(dataset)) if images is None else [
+        path for path in images if options.mode == "resize" or not is_output_name(path.name)
     ]
     finder = detect
     if finder is None and options.uses_faces:
-        if options.detector in ("insightface", "auto"):
-            try:
-                import insightface  # noqa: F401
-            except Exception:
-                pass
-            else:
-                ensure_insightface_models(log=lambda line: progress(0, line, []) if progress else None)
-        model = FaceFinder(options.detector, options.yolo_model)
-        model.load()
-        finder = model.detect
+        finder = load_face_detector(options, log=lambda line: progress(0, line, []) if progress else None)
 
     def stopped() -> bool:
         return bool(stop and stop())
@@ -523,49 +512,21 @@ def run_crops(
     return report
 
 
-def _originals_dir(folder: Path) -> Path:
-    """One ``originals`` folder beside the pictures. Later runs reuse it."""
-    return folder / ORIGINALS_DIR
+def _resize_and_archive(dataset: Path, path: Path, area: int, report: CropReport) -> None:
+    """Resize from the full-resolution stage and preserve independent resize history."""
+    from .web.manual_crop import resize_image_file
 
-
-def _archive_original(path: Path) -> Path:
-    folder = _originals_dir(path.parent)
-    folder.mkdir(parents=True, exist_ok=True)
-    dest = folder / path.name
-    number = 2
-    while dest.exists():
-        dest = folder / f"{path.stem}_{number}{path.suffix}"
-        number += 1
-    shutil.move(str(path), str(dest))
-    return dest
-
-
-def _resize_and_archive(dataset: Path, path: Path, image: Image.Image, area: int, report: CropReport) -> None:
-    """Write the resized PNG in the dataset and move the source into ``originals``."""
-    original_size = image.size
-    resized, changed = resize_image(image, area)
-    output = path.with_name(f"{path.stem}.png")
-    same_file = output.resolve() == path.resolve()
-    if same_file:
-        archived = _archive_original(path)
-        _atomic_png(resized, output)
-    else:
-        _reject_same_file(path, output)
-        _atomic_png(resized, output)
-        archived = _archive_original(path)
-    mask = mask_path_for(dataset, path)
-    if mask.is_file():
-        shutil.copy2(mask, archived.parent / mask.name)
-    _resize_mask(dataset, path, output, resized.size)
+    result = resize_image_file(dataset, path, area)
+    original_size, resized_size = result["before"], result["after"]
     report.resized += 1
     change = (
-        f"resized {original_size[0]}×{original_size[1]} → {resized.size[0]}×{resized.size[1]} as {output.name}"
-        if changed else
-        f"already at or under the target size, kept as {output.name}"
+        f"resized {original_size[0]}×{original_size[1]} → {resized_size[0]}×{resized_size[1]} as {result['file']}"
+        if original_size != resized_size else
+        f"already at or under the target size, kept as {result['file']}"
     )
     report.results.append(_line(
         path.name,
-        f"{change}. Original moved to {archived.parent.name}/.",
+        f"{change}. Original moved to {result['backup']}. Pre-resize version can be restored.",
     ))
 
 
@@ -577,6 +538,12 @@ def _one(
     area: int,
     report: CropReport,
 ) -> None:
+    if options.mode == "resize":
+        _resize_and_archive(dataset, path, area, report)
+        return
+    from .web.manual_crop import guard_automatic_crop
+
+    guard_automatic_crop(dataset, path)
     image = load_image(path)
     chosen: FaceBox | None = None
     note = ""
@@ -617,7 +584,7 @@ def _one(
     if chosen is not None:
         _write_crop(dataset, path, image, options, chosen, note, area, report, keep_original=not options.resizes)
     if options.resizes:
-        _resize_and_archive(dataset, path, image, area, report)
+        _resize_and_archive(dataset, path, area, report)
     return
 
 
@@ -1049,4 +1016,3 @@ def _parse_names(meta: dict) -> dict[int, str] | None:
         return {int(key): str(value) for key, value in parsed.items()}
     except Exception:
         return None
-

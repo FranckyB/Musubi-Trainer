@@ -25,6 +25,28 @@ def _rgb(path: Path) -> None:
 
 
 class TrainQueueTests(unittest.TestCase):
+    def test_queue_releases_caption_models_before_prep_and_runner(self) -> None:
+        from unittest.mock import patch
+        from src.captioners import caption_image
+        self.queue.create_jobs([{"name": "Run", "datasets": ["Ada"], "model": "sdxl"}])
+        order = []
+
+        def prepare(*_args):
+            order.append("prep")
+            return self.jobs / "Run/output"
+
+        def run(*_args):
+            order.append("run")
+            with self.assertRaisesRegex(RuntimeError, "while training"):
+                caption_image("joycaption", "Descriptive", self.datasets / "Ada/0001.png")
+            return 0
+
+        self.queue._runner = run
+        with patch("src.captioners.unload_captioner", side_effect=lambda: order.append("unload")), \
+             patch("src.web.train_queue.prepare_job_folder", side_effect=prepare):
+            self.assertEqual(self.queue._run_current("Run"), "done")
+        self.assertEqual(order, ["unload", "prep", "run"])
+
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)

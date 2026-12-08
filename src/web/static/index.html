@@ -52,6 +52,9 @@
     background: #20242a;
   }
   .toolbar .tool-btn, .toolbar .icon-btn, .toolbar .start { flex: 0 0 auto; }
+  .selection-controls { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 8px; padding-right: 14px; margin-right: 4px; border-right: 1px solid var(--line); }
+  .selection-controls .hint { white-space: nowrap; }
+  .toolbar-separator { flex: 0 0 1px; align-self: center; height: 24px; background: var(--line); margin: 0 4px; }
   .dataset-scroll { flex: 1; min-height: 120px; overflow: auto; padding: 12px 14px 14px; }
   .cards { display: flex; flex-wrap: wrap; gap: 16px; align-content: flex-start; }
   .card { width: 188px; background: #1a1d22; border: 2px solid #2c3138; border-radius: 6px; overflow: hidden; text-align: left; padding: 0; position: relative; }
@@ -396,17 +399,36 @@
   .modal.face-crop .field { margin-top: 0; font-size: 13px; color: var(--text); }
   .modal.face-crop .field input, .modal.face-crop .field select { height: 32px; font-size: 13px; }
   .modal.face-crop .crop-pairs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; margin-top: 12px; }
-  .modal.face-crop .crop-pairs .field[hidden] { display: none; }
+  .modal.face-crop .crop-face-only[hidden] { display: none; }
   .modal.face-crop .crop-modes { margin: 12px 0 0; padding: 10px 12px 8px; border: 1px solid var(--line); }
   .modal.face-crop .crop-modes legend { padding: 0 6px; color: var(--text); font-size: 14px; font-weight: 600; }
   .modal.face-crop .choice { display: flex; gap: 8px; align-items: center; margin: 8px 0 0; color: var(--text); font-size: 14px; }
   .modal.face-crop .choice input { width: auto; height: auto; margin: 0; padding: 0; border: 0; background: transparent; accent-color: var(--blue); }
   @media (max-width: 520px) { .modal.face-crop .crop-pairs { grid-template-columns: 1fr; } }
-  .modal.face-crop .crop-log { max-height: 180px; overflow: auto; margin: 8px 0 0; padding: 8px; background: var(--bg-deep); border: 1px solid var(--line); color: var(--text); font: 13px/1.45 ui-monospace, monospace; white-space: pre-wrap; }
-  .modal.face-crop .crop-log:empty { display: none; }
   .modal.face-crop .tool-feedback { color: var(--text); font-size: 13px; white-space: pre-wrap; }
   .modal.face-crop details { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
   .modal.face-crop summary { cursor: pointer; color: var(--text); font-size: 14px; font-weight: 600; }
+  .manual-crop-stage { flex: none; height: min(56vh, 640px); min-height: 240px; display: flex; align-items: center; justify-content: center; overflow: hidden; background: var(--bg-deep); }
+  .manual-crop-stage canvas { max-width: 100%; max-height: 100%; touch-action: none; cursor: move; }
+  .manual-crop-controls { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin: 12px 0; }
+  .manual-crop-controls label { display: flex; align-items: center; gap: 8px; }
+  .crop-ratios { display: flex; gap: 6px; }
+  .crop-ratios [aria-pressed="true"] { background: #263d5a; border-color: #6ba6ff; color: #dcecff; }
+  .crop-editor-workspace { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 0 16px; padding: 0 16px 14px; }
+  .crop-editor-note { margin: 12px 16px; }
+  .crop-editor-workspace .crop-auto { grid-column: 1; grid-row: 1 / 3; }
+  .crop-editor-workspace .manual-crop-controls { grid-column: 2; margin-top: 0; gap: 10px; }
+  .crop-editor-workspace .manual-crop-stage { grid-column: 2; border: 1px solid var(--line); border-radius: 6px; }
+  .crop-auto { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; background: var(--bg-deep); }
+  .crop-auto summary { cursor: pointer; font-weight: 600; }
+  .crop-auto-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; margin-top: 12px; }
+  .crop-auto-fields .field { margin: 0; }
+  .crop-auto-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+  .crop-auto-actions label { display: flex; gap: 8px; align-items: center; }
+  @media (max-width: 820px) {
+    .crop-editor-workspace { display: flex; flex-direction: column; gap: 12px; }
+    .crop-editor-workspace .manual-crop-controls { margin: 0; }
+  }
   .modal .tool-feedback { border-top: 1px solid var(--line); margin: 12px 0 0; padding-top: 10px; color: var(--muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
   .fix-review audio { display: block; width: 100%; height: 36px; margin-top: 10px; }
   .text-preview { margin-top: 10px; max-height: 200px; overflow: auto; }
@@ -727,7 +749,11 @@
   <section class="view" id="view-library">
     <div class="toolbar">
       <button class="icon-btn" id="refresh" type="button" title="Rescan dataset folders">↻</button>
-      <button class="tool-btn" id="select-all" type="button">Select all</button>
+      <span class="toolbar-separator" role="separator" aria-orientation="vertical"></span>
+      <div class="selection-controls" role="group" aria-label="Dataset selection">
+        <button class="tool-btn" id="select-all" type="button">Select all</button>
+        <span class="hint" id="dataset-selection-count" role="status" aria-live="polite">0/0 selected</span>
+      </div>
       <button class="tool-btn" id="archive" type="button">Archive datasets</button>
       <button class="tool-btn" id="restore" type="button">Restore datasets</button>
       <button class="tool-btn" id="delete-datasets" type="button">Delete datasets</button>
@@ -740,7 +766,11 @@
       <button class="queue-grip" id="queue-grip" type="button" aria-label="Resize queue"></button>
       <div class="toolbar queue-tools">
         <button class="icon-btn" id="queue-refresh" type="button" title="Refresh queue">↻</button>
-        <button class="tool-btn" id="queue-select-all" type="button">Select all</button>
+        <span class="toolbar-separator" role="separator" aria-orientation="vertical"></span>
+        <div class="selection-controls" role="group" aria-label="Job selection">
+          <button class="tool-btn" id="queue-select-all" type="button">Select all</button>
+          <span class="hint" id="queue-selection-count" role="status" aria-live="polite">0/0 selected</span>
+        </div>
         <button class="tool-btn" id="queue-hold-selected" type="button">Disable selected</button>
         <button class="tool-btn" id="archive-jobs" type="button">Archive jobs</button>
         <button class="tool-btn" id="restore-jobs" type="button">Restore jobs</button>
@@ -759,9 +789,15 @@
 
   <section class="view" id="view-editor" hidden>
     <div class="editor-bar">
+      <button class="icon-btn" id="editor-refresh" type="button" title="Rescan this dataset folder" aria-label="Refresh dataset">↻</button>
+      <span class="toolbar-separator" role="separator" aria-orientation="vertical"></span>
       <button class="tool-btn" id="back" type="button">Datasets</button>
       <strong id="editor-title"></strong>
       <span class="spacer"></span>
+      <div class="selection-controls" role="group" aria-label="Image and clip selection">
+        <button class="tool-btn" id="clip-select-all" type="button">Select all</button>
+        <span class="hint" id="clip-selection-count" role="status" aria-live="polite"></span>
+      </div>
       <button class="tool-btn" id="add-files" type="button">Add files</button>
       <input id="file-input" type="file" multiple hidden>
       <button class="tool-btn" id="open-captions" type="button">Captions</button>
@@ -773,17 +809,15 @@
       <button class="mask-toggle" id="show-all-masks" type="button" aria-pressed="false" aria-label="Show masks" title="Show masks">
         <img src="/mask-toggle.png" alt="">
       </button>
-      <button class="tool-btn" id="open-delete-clips" type="button" aria-pressed="false">Select items</button>
       <button class="tool-btn" id="open-text" type="button">Edit text</button>
       <button class="tool-btn" id="open-dupes" type="button">Duplicates</button>
+      <button class="tool-btn" id="open-manual-crop" type="button">Crop images</button>
       <button class="tool-btn" id="open-crop" type="button">Image Resize</button>
     </div>
     <div class="editor-body"><div class="grid" id="grid"></div></div>
     <div class="clip-selection-tools" id="clip-selection-tools" hidden>
-      <button class="tool-btn" id="clip-select-all" type="button">Select all</button>
-      <span class="hint" id="clip-selection-count" role="status" aria-live="polite">0 selected</span>
       <button class="primary danger" id="clip-delete-selected" type="button" disabled>Delete selected</button>
-      <span class="hint">Click or drag across card names/borders to select. Previews, captions and editing controls remain available.</span>
+      <span class="hint">Click to select one; Ctrl/Cmd-click to toggle; Shift-click for a range. No selection means tools use all items.</span>
     </div>
   </section>
   <footer class="status-panel" id="status-panel">
@@ -904,12 +938,13 @@ let captionSettings = { trigger: "", task: "", maxTokens: 256, overwrite: false,
 let datasets = [];
 let archived = [];
 let selected = new Set();
+let datasetSelectionAnchor = null;
 let jobs = [];
 let queueSelected = new Set();
 let queueSelectionAnchor = "";
 let queueDragName = "";
 let editorName = null;
-let clipSelectionActive = false;
+let clipSelectionAnchor = null;
 const clipSelected = new Set();
 let clipPlayStem = "";
 let clipPlayTimer = 0;
@@ -932,14 +967,19 @@ async function api(path, options = {}) {
   if (!response.ok) throw new Error(data.error || response.statusText);
   return data;
 }
+const datasetMediaRevisions = new Map();
+function revisedMediaUrl(url, dataset) {
+  const revision = datasetMediaRevisions.get(dataset);
+  return revision ? `${url}${url.includes("?") ? "&" : "?"}v=${revision}` : url;
+}
 function mediaUrl(dataset, file) {
-  return `/media/${encodeURIComponent(dataset)}/${encodeURIComponent(file)}`;
+  return revisedMediaUrl(`/media/${encodeURIComponent(dataset)}/${encodeURIComponent(file)}`, dataset);
 }
 function videoThumbnailUrl(dataset, file) {
   return `/media/${encodeURIComponent(dataset)}/thumbnail/${encodeURIComponent(file)}`;
 }
 function maskUrl(dataset, stem) {
-  return `/media/${encodeURIComponent(dataset)}/mask/${encodeURIComponent(stem)}`;
+  return revisedMediaUrl(`/media/${encodeURIComponent(dataset)}/mask/${encodeURIComponent(stem)}`, dataset);
 }
 let runTimer = null;
 let toastTimer = null;
@@ -1008,7 +1048,7 @@ function modelPicker(current, keepCurrent = false, locked = false) {
 }
 function datasetThumbHtml(dataset, sizeClass = "dset-thumb") {
   if (!dataset) return `<span class="${sizeClass}"><span class="blank"></span></span>`;
-  if (dataset.thumb) return `<span class="${sizeClass}"><img src="${esc(dataset.thumb)}" alt=""></span>`;
+  if (dataset.thumb) return `<span class="${sizeClass}"><img src="${esc(revisedMediaUrl(dataset.thumb, dataset.name))}" alt=""></span>`;
   return `<span class="${sizeClass}"><span class="blank"></span></span>`;
 }
 function mediaCountLabel(dataset) {
@@ -1019,7 +1059,7 @@ function mediaCountLabel(dataset) {
   return `(${dataset.images || 0} Image${(dataset.images || 0) === 1 ? "" : "s"})`;
 }
 function tinyThumb(dataset) {
-  if (dataset && dataset.thumb) return `<img src="${esc(dataset.thumb)}" alt="">`;
+  if (dataset && dataset.thumb) return `<img src="${esc(revisedMediaUrl(dataset.thumb, dataset.name))}" alt="">`;
   return `<span class="blank"></span>`;
 }
 function datasetByName(name) { return datasets.find((d) => d.name === name); }
@@ -1036,7 +1076,7 @@ function countLabel(d) {
 function syncEditorTools(d) {
   const image = isImageDataset(d);
   const audio = d && d.media === "audio";
-  ["show-all-masks", "open-masks", "open-captions", "open-dupes", "open-crop"].forEach((id) => { $(id).hidden = !image; });
+  ["show-all-masks", "open-masks", "open-captions", "open-dupes", "open-crop", "open-manual-crop"].forEach((id) => { $(id).hidden = !image; });
   $("open-audio").hidden = image;
   $("open-audio").hidden = image || d.media !== "video";
   $("open-audio").textContent = "Extract audio";
@@ -1053,7 +1093,9 @@ function statusClass(text) {
 
 function renderCards() {
   $("delete-datasets").disabled = selected.size === 0;
-  $("select-all").textContent = datasets.length && selected.size === datasets.length ? "Select none" : "Select all";
+  $("select-all").textContent = selected.size ? "Clear selection" : "Select all";
+  $("select-all").disabled = !datasets.length;
+  $("dataset-selection-count").textContent = `${selected.size}/${datasets.length} selected`;
   const host = $("cards");
   if (!datasets.length) {
     host.innerHTML = `<p class="empty">No datasets in the folder. Create one, or restore an archived folder.</p>`;
@@ -1066,9 +1108,9 @@ function renderCards() {
       ? `<img src="${esc(videoThumbnailUrl(d.name, decodeURIComponent(d.preview_video.split("/").pop())))}" alt="" draggable="false">`
       : d.preview
       ? `<canvas data-card-wave="${esc(d.name)}" data-stem="${esc(d.preview)}" width="336" height="296"></canvas>`
-      : (d.thumb ? `<img src="${esc(d.thumb)}" alt="" draggable="false">` : "");
+      : (d.thumb ? `<img src="${esc(revisedMediaUrl(d.thumb, d.name))}" alt="" draggable="false">` : "");
     return `<article class="card${on}" data-name="${esc(d.name)}">
-      <button class="card-hit" type="button" data-select="${esc(d.name)}" aria-pressed="${selected.has(d.name)}">
+      <button class="card-hit" type="button" data-select="${esc(d.name)}" aria-pressed="${selected.has(d.name)}" title="Click to select. Ctrl/Cmd-click to toggle; Shift-click for a range. Double-click to edit.">
         <div class="thumb${imageThumb ? " image-thumb" : ""}">${thumb}</div>
         <span class="sr" style="position:absolute;left:-999px">${esc(d.name)}</span>
       </button>
@@ -1106,7 +1148,8 @@ function setQueueSelection(names, anchorName) {
 function updateQueueToolbar() {
   const total = jobs.length;
   const selectedCount = [...queueSelected].filter((name) => jobs.some((job) => job.name === name)).length;
-  $("queue-select-all").textContent = total && selectedCount === total ? "Select none" : "Select all";
+  $("queue-select-all").textContent = selectedCount ? "Clear selection" : "Select all";
+  $("queue-selection-count").textContent = `${selectedCount}/${total} selected`;
   $("queue-select-all").disabled = !total;
   const toggleable = jobs.filter((job) => queueSelected.has(job.name) && job.status !== "done" && job.status !== "running");
   const holdBtn = $("queue-hold-selected");
@@ -1147,7 +1190,7 @@ function renderQueue() {
     const action = running
       ? `<button class="stop-job" type="button" data-stop-job="${esc(job.name)}" title="Stop this job and continue with the next queued job">Stop</button>`
       : `<button class="del" type="button" data-delete-job="${esc(job.name)}" title="Delete job" aria-label="Delete job"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg></button>`;
-    return `<div class="${classes.join(" ")}" data-job="${esc(job.name)}" draggable="false">
+    return `<div class="${classes.join(" ")}" data-job="${esc(job.name)}" draggable="false" tabindex="0" aria-label="${esc(job.name)}${selected ? ", selected" : ""}">
       <button class="queue-drag" type="button" data-drag="${esc(job.name)}" title="Drag to reorder" aria-label="Reorder">≡</button>
       <label class="queue-enable" title="${done ? "Finished job" : (enabled ? "Enabled — uncheck to pause" : "Paused — check to enable")}"><input type="checkbox" data-hold-job="${esc(job.name)}" ${enabled ? "checked" : ""} ${done || running ? "disabled" : ""}></label>
       <div><div class="queue-thumb">${thumb}</div></div>
@@ -1171,17 +1214,22 @@ function selectQueueRow(name, { ctrl = false, shift = false } = {}) {
     }
     const start = Math.min(anchor, clicked);
     const end = Math.max(anchor, clicked);
-    setQueueSelection(jobs.slice(start, end + 1).map((job) => job.name), jobs[anchor].name);
+    const range = jobs.slice(start, end + 1).map((job) => job.name);
+    if (!ctrl) queueSelected.clear();
+    range.forEach((item) => queueSelected.add(item));
+    queueSelectionAnchor = jobs[anchor].name;
   } else if (ctrl || queueSelected.has(name)) {
     const next = new Set(queueSelected);
     if (next.has(name)) next.delete(name);
     else next.add(name);
-    setQueueSelection([...next], name);
+    queueSelected = next;
+    queueSelectionAnchor = name;
   } else {
     setQueueSelection([name], name);
   }
   $("queue-body").querySelectorAll(".queue-row[data-job]").forEach((row) => {
     row.classList.toggle("selected", queueSelected.has(row.dataset.job));
+    row.setAttribute("aria-label", `${row.dataset.job}${queueSelected.has(row.dataset.job) ? ", selected" : ""}`);
   });
   updateQueueToolbar();
 }
@@ -1249,7 +1297,7 @@ function showJobMenu(event, name) {
     <button type="button" data-job-action="delete" data-name="${esc(name)}">Delete Job</button>`;
   placeMenu(menu, event);
 }
-function bindPaintSelection(host, selector, isSelected, select, refresh, ignore = () => false) {
+function bindPaintSelection(host, selector, isSelected, select, refresh, ignore = () => false, start = null) {
   let drag = null;
   let pointerHandled = false;
   host.addEventListener("pointerdown", (event) => {
@@ -1262,7 +1310,10 @@ function bindPaintSelection(host, selector, isSelected, select, refresh, ignore 
     drag = { id: event.pointerId, rows, index: rows.indexOf(row), selected: !isSelected(row) };
     pointerHandled = true;
     row.setPointerCapture(event.pointerId);
-    select(row, drag.selected);
+    if (start) {
+      start(row, event);
+      drag.selected = isSelected(row);
+    } else select(row, drag.selected);
     refresh();
   });
   host.addEventListener("pointermove", (event) => {
@@ -1616,7 +1667,7 @@ function renderEditor() {
     const show = Boolean(shot.show && shot.has_mask);
     const src = show ? maskUrl(d.name, shot.stem) : mediaUrl(d.name, shot.file);
     return `<article class="pic" data-shot="${i}">
-      <div class="frame"><button class="pic-face" type="button" data-expand="${i}" title="Click to view full size. Click again to close."><img src="${esc(src)}" alt=""></button></div>
+      <div class="frame"><button class="pic-face" type="button" data-expand="${i}" title="Click to select. Double-click to view full size."><img src="${esc(src)}" alt=""></button></div>
       <div class="meta"><b title="${esc(shot.file)}">${esc(shot.file)}</b><span data-image-meta="${i}">${shot.w}×${shot.h} · ${megapixels(shot)} MP · ${shot.has_mask ? "has a mask" : "no mask"}</span></div>
       <textarea data-cap="${i}" spellcheck="false">${esc(shot.caption)}</textarea>
       <div class="actions">
@@ -1651,15 +1702,15 @@ async function reloadEditor() {
   renderEditor();
 }
 
-async function makeMasks(d, shot = null) {
+async function makeMasks(d, shot = null, targets = selectedDatasetShots(d, shot)) {
   setModalToolProcessing("masks", d.name, true);
   updateModalToolStatus("masks", d.name, "Starting mask generation…");
   try {
     const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/masks`, {
       method: "POST",
-      body: { kind: d.kind || "person", floor: Number(d.floor ?? 0.1), overwrite: shot ? true : Boolean(d.overwrite), ...(shot ? { file: shot.file } : {}) },
+      body: { kind: d.kind || "person", floor: Number(d.floor ?? 0.1), overwrite: shot ? true : Boolean(d.overwrite), ...(shot ? { file: shot.file } : { files: targets.map((item) => item.file) }) },
     });
-    const showMasks = shot ? [shot.stem] : (d.shots || []).map((item) => item.stem);
+    const showMasks = targets.map((item) => item.stem);
     pollTool("masks", job, `${d.name}: masks`, null, showMasks);
   } catch (error) {
     setModalToolProcessing("masks", d.name, false);
@@ -1725,7 +1776,7 @@ async function openEditor(name, navigate = true) {
   if (navigate && history.state?.dataset !== name) history.pushState({ dataset: name }, "");
   if (editorName !== name) {
     clipSelected.clear();
-    clipSelectionActive = false;
+    clipSelectionAnchor = null;
   }
   $("status-panel").classList.add("compact");
   editorName = name;
@@ -1861,11 +1912,6 @@ function toolKindLabel(kind) {
   if (kind === "crops") return "Image Resize";
   return "Audio";
 }
-function showCropResults(status) {
-  const host = $("crop-log");
-  if (!host || !status || !status.results) return;
-  host.textContent = status.results.map((row) => row.line).join("\n");
-}
 function toolProgressMessage(status) {
   const message = status.message || "Working…";
   return status.state === "running" && status.total ? `${message} (${status.done} of ${status.total})` : message;
@@ -1893,20 +1939,30 @@ function setModalToolProcessing(kind, dataset, processing) {
   const cancel = $("modal-close");
   if (cancel) cancel.disabled = processing;
   if ($("crop-run")) $("crop-run").disabled = processing;
+  if (processing && $("crop-restore-resize")) $("crop-restore-resize").disabled = true;
 }
 async function stopDatasetTool(kind) {
   const feedback = $("modal-tool-status") || $("audio-status");
+  if (feedback) feedback.dataset.stopRequested = "true";
   try {
-    await api(`/api/datasets/jobs/${kind}/cancel`, { method: "POST", body: { allow_idle: true } });
+    const status = await api(`/api/datasets/jobs/${kind}/cancel`, { method: "POST", body: { allow_idle: true } });
     if (($("modal-tool-status") || $("audio-status")) !== feedback) return;
+    if (status.state === "running") {
+      updateModalToolStatus(kind, status.dataset, status.message || "Stopping…");
+      return;
+    }
     delete $("modal-card").dataset.processing;
     closeModal();
   } catch (error) {
+    if (feedback) delete feedback.dataset.stopRequested;
     if (feedback) feedback.textContent = error.message;
     toast(error.message);
   }
 }
 function pollTool(kind, job, label, onFinished = null, showMasks = null) {
+  const feedback = $("modal-tool-status") || $("audio-status");
+  const ownsDialog = feedback?.dataset.tool === kind && feedback.dataset.dataset === job.dataset;
+  if (ownsDialog) delete feedback.dataset.stopRequested;
   setModalToolProcessing(kind, job.dataset, true);
   clearInterval(toolTimer);
   let seenDone = -1;
@@ -1919,7 +1975,6 @@ function pollTool(kind, job, label, onFinished = null, showMasks = null) {
       const message = toolProgressMessage(status);
       const activity = `${status.dataset || label} · ${toolKindLabel(kind)} · ${message}`;
       updateModalToolStatus(kind, status.dataset, message);
-      if (kind === "crops") showCropResults(status);
       setModalToolProcessing(kind, status.dataset, status.state === "running");
       const audioStatus = kind === "audio" ? $("audio-status") : null;
       if (audioStatus) audioStatus.textContent = message;
@@ -1950,6 +2005,8 @@ function pollTool(kind, job, label, onFinished = null, showMasks = null) {
       await loadShelf();
       if (kind === "masks") await refreshShotMasks(status.dataset, showMasks);
       else if (editorName === status.dataset) await reloadEditor();
+      if (status.state === "done" && ownsDialog && !feedback.dataset.stopRequested
+          && ($("modal-tool-status") || $("audio-status")) === feedback) closeModal();
     } catch (error) {
       updateModalToolStatus(kind, job.dataset, `Activity update failed: ${error.message}`);
       setToolStatus(`Activity update failed: ${error.message}`, "error");
@@ -2212,6 +2269,7 @@ function attachSettingHelp(card) {
   };
 }
 function openModal(html, kind) {
+  if ($("modal-card")._cropEditorCleanup) $("modal-card")._cropEditorCleanup();
   if ($("modal-card")._maskEditorCleanup) $("modal-card")._maskEditorCleanup();
   if ($("modal-card")._clipBenchCleanup) $("modal-card")._clipBenchCleanup();
   const playing = $("bench-audio");
@@ -2229,6 +2287,7 @@ function openModal(html, kind) {
   if (kind === "job" || kind === "settings") attachSettingHelp($("modal-card"));
 }
 function closeModal() {
+  if ($("modal-card")._cropEditorClose) { $("modal-card")._cropEditorClose(); return; }
   if ($("modal-card")._maskEditorClose) { $("modal-card")._maskEditorClose(); return; }
   if ($("modal-card").dataset.processing === "true") return;
   if ($("modal-card").dataset.busy === "true") return;
@@ -3334,6 +3393,7 @@ function audioBody(task, stems) {
 async function runAudio(task, stems, onFinished = null) {
   const d = datasetByName(editorName);
   if (!d) return;
+  if (!stems?.length) stems = selectedDatasetShots(d).map((shot) => shot.stem);
   if (task === "transcribe") {
     captionEpoch += 1;
     clearCaptionTimers(d.name);
@@ -3372,8 +3432,8 @@ function openTranscribe(stem = null) {
   const d = datasetByName(editorName);
   if (!d) return;
   const languages = AUDIO_LANGUAGES.map((name) => `<option ${name === transcribeSettings.language ? "selected" : ""}>${esc(name)}</option>`).join("");
-  openModal(`<h2>${stem ? "Transcribe clip" : "Transcribe all"}</h2>
-    <p class="note">Write captions for ${stem ? "this clip" : `audio clips in ${esc(d.name)}`}.</p>
+  openModal(`<h2>${esc(datasetToolTitle("Transcribe", d, stem ? d.shots.find((shot) => shot.stem === stem) : null))}</h2>
+    <p class="note">Write captions for ${stem ? "this clip" : `${esc(datasetToolScope(d))} in ${esc(d.name)}`}.</p>
     <label class="field">Language<select id="audio-language">${languages}</select></label>
     ${stem ? "" : `<label class="check"><input id="audio-overwrite" type="checkbox" ${transcribeSettings.overwrite ? "checked" : ""}> Overwrite existing captions</label>`}
     <div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="tool-btn" id="audio-stop" type="button">Stop</button><button class="primary" id="audio-run" type="button">Transcribe</button></div>
@@ -3392,9 +3452,9 @@ function openAutoSplit(stem) {
   const d = datasetByName(editorName);
   if (!d) return;
   const languages = AUDIO_LANGUAGES.map((name) => `<option ${name === "English" ? "selected" : ""}>${esc(name)}</option>`).join("");
-  const clips = (d.shots || []).filter((shot) => !isVideoShot(shot));
+  const clips = selectedDatasetShots(d).filter((shot) => !isVideoShot(shot));
   if (!clips.length) { toast("Extract audio from videos first, then select audio clips to split."); return; }
-  openModal(`<h2>Auto-Split</h2>
+  openModal(`<h2>${esc(datasetToolTitle("Auto-Split", { ...d, shots: clips }, stem ? clips.find((shot) => shot.stem === stem) : null))}</h2>
     <p class="note">Choose clips, then split speech at sentence pauses. Sources and short pieces move to processed/. Nothing is deleted.</p>
     ${stem ? "" : audioSelectionHtml(clips)}
     <label class="check"><input id="split-minimax" type="checkbox"> MiniMax compatible (5.2 seconds)</label>
@@ -3465,8 +3525,8 @@ function bindAudioSelection() {
 function openFixAudio() {
   const d = datasetByName(editorName);
   if (!d) return;
-  const clips = (d.shots || []).filter((shot) => !isVideoShot(shot));
-  openModal(`<h2>Fix audio</h2>
+  const clips = selectedDatasetShots(d).filter((shot) => !isVideoShot(shot));
+  openModal(`<h2>${esc(datasetToolTitle("Fix audio", { ...d, shots: clips }))}</h2>
     <p class="note">Check selected clips for music and noise, clean only when needed, then normalize. Originals are saved for Revert. Captions are unchanged.</p>
     ${audioSelectionHtml(clips)}
     <div class="fix-review" id="fix-review" hidden>
@@ -3541,14 +3601,35 @@ function openFixAudio() {
     await process("fix", stems);
   };
 }
+function selectedDatasetShots(d = datasetByName(editorName), shot = null) {
+  if (shot && typeof shot.file === "string") return [shot];
+  const shots = d?.shots || [];
+  const selected = shots.filter((item) => clipSelected.has(item.file));
+  return selected.length ? selected : shots;
+}
+function datasetToolScope(d = datasetByName(editorName)) {
+  const count = (d?.shots || []).filter((shot) => clipSelected.has(shot.file)).length;
+  const noun = isImageDataset(d) ? "image" : "item";
+  const total = count || (d?.shots || []).length;
+  return count ? `${count} selected ${noun}${count === 1 ? "" : "s"}` : `all ${total} ${noun}${total === 1 ? "" : "s"}`;
+}
+function datasetToolTitle(title, d, shot = null) {
+  const targets = selectedDatasetShots(d, shot);
+  const noun = isImageDataset(d) ? "image" : "item";
+  const count = `${targets.length} ${noun}${targets.length === 1 ? "" : "s"}`;
+  const scoped = shot || (d.shots || []).some((item) => clipSelected.has(item.file));
+  return `${title} — ${scoped ? `${count} selected` : `All ${count}`}`;
+}
+function renameDatasetSelection(before, after) {
+  if (clipSelected.delete(before) && after) clipSelected.add(after);
+  if (clipSelectionAnchor === before) clipSelectionAnchor = after || null;
+}
 function refreshClipSelection() {
   const d = datasetByName(editorName);
-  const active = Boolean(d && clipSelectionActive);
+  const active = Boolean(d);
   const files = new Set((d?.shots || []).map((shot) => shot.file));
   for (const file of clipSelected) if (!files.has(file)) clipSelected.delete(file);
-  $("clip-selection-tools").hidden = !active;
-  $("open-delete-clips").textContent = active ? "Done selecting" : "Select items";
-  $("open-delete-clips").setAttribute("aria-pressed", String(active));
+  $("clip-selection-tools").hidden = !clipSelected.size;
   $("grid").classList.toggle("clip-selecting", active);
   document.querySelectorAll("#grid .pic[data-shot]").forEach((row) => {
     const shot = d?.shots[Number(row.dataset.shot)];
@@ -3557,9 +3638,11 @@ function refreshClipSelection() {
     row.tabIndex = active ? 0 : -1;
     row.setAttribute("aria-label", `${shot?.file || "Clip"}${selected ? ", selected" : ""}`);
   });
-  $("clip-selection-count").textContent = `${clipSelected.size} selected`;
-  $("clip-select-all").textContent = files.size && clipSelected.size === files.size ? "Select none" : "Select all";
+  $("clip-selection-count").textContent = `${clipSelected.size}/${files.size} selected`;
+  $("clip-selection-count").title = `Tools apply to: ${datasetToolScope(d)}`;
+  $("clip-select-all").textContent = clipSelected.size ? "Clear selection" : "Select all";
   $("clip-delete-selected").disabled = !clipSelected.size;
+  $("open-transcribe").textContent = clipSelected.size ? "Transcribe selected" : "Transcribe all";
 }
 function selectGridClip(row, on) {
   const shot = datasetByName(editorName)?.shots[Number(row.dataset.shot)];
@@ -3567,27 +3650,36 @@ function selectGridClip(row, on) {
   if (on) clipSelected.add(shot.file);
   else clipSelected.delete(shot.file);
 }
-function clipSelectionIgnored(event) {
-  return !clipSelectionActive || Boolean(event.target.closest("button, textarea, .frame"));
+$("grid").addEventListener("keydown", (event) => {
+  if (!event.target.matches(".pic[data-shot]") || ![" ", "Enter"].includes(event.key)) return;
+  event.preventDefault();
+  selectDatasetItem(event.target, event);
+});
+function selectDatasetItem(row, event) {
+  const shots = datasetByName(editorName)?.shots || [];
+  const index = Number(row.dataset.shot), shot = shots[index];
+  if (!shot) return;
+  if (event.shiftKey && clipSelectionAnchor !== null) {
+    const anchor = shots.findIndex((item) => item.file === clipSelectionAnchor);
+    if (!event.ctrlKey && !event.metaKey) clipSelected.clear();
+    const start = anchor < 0 ? index : anchor;
+    for (let i = Math.min(start, index); i <= Math.max(start, index); i++) clipSelected.add(shots[i].file);
+  } else {
+    if (event.ctrlKey || event.metaKey || clipSelected.has(shot.file)) selectGridClip(row, !clipSelected.has(shot.file));
+    else { clipSelected.clear(); clipSelected.add(shot.file); }
+    clipSelectionAnchor = shot.file;
+  }
+  refreshClipSelection();
 }
 bindPaintSelection($("grid"), ".pic[data-shot]",
   (row) => clipSelected.has(datasetByName(editorName)?.shots[Number(row.dataset.shot)]?.file),
-  selectGridClip, refreshClipSelection, clipSelectionIgnored);
-$("grid").addEventListener("keydown", (event) => {
-  if (!clipSelectionActive || !event.target.matches(".pic[data-shot]") || ![" ", "Enter"].includes(event.key)) return;
-  event.preventDefault();
-  const row = event.target;
-  const shot = datasetByName(editorName)?.shots[Number(row.dataset.shot)];
-  selectGridClip(row, !clipSelected.has(shot?.file));
-  refreshClipSelection();
-});
-$("open-delete-clips").onclick = () => {
-  clipSelectionActive = !clipSelectionActive;
-  refreshClipSelection();
-};
+  selectGridClip, refreshClipSelection,
+  (event) => Boolean(event.target.closest("textarea, input, select, button:not([data-expand])")
+    || (event.target.closest(".frame") && !event.target.closest("[data-expand]"))),
+  selectDatasetItem);
 $("clip-select-all").onclick = () => {
   const shots = datasetByName(editorName)?.shots || [];
-  const all = shots.length && shots.every((shot) => clipSelected.has(shot.file));
+  const all = clipSelected.size > 0;
   clipSelected.clear();
   if (!all) shots.forEach((shot) => clipSelected.add(shot.file));
   refreshClipSelection();
@@ -4082,6 +4174,37 @@ async function deleteDatasets(names) {
   }
 }
 $("delete-datasets").onclick = () => deleteDatasets([...selected]).catch((error) => toast(error.message));
+function refreshDatasetSelection() {
+  document.querySelectorAll("#cards .card[data-name]").forEach((row) => {
+    const on = selected.has(row.dataset.name);
+    row.classList.toggle("selected", on);
+    row.querySelector(".card-hit").setAttribute("aria-pressed", String(on));
+  });
+  $("select-all").textContent = selected.size ? "Clear selection" : "Select all";
+  $("select-all").disabled = !datasets.length;
+  $("dataset-selection-count").textContent = `${selected.size}/${datasets.length} selected`;
+  $("delete-datasets").disabled = !selected.size;
+}
+function selectDatasetCard(row, event) {
+  const name = row.dataset.name;
+  const index = datasets.findIndex((d) => d.name === name);
+  if (index < 0) return;
+  if (event.shiftKey && datasetSelectionAnchor !== null) {
+    const anchor = datasets.findIndex((d) => d.name === datasetSelectionAnchor);
+    if (!event.ctrlKey && !event.metaKey) selected.clear();
+    const start = anchor < 0 ? index : anchor;
+    for (let i = Math.min(start, index); i <= Math.max(start, index); i++) selected.add(datasets[i].name);
+  } else {
+    if (event.ctrlKey || event.metaKey || selected.has(name)) {
+      if (selected.has(name)) selected.delete(name); else selected.add(name);
+    } else {
+      selected.clear();
+      selected.add(name);
+    }
+    datasetSelectionAnchor = name;
+  }
+  refreshDatasetSelection();
+}
 bindPaintSelection($("cards"), ".card[data-name]",
   (row) => selected.has(row.dataset.name),
   (row, on) => {
@@ -4089,20 +4212,21 @@ bindPaintSelection($("cards"), ".card[data-name]",
     row.classList.toggle("selected", on);
     row.querySelector(".card-hit").setAttribute("aria-pressed", String(on));
   },
-  () => {
-    $("select-all").textContent = datasets.length && selected.size === datasets.length ? "Select none" : "Select all";
-    $("delete-datasets").disabled = selected.size === 0;
-  },
-  (event) => Boolean(event.target.closest("[data-edit]")));
+  refreshDatasetSelection,
+  (event) => Boolean(event.target.closest("[data-edit]")),
+  selectDatasetCard);
 $("cards").addEventListener("click", (event) => {
   const edit = event.target.closest("[data-edit]");
   if (edit) { openEditor(edit.dataset.edit); return; }
-  const hit = event.target.closest("[data-select]");
-  if (!hit) return;
-  const name = hit.dataset.select;
-  if (selected.has(name)) selected.delete(name);
-  else selected.add(name);
-  renderCards();
+  const row = event.target.closest(".card[data-name]");
+  if (row) selectDatasetCard(row, event);
+});
+$("cards").addEventListener("keydown", (event) => {
+  if (![" ", "Enter"].includes(event.key) || event.target.closest("[data-edit]")) return;
+  const row = event.target.closest(".card[data-name]");
+  if (!row) return;
+  event.preventDefault();
+  selectDatasetCard(row, event);
 });
 $("cards").addEventListener("dblclick", (event) => {
   if (event.target.closest("[data-edit]")) return;
@@ -4204,10 +4328,10 @@ $("grid").addEventListener("click", async (event) => {
   const d = datasetByName(editorName);
   if (!d || !d.shots) return;
   const selectionRow = event.target.closest(".pic[data-shot]");
-  if (selectionRow && !clipSelectionIgnored(event)) {
-    const shot = d.shots[Number(selectionRow.dataset.shot)];
-    selectGridClip(selectionRow, !clipSelected.has(shot?.file));
-    refreshClipSelection();
+  if (selectionRow && !event.target.closest("textarea, input, select, button:not([data-expand])")
+      && (!event.target.closest(".frame") || isImageDataset(d))) {
+    event.preventDefault();
+    selectDatasetItem(selectionRow, event);
     return;
   }
   const videoExpand = event.target.closest("[data-video-expand]");
@@ -4340,9 +4464,11 @@ function openCaptions(stem) {
   if (!d) return;
   const target = typeof stem === "string" ? stem : "";
   const shot = target ? (d.shots || []).find((item) => item.stem === target) : null;
+  const targets = selectedDatasetShots(d, shot);
+  const stems = targets.map((item) => item.stem);
   if (!captionSettings.trigger) captionSettings.trigger = d.trigger || "";
-  openModal(`<h2>Captions</h2>
-    <p class="note">${esc(shot ? shot.file : d.name)}. Nothing downloads until you choose a model and start captioning. After that, the model stays loaded until you unload it.</p>
+  openModal(`<h2>${esc(datasetToolTitle("Captions", d, shot))}</h2>
+    <p class="note">${shot ? `${esc(shot.file)}. ` : ""}Nothing downloads until you choose a model and start captioning. After that, the model stays loaded until you unload it.</p>
     <label class="field">Trigger word<input id="cap-trigger" type="text" value="${esc(captionSettings.trigger)}" placeholder="Put at the start of every caption"></label>
     <label class="field">Model<select id="caption-model">${captionModelOptions()}</select></label>
     <label class="field">Task<select id="caption-task"></select></label>
@@ -4350,7 +4476,7 @@ function openCaptions(stem) {
     ${shot ? "" : `<label class="check"><input id="cap-overwrite" type="checkbox" ${captionSettings.overwrite ? "checked" : ""}> Overwrite existing captions</label>`}
     <label class="check"><input id="cap-append" type="checkbox" ${captionSettings.append ? "checked" : ""}> Add as another line</label>
     <div class="modal-actions">
-      <button class="primary" id="cap-run" type="button">${shot ? "Caption" : "Caption all"}</button>
+      <button class="primary" id="cap-run" type="button">${shot ? "Caption" : clipSelected.size ? "Caption selected" : "Caption all"}</button>
       <button class="tool-btn" id="cap-static" type="button">Trigger word only</button>
       <button class="tool-btn" id="cap-stop" type="button">Stop</button>
       <button class="tool-btn" id="cap-unload" type="button">Unload model</button>
@@ -4381,7 +4507,7 @@ function openCaptions(stem) {
     const stop = $("cap-stop");
     stop.disabled = true;
     try {
-      await runCaptions(shot ? false : !captionSettings.overwrite, shot ? [shot.stem] : undefined);
+      await runCaptions(shot ? false : !captionSettings.overwrite, stems);
     } catch (error) { toast(error.message); }
     finally { stop.disabled = false; }
   };
@@ -4396,7 +4522,7 @@ function openCaptions(stem) {
       clearCaptionTimers(d.name);
       const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/captions`, {
         method: "POST",
-        body: { static: true, trigger: captionSettings.trigger, only_missing: shot ? false : !captionSettings.overwrite, model: captionerId, task: "Caption", stems: shot ? [shot.stem] : [] },
+        body: { static: true, trigger: captionSettings.trigger, only_missing: shot ? false : !captionSettings.overwrite, model: captionerId, task: "Caption", stems },
       });
       pollTool("captions", job, "Trigger word");
     } catch (error) {
@@ -4434,6 +4560,7 @@ async function previewText(write) {
     trigger: captionSettings.trigger || d.trigger || "",
     ignore_case: true,
     write,
+    files: selectedDatasetShots(d).map((shot) => shot.file),
   };
   if (!body.find && !body.prefix.trim() && !body.suffix.trim()) { toast("Enter text to find, or words to add."); return; }
   try {
@@ -4448,16 +4575,16 @@ async function previewText(write) {
 function openText() {
   const d = datasetByName(editorName);
   if (!d) return;
-  openModal(`<h2>Edit captions</h2>
+  openModal(`<h2>${esc(datasetToolTitle("Edit captions", d))}</h2>
     <p class="note">Upper and lower case are ignored. Nothing is written until you apply it.</p>
     <label class="field">Find<input id="text-find" type="text" autocomplete="off"></label>
     <label class="field" style="margin-top:8px">Replace with<input id="text-repl" type="text" autocomplete="off"></label>
-    <div class="modal-actions"><button class="tool-btn" id="text-preview-replace" type="button">Preview</button><button class="primary" id="text-apply-replace" type="button">Replace in all captions</button></div>
+    <div class="modal-actions"><button class="tool-btn" id="text-preview-replace" type="button">Preview</button><button class="primary" id="text-apply-replace" type="button">Replace in ${clipSelected.size ? "selected" : "all"} captions</button></div>
     <label class="field" style="margin-top:12px">Add to the start<input id="text-prefix" type="text" placeholder="after the trigger word"></label>
     <label class="field" style="margin-top:8px">Add to the end<input id="text-suffix" type="text" placeholder="soft window light"></label>
     <p class="hint">Added after the trigger word when a caption starts with it.<br>
     A caption that already has the words is left as it is.</p>
-    <div class="modal-actions"><button class="tool-btn" id="text-preview-add" type="button">Preview</button><button class="primary" id="text-apply-add" type="button">Add to all captions</button></div>
+    <div class="modal-actions"><button class="tool-btn" id="text-preview-add" type="button">Preview</button><button class="primary" id="text-apply-add" type="button">Add to ${clipSelected.size ? "selected" : "all"} captions</button></div>
     <div class="text-preview" id="text-preview"></div>`, "sheet");
   const clearOther = (keep) => {
     if (keep !== "find") { $("text-find").value = ""; $("text-repl").value = ""; }
@@ -4550,7 +4677,7 @@ async function openDuplicates() {
     };
     updateSelection();
   };
-  openModal(`<h2>Duplicates</h2><p class="note" id="dupe-note">Checking ${esc(d.name)}…</p><div id="dupe-list"></div><div class="dupe-tools"><button class="tool-btn" id="dupe-select-all" type="button" disabled>Select all</button><span class="hint" id="dupe-count" aria-live="polite">0 selected</span></div><div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="primary" id="dupe-move" type="button" disabled>Move selected</button></div>`, "duplicates");
+  openModal(`<h2>${esc(datasetToolTitle("Duplicates", d))}</h2><p class="note" id="dupe-note">Checking ${esc(d.name)}…</p><div id="dupe-list"></div><div class="dupe-tools"><button class="tool-btn" id="dupe-select-all" type="button" disabled>Select all</button><span class="hint" id="dupe-count" aria-live="polite">0 selected</span></div><div class="modal-actions"><button class="tool-btn" id="modal-close" type="button">Cancel</button><button class="primary" id="dupe-move" type="button" disabled>Move selected</button></div>`, "duplicates");
   $("modal-close").onclick = closeModal;
   $("dupe-move").onclick = async () => {
     try {
@@ -4562,7 +4689,7 @@ async function openDuplicates() {
     } catch (error) { toast(error.message); }
   };
   try {
-    const result = await api(`/api/datasets/${encodeURIComponent(d.name)}/duplicates`, { method: "POST", body: {} });
+    const result = await api(`/api/datasets/${encodeURIComponent(d.name)}/duplicates`, { method: "POST", body: { files: selectedDatasetShots(d).map((shot) => shot.file) } });
     duplicateFiles = (result.groups || []).flatMap((group) => group.copies.map((copy) => copy.file));
     (result.groups || []).forEach((group) => group.copies.forEach((copy) => picked.add(copy.file)));
     drawGroups(result);
@@ -4571,105 +4698,524 @@ async function openDuplicates() {
   }
 }
 $("open-dupes").onclick = openDuplicates;
-function openFaceCrop(shot = null) {
+function openImageResize(shot = null) {
   const d = datasetByName(editorName);
   if (!d || !isImageDataset(d)) return;
   const target = shot && typeof shot.file === "string" ? shot : null;
+  const targets = selectedDatasetShots(d, target).map((item) => item.file);
+  let restorable = [];
   const megapixels = ["0.25", "0.37", "0.5", "0.75", "1.0", "1.5", "2.0", "2.4", "3.0", "4.2"];
   const scope = target
-    ? `${esc(target.file)}. Face crop leaves it where it is. The other choices move the original to originals/.`
-    : "Face crop leaves each original where it is. The other choices move the original to originals/.";
-  openModal(`<h2 id="crop-title">Image Resize</h2>
+    ? `${esc(target.file)}. Resize uses its full-resolution crop (if any), keeping a separate pre-resize backup.`
+    : "Resize uses each full-resolution crop (if any), keeping a separate pre-resize backup. Cropping lives in Crop images.";
+  openModal(`<h2 id="crop-title">${esc(datasetToolTitle("Image Resize", d, target))}</h2>
     <p class="note">${scope}</p>
-    <fieldset class="crop-modes">
-      <legend>What to do</legend>
-      <label class="choice"><input type="radio" name="crop-mode" value="face" checked> <span data-setting-help="Face crop" data-help="Crops the face and leaves the original where it is. If it cannot find a usable face, it writes nothing.">Face crop</span></label>
-      <label class="choice"><input type="radio" name="crop-mode" value="resize_face"> <span data-setting-help="Face crop + resized image" data-help="Writes a face crop and a resized image. The original moves to originals/. If the face cannot be cropped, it only resizes and moves the original.">Face crop + resized image</span></label>
-      <label class="choice"><input type="radio" name="crop-mode" value="resize"> <span data-setting-help="Image resized" data-help="Resizes the picture and moves the original to originals/.">Image resized</span></label>
-    </fieldset>
     <div class="crop-pairs">
-      <label class="field"><span data-setting-help="Target megapixels" data-help="Larger pictures shrink to this area. Smaller ones are left alone.">Target megapixels</span><select id="crop-mp">${megapixels.map((value) => `<option ${value === "1.0" ? "selected" : ""}>${value}</option>`).join("")}</select></label>
-      <label class="field crop-face-only"><span data-setting-help="Zoom" data-help="How much of the person the crop keeps.">Zoom</span><select id="crop-zoom">
-        <option value="face" selected>Face only</option>
-        <option value="shoulders">Head and shoulders</option>
-        <option value="upper">Upper body</option>
-      </select></label>
-    </div>
-    <div class="crop-pairs crop-face-only">
-      <label class="field"><span data-setting-help="Ratio" data-help="Auto picks 1×1, 3×4, or 4×3 from the subject. A fixed ratio uses that frame for every picture.">Ratio</span><select id="crop-ratio">
-        <option value="auto" selected>Auto</option>
-        <option value="1x1">1×1</option>
-        <option value="3x4">3×4</option>
-        <option value="4x3">4×3</option>
-      </select></label>
-      <label class="field"><span data-setting-help="Face" data-help="Which face to use when a picture has more than one.">Face</span><select id="crop-face">
-        <option value="largest" selected>Largest face</option>
-        <option value="male">Largest male face</option>
-        <option value="female">Largest female face</option>
-      </select></label>
-    </div>
-    <div class="crop-pairs crop-face-only">
-      <label class="field"><span data-setting-help="Padding" data-help="Percent around the subject.">Padding</span><input id="crop-padding" type="number" min="0" max="300" step="1" value="30"></label>
-      <label class="field"><span data-setting-help="Min face width" data-help="Pixels in a large photo. A smaller face there is skipped. A low-resolution picture is still cropped. 0 keeps every face.">Min face width</span><input id="crop-min" type="number" min="0" max="10000" step="1" value="400"></label>
+      <label class="field"><span data-setting-help="Target megapixels" data-help="Larger pictures shrink to this area. Smaller ones are left alone.">Target megapixels</span><select id="crop-mp">${megapixels.map((value) => `<option ${value === "2.0" ? "selected" : ""}>${value}</option>`).join("")}</select></label>
     </div>
     <div class="modal-actions">
       <button class="tool-btn" id="modal-close" type="button">Cancel</button>
       <button class="tool-btn" id="crop-stop" type="button">Stop</button>
+      <button class="tool-btn" id="crop-restore-resize" type="button" disabled>Restore pre-resize${target ? "" : " images"}</button>
       <button class="primary" id="crop-run" type="button">Run</button>
     </div>
-    ${toolFeedbackHtml("crops", d.name, "Choose what to do, then click Run.")}
-    <pre class="crop-log" id="crop-log"></pre>`, "sheet");
+    ${toolFeedbackHtml("crops", d.name, "Resize only. Aspect ratio and crop are kept; images are never enlarged.")}`, "sheet");
   $("modal-card").classList.add("dataset-tool", "face-crop");
   $("modal-card").setAttribute("aria-labelledby", "crop-title");
   attachSettingHelp($("modal-card"));
-  const syncMode = () => {
-    const mode = document.querySelector("input[name='crop-mode']:checked")?.value || "face";
-    document.querySelectorAll(".crop-face-only").forEach((el) => { el.hidden = mode === "resize"; });
-  };
-  document.querySelectorAll("input[name='crop-mode']").forEach((input) => { input.onchange = syncMode; });
-  syncMode();
   $("modal-close").onclick = closeModal;
   $("crop-stop").onclick = () => stopDatasetTool("crops");
+  const restoreButton = $("crop-restore-resize");
+  const refreshResizeHistory = async () => {
+    try {
+      const history = await api(`/api/datasets/${encodeURIComponent(d.name)}/resize-history`);
+      if ($("crop-restore-resize") !== restoreButton) return;
+      if (target && !history.files.includes(target.file)) {
+        const renamed = history.files.find((file) => history.originals?.[file] === target.file);
+        if (renamed) target.file = renamed;
+      }
+      restorable = history.files.filter((file) => targets.includes(file) || targets.includes(history.originals?.[file]));
+      if (editorName === d.name) for (const file of restorable) {
+        const before = history.originals?.[file];
+        if (before) renameDatasetSelection(before, file);
+      }
+      for (const file of restorable) {
+        const index = targets.indexOf(history.originals?.[file]);
+        if (index >= 0) targets[index] = file;
+      }
+      restoreButton.disabled = modalIsProcessing() || !restorable.length;
+    } catch (error) {
+      if ($("crop-restore-resize") !== restoreButton) return;
+      updateModalToolStatus("crops", d.name, `Could not check resize history: ${error.message}`);
+      toast(error.message);
+    }
+  };
+  restoreButton.onclick = async () => {
+    setModalToolProcessing("crops", d.name, true);
+    let restored = false;
+    try {
+      const result = await api(`/api/datasets/${encodeURIComponent(d.name)}/resize/restore`, {
+        method: "POST", body: target ? { file: target.file } : { files: restorable },
+      });
+      if (editorName === d.name) for (const [before, after] of Object.entries(result.renamed || {})) renameDatasetSelection(before, after);
+      if (target) target.file = result.restored[0];
+      updateModalToolStatus("crops", d.name, `Restored ${result.restored.length} pre-resize image(s). Crops kept.`);
+      restored = true;
+    } catch (error) {
+      updateModalToolStatus("crops", d.name, error.message); toast(error.message);
+    } finally {
+      datasetMediaRevisions.set(d.name, (datasetMediaRevisions.get(d.name) || 0) + 1);
+      try {
+        await loadShelf(); await reloadEditor();
+      } catch (error) {
+        updateModalToolStatus("crops", d.name, `Could not refresh dataset: ${error.message}`);
+        toast(error.message);
+      }
+      setModalToolProcessing("crops", d.name, false);
+      await refreshResizeHistory();
+      if (restored && $("crop-restore-resize") === restoreButton) closeModal();
+    }
+  };
+  refreshResizeHistory();
   $("crop-run").onclick = async () => {
-    const mode = document.querySelector("input[name='crop-mode']:checked")?.value || "face";
     const body = {
-      mode,
+      mode: "resize",
       megapixels: $("crop-mp").value,
-      zoom: $("crop-zoom").value,
-      ratio: $("crop-ratio").value,
-      face: $("crop-face").value,
-      padding: Number($("crop-padding").value),
-      min_face: Number($("crop-min").value),
     };
     if (target) body.file = target.file;
+    else body.files = targets;
     $("crop-run").disabled = true;
     try {
       const job = await api(`/api/datasets/${encodeURIComponent(d.name)}/crops`, { method: "POST", body });
-      pollTool("crops", job, "Image Resize");
+      pollTool("crops", job, "Image Resize", async () => {
+        datasetMediaRevisions.set(d.name, (datasetMediaRevisions.get(d.name) || 0) + 1);
+        await refreshResizeHistory();
+      });
     } catch (error) {
       updateModalToolStatus("crops", d.name, error.message);
       toast(error.message);
     } finally {
-      if ($("crop-run")) $("crop-run").disabled = false;
+      if ($("crop-run")) $("crop-run").disabled = modalIsProcessing();
     }
   };
 }
-$("open-crop").onclick = () => openFaceCrop();
+$("open-crop").onclick = () => openImageResize();
+function manualCropBox(width, height, ratio, fraction = 1, centre = null) {
+  const [rw, rh] = { "3x4": [3, 4], "4x3": [4, 3], "1x1": [1, 1] }[ratio];
+  if (width < rw || height < rh) throw new Error("This image is too small for the selected ratio.");
+  const unit = Math.max(1, Math.floor(Math.min(width / rw, height / rh) * fraction));
+  const w = rw * unit, h = rh * unit;
+  const x = Math.max(0, Math.min(width - w, Math.round((centre?.[0] ?? width / 2) - w / 2)));
+  const y = Math.max(0, Math.min(height - h, Math.round((centre?.[1] ?? height / 2) - h / 2)));
+  return [x, y, x + w, y + h];
+}
+function resizeManualCrop(box, handle, point, size, ratio) {
+  const [rw, rh] = { "3x4": [3, 4], "4x3": [4, 3], "1x1": [1, 1] }[ratio];
+  const [x1, y1, x2, y2] = box, [width, height] = size;
+  const horizontal = handle.includes("w") ? -1 : handle.includes("e") ? 1 : 0;
+  const vertical = handle.includes("n") ? -1 : handle.includes("s") ? 1 : 0;
+  const ax = horizontal < 0 ? x2 : horizontal > 0 ? x1 : (x1 + x2) / 2;
+  const ay = vertical < 0 ? y2 : vertical > 0 ? y1 : (y1 + y2) / 2;
+  const maxWidth = horizontal ? (horizontal < 0 ? ax : width - ax) : 2 * Math.min(ax, width - ax);
+  const maxHeight = vertical ? (vertical < 0 ? ay : height - ay) : 2 * Math.min(ay, height - ay);
+  const requested = horizontal && vertical
+    ? ((point[0] - ax) * horizontal * rw + (point[1] - ay) * vertical * rh) / (rw * rw + rh * rh)
+    : horizontal ? (point[0] - ax) * horizontal / rw : (point[1] - ay) * vertical / rh;
+  const unit = Math.max(1, Math.min(Math.floor(maxWidth / rw), Math.floor(maxHeight / rh), Math.round(requested)));
+  const w = unit * rw, h = unit * rh;
+  const x = Math.max(0, Math.min(width - w, Math.round(horizontal < 0 ? ax - w : horizontal > 0 ? ax : ax - w / 2)));
+  const y = Math.max(0, Math.min(height - h, Math.round(vertical < 0 ? ay - h : vertical > 0 ? ay : ay - h / 2)));
+  return [x, y, x + w, y + h];
+}
+function bindEditorArrowNavigation(card, previousId, nextId) {
+  const keydown = (event) => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
+        || !["ArrowLeft", "ArrowRight"].includes(event.key)
+        || $("modal-card") !== card || $("modal").hidden || !$("nest").hidden || !$("picker").hidden
+        || event.target.isContentEditable || event.target.closest("input, textarea, select")) return;
+    event.preventDefault();
+    const button = $(event.key === "ArrowLeft" ? previousId : nextId);
+    if (!button.disabled) button.click();
+  };
+  window.addEventListener("keydown", keydown);
+  return () => window.removeEventListener("keydown", keydown);
+}
+function openCropEditor(initialShot = null) {
+  const d = datasetByName(editorName);
+  if (!d || !isImageDataset(d) || !d.shots.length) { toast("No images to crop."); return; }
+  const shots = selectedDatasetShots(d, initialShot).map((shot) => ({ ...shot }));
+  const selectedFiles = new Set(shots.filter((shot) => clipSelected.has(shot.file)).map((shot) => shot.file));
+  const drafts = new Map();
+  const state = { index: Math.max(0, shots.findIndex((shot) => shot.file === initialShot?.file)),
+    image: null, info: null, box: null, ratio: "3x4", dirty: false, busy: false, drag: null, preview: false, framing: false };
+  openModal(`<div class="mask-editor-header"><h2 id="ce-title">${esc(datasetToolTitle("Crop editor", d, initialShot))}</h2>
+    <div class="mask-editor-nav" aria-label="Picture navigation"><button class="tool-btn" id="ce-prev" type="button">Previous</button>
+      <span class="mask-editor-name" id="ce-name"></span><button class="tool-btn" id="ce-next" type="button">Next</button></div></div>
+    <p class="hint crop-editor-note">Frame it yourself or let face detection start it for you. Always editing the full-resolution original. Drag corners or edges to resize; drag inside to move. Left/Right: previous/next image. Alt+Left/Right: move frame horizontally. Applying a replacement crop clears its previous resize.</p>
+    <div class="crop-editor-workspace"><details class="crop-auto" open><summary>Auto-frame faces</summary>
+      <p class="hint">Suggest frames first, then review with Previous / Next. Nothing is saved until Apply. Images without a usable face stay unchanged.</p>
+      <div class="crop-auto-fields">
+        <label class="field">Images<select id="ce-auto-scope"><option value="current">Current image</option><option value="selected" ${selectedFiles.size ? "" : "disabled"} ${!initialShot && selectedFiles.size ? "selected" : ""}>Selected images (${selectedFiles.size})</option><option value="all">All images in this editor (${shots.length})</option></select></label>
+        <label class="field">Zoom<select id="ce-auto-zoom"><option value="face">Face only</option><option value="shoulders">Head and shoulders</option><option value="upper">Upper body</option></select></label>
+        <label class="field">Ratio<select id="ce-auto-ratio"><option value="auto">Closest to subject</option><option value="3x4">3:4</option><option value="1x1">1:1</option><option value="4x3">4:3</option></select></label>
+        <label class="field">Face<select id="ce-auto-face"><option value="largest">Largest face</option><option value="male">Largest male face</option><option value="female">Largest female face</option></select></label>
+        <label class="field">Padding (%)<input id="ce-auto-padding" type="number" min="0" max="300" step="1" value="30"></label>
+        <label class="field">Min face width (px)<input id="ce-auto-min" type="number" min="0" max="10000" step="1" value="400"></label>
+      </div>
+      <div class="crop-auto-actions"><label><input id="ce-keep-original" type="checkbox">Keep original as a training image</label>
+        <button class="tool-btn" id="ce-auto" type="button">Auto-frame faces</button><button class="tool-btn" id="ce-auto-stop" type="button" disabled>Stop</button>
+        <button class="tool-btn" id="ce-apply-all" type="button" disabled>Apply pending frames</button>
+        <span class="hint" id="ce-pending" role="status">No pending face frames</span></div>
+      <p class="hint">Keep original adds a separate close-up with its caption and mask. Otherwise the crop replaces the image, with a reversible original backup.</p>
+    </details>
+    <div class="manual-crop-controls"><div class="crop-ratios" role="group" aria-label="Crop ratio">
+      <button class="tool-btn" type="button" data-crop-ratio="3x4" aria-pressed="true">3:4</button>
+      <button class="tool-btn" type="button" data-crop-ratio="1x1" aria-pressed="false">1:1</button>
+      <button class="tool-btn" type="button" data-crop-ratio="4x3" aria-pressed="false">4:3</button></div>
+      <button class="tool-btn" id="ce-centre" type="button">Center frame</button>
+      <button class="tool-btn" id="ce-reset" type="button">Reset frame</button></div>
+    <div class="manual-crop-stage" id="ce-stage"><canvas id="ce-canvas" tabindex="0" aria-label="Crop frame; drag corners or edges to resize, drag inside to move; Left/Right navigates images, Alt+Left/Right moves frame horizontally, Up/Down moves vertically"></canvas></div></div>
+    <div class="mask-editor-footer"><p class="hint" id="ce-status" role="status" aria-live="polite"></p>
+      <div class="modal-actions"><button class="tool-btn" id="ce-restore" type="button">Restore original</button>
+      <button class="tool-btn" id="ce-close" type="button">Close</button><button class="primary" id="ce-save" type="button">Apply crop</button></div></div>`, "mask-editor");
+  const card = $("modal-card"), canvas = $("ce-canvas"), stage = $("ce-stage");
+  if (window.matchMedia("(max-width: 820px)").matches) card.querySelector(".crop-auto").open = false;
+  card.setAttribute("aria-labelledby", "ce-title");
+  const ratioButtons = [...card.querySelectorAll("[data-crop-ratio]")];
+  const status = (message) => { $("ce-status").textContent = message; };
+  const endpoint = () => `/api/datasets/${encodeURIComponent(d.name)}/manual-crop/${encodeURIComponent(shots[state.index].file)}`;
+  const update = () => {
+    if ($("ce-canvas") !== canvas) return;
+    if (state.busy) card.dataset.processing = "true";
+    else delete card.dataset.processing;
+    $("ce-save").disabled = state.busy || !state.box || !state.image;
+    $("ce-restore").disabled = state.busy || !state.info?.cropped;
+    $("ce-restore").textContent = state.info?.copy ? "Remove close-up" : "Restore original";
+    ["ce-prev", "ce-next", "ce-centre", "ce-close"].forEach((id) => { $(id).disabled = state.busy; });
+    $("ce-reset").disabled = state.busy || !state.image;
+    card.querySelectorAll(".crop-auto input, .crop-auto select").forEach((el) => { el.disabled = state.busy; });
+    $("ce-auto").disabled = state.busy || !state.image;
+    $("ce-auto-stop").disabled = state.busy && !state.framing;
+    const scope = $("ce-auto-scope");
+    scope.querySelector('[value="selected"]').textContent = `Selected images (${selectedFiles.size})`;
+    scope.querySelector('[value="selected"]').disabled = !selectedFiles.size;
+    scope.querySelector('[value="all"]').textContent = `All images (${shots.length})`;
+    $("ce-apply-all").disabled = state.busy || !drafts.size;
+    $("ce-pending").textContent = drafts.size ? `${drafts.size} pending face frame(s)` : "No pending face frames";
+    ratioButtons.forEach((button) => {
+      button.disabled = state.busy;
+      button.setAttribute("aria-pressed", String(button.dataset.cropRatio === state.ratio));
+    });
+    $("ce-prev").disabled ||= shots.length < 2; $("ce-next").disabled ||= shots.length < 2;
+  };
+  const draw = () => {
+    if (!state.image || !state.box) return;
+    const width = state.info.width, height = state.info.height;
+    const scale = Math.min((stage.clientWidth - 8) / width, (stage.clientHeight - 8) / height, 1);
+    canvas.width = Math.max(1, Math.round(width * scale)); canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(state.image, 0, 0, canvas.width, canvas.height);
+    const [x1, y1, x2, y2] = state.box;
+    const sx = canvas.width / width, sy = canvas.height / height;
+    ctx.fillStyle = "#0008";
+    ctx.beginPath(); ctx.rect(0, 0, canvas.width, canvas.height);
+    ctx.rect(x1 * sx, y1 * sy, (x2 - x1) * sx, (y2 - y1) * sy); ctx.fill("evenodd");
+    ctx.strokeStyle = "#6ba6ff"; ctx.lineWidth = 2;
+    ctx.strokeRect(x1 * sx, y1 * sy, (x2 - x1) * sx, (y2 - y1) * sy);
+    ctx.lineWidth = 1; ctx.strokeStyle = "#ffffff80";
+    for (let i = 1; i < 3; i++) {
+      ctx.beginPath(); ctx.moveTo((x1 + (x2 - x1) * i / 3) * sx, y1 * sy);
+      ctx.lineTo((x1 + (x2 - x1) * i / 3) * sx, y2 * sy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x1 * sx, (y1 + (y2 - y1) * i / 3) * sy);
+      ctx.lineTo(x2 * sx, (y1 + (y2 - y1) * i / 3) * sy); ctx.stroke();
+    }
+    ctx.fillStyle = "#dcecff"; ctx.strokeStyle = "#6ba6ff";
+    for (const [x, y] of [[x1,y1], [x2,y1], [x1,y2], [x2,y2],
+      [(x1+x2)/2,y1], [(x1+x2)/2,y2], [x1,(y1+y2)/2], [x2,(y1+y2)/2]]) {
+      ctx.fillRect(x * sx - 4, y * sy - 4, 8, 8); ctx.strokeRect(x * sx - 4, y * sy - 4, 8, 8);
+    }
+    status(`${x2 - x1}×${y2 - y1} · ${((x2 - x1) * (y2 - y1) / 1e6).toFixed(2)} MP${state.preview ? " · Face preview — adjust or Apply crop" : state.dirty ? " · Unapplied crop" : state.info.resized ? " · Original shown; dataset image is resized" : state.info.cropped ? " · Crop applied to dataset (original shown here)" : ""}`);
+  };
+  const load = async () => {
+    state.busy = true; state.image = null; state.box = null; state.drag = null; state.preview = false; update();
+    canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+    $("ce-name").textContent = `${state.index + 1} of ${shots.length} — ${shots[state.index].file}`;
+    status("Loading original…");
+    try {
+      const info = await api(endpoint());
+      const image = await new Promise((resolve, reject) => {
+        const img = new Image(); img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("Could not load the original image."));
+        img.src = `${endpoint()}/source?v=${Date.now()}`;
+      });
+      state.info = info; state.image = image;
+      const draft = drafts.get(info.file);
+      if (draft && draft.source_digest !== info.source_digest) {
+        drafts.delete(info.file);
+        throw new Error("Original changed since face detection. Auto-frame this image again.");
+      }
+      state.ratio = draft?.ratio || info.ratio;
+      state.box = draft ? [...draft.box] : info.box || manualCropBox(info.width, info.height, info.ratio);
+      state.preview = Boolean(draft); state.dirty = false; draw();
+    } catch (error) { state.info = null; state.image = null; state.box = null; status(error.message); toast(error.message); }
+    finally { state.busy = false; update(); }
+  };
+  const changeFrame = (ratio = state.ratio, centered = false) => {
+    if (state.busy || !state.image) return;
+    const box = state.box;
+    try {
+      const [rw, rh] = { "3x4": [3,4], "4x3": [4,3], "1x1": [1,1] }[ratio];
+      const fraction = Math.min((box[2] - box[0]) / rw, (box[3] - box[1]) / rh)
+        / Math.min(state.info.width / rw, state.info.height / rh);
+      state.box = manualCropBox(state.info.width, state.info.height, ratio,
+        fraction, centered ? null : [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]);
+      state.ratio = ratio;
+    } catch (error) {
+      status(error.message); toast(error.message); return;
+    }
+    state.dirty = true; update(); draw();
+  };
+  ratioButtons.forEach((button) => { button.onclick = () => changeFrame(button.dataset.cropRatio); });
+  $("ce-centre").onclick = () => changeFrame(state.ratio, true);
+  $("ce-reset").onclick = () => {
+    if (state.busy || !state.image) return;
+    state.ratio = state.info.default_ratio;
+    state.box = manualCropBox(state.info.width, state.info.height, state.ratio);
+    state.drag = null; state.dirty = true; update(); draw();
+  };
+  const stashPreview = () => {
+    if (!state.preview || !state.box) return;
+    drafts.set(shots[state.index].file, { ratio: state.ratio, box: [...state.box], source_digest: state.info.source_digest,
+      keep_original: $("ce-keep-original").checked });
+  };
+  $("ce-keep-original").onchange = () => {
+    drafts.forEach((draft) => { draft.keep_original = $("ce-keep-original").checked; });
+  };
+  $("ce-auto-stop").onclick = async () => {
+    if (!state.busy) { closeModal(); return; }
+    if (!state.framing) return;
+    try {
+      await api("/api/datasets/jobs/crops/cancel", { method: "POST", body: { allow_idle: true } });
+      $("ce-auto-stop").disabled = true;
+    } catch (error) { status(error.message); toast(error.message); }
+  };
+  $("ce-auto").onclick = async () => {
+    if (state.busy || !state.image) return;
+    const scope = $("ce-auto-scope").value;
+    const files = scope === "current" ? [shots[state.index].file]
+      : shots.filter((shot) => scope === "all" || selectedFiles.has(shot.file)).map((shot) => shot.file);
+    if ((state.dirty || drafts.size) && !await nestConfirm("Replace pending frames", "Replace unapplied frames for the chosen images with new face suggestions?", "Auto-frame")) return;
+    const body = { files, zoom: $("ce-auto-zoom").value, ratio: $("ce-auto-ratio").value,
+      face: $("ce-auto-face").value, padding: Number($("ce-auto-padding").value), min_face: Number($("ce-auto-min").value) };
+    const keepOriginal = $("ce-keep-original").checked;
+    state.busy = true; state.drag = null; update(); status("Finding faces on original images…");
+    try {
+      let job = await api(`/api/datasets/${encodeURIComponent(d.name)}/face-frames`, { method: "POST", body });
+      state.framing = job.state === "running";
+      $("ce-auto-stop").disabled = false;
+      while (job.state === "running") {
+        status(`${job.done} / ${job.total} · ${job.message}`);
+        setToolStatus(`${d.name} · Face framing · ${job.message}`, "running");
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        job = await api("/api/datasets/jobs/crops");
+      }
+      if (job.state === "error") throw new Error(job.message);
+      files.slice(0, job.done).forEach((file) => drafts.delete(file));
+      (job.frames || []).forEach((frame) => drafts.set(frame.file, { ...frame, keep_original: keepOriginal }));
+      const first = shots.findIndex((shot) => drafts.has(shot.file) && files.includes(shot.file));
+      if (first >= 0) state.index = first;
+      if (first >= 0 && window.matchMedia("(max-width: 820px)").matches) card.querySelector(".crop-auto").open = false;
+      await load();
+      toast(job.message);
+      setToolStatus(`${d.name} · ${job.message}`);
+      log(`Face framing: ${job.message}`);
+      if (first < 0) status(job.message);
+    } catch (error) {
+      status(error.message); toast(error.message);
+      setToolStatus(`${d.name} · Face framing failed: ${error.message}`, "error");
+    }
+    finally { state.framing = false; state.busy = false; update(); }
+  };
+  const point = (event) => {
+    const rect = canvas.getBoundingClientRect();
+    return [(event.clientX - rect.left) * state.info.width / rect.width,
+      (event.clientY - rect.top) * state.info.height / rect.height];
+  };
+  const move = (dx, dy, box) => {
+    const width = box[2] - box[0], height = box[3] - box[1];
+    const x = Math.max(0, Math.min(state.info.width - width, Math.round(box[0] + dx)));
+    const y = Math.max(0, Math.min(state.info.height - height, Math.round(box[1] + dy)));
+    state.box = [x, y, x + width, y + height]; state.dirty = true; draw();
+  };
+  const hit = (event) => {
+    const [x, y] = point(event), [x1, y1, x2, y2] = state.box;
+    const rect = canvas.getBoundingClientRect();
+    const tx = 12 * state.info.width / rect.width, ty = 12 * state.info.height / rect.height;
+    if (x < x1 - tx || x > x2 + tx || y < y1 - ty || y > y2 + ty) return "";
+    const horizontal = Math.abs(x - x1) <= tx ? "w" : Math.abs(x - x2) <= tx ? "e" : "";
+    const vertical = Math.abs(y - y1) <= ty ? "n" : Math.abs(y - y2) <= ty ? "s" : "";
+    return vertical + horizontal || "move";
+  };
+  const cursors = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize",
+    n: "ns-resize", s: "ns-resize", w: "ew-resize", e: "ew-resize", move: "move" };
+  canvas.onpointerdown = (event) => {
+    if (state.busy || !state.box || event.button !== 0) return;
+    const handle = hit(event);
+    if (!handle) return;
+    canvas.setPointerCapture(event.pointerId); canvas.focus();
+    state.drag = { point: point(event), box: [...state.box], handle };
+    event.preventDefault();
+  };
+  canvas.onpointermove = (event) => {
+    if (state.busy || !state.box) return;
+    if (!state.drag) { canvas.style.cursor = cursors[hit(event)] || "default"; return; }
+    const [x, y] = point(event);
+    if (state.drag.handle === "move") move(x - state.drag.point[0], y - state.drag.point[1], state.drag.box);
+    else {
+      state.box = resizeManualCrop(state.drag.box, state.drag.handle, [x, y],
+        [state.info.width, state.info.height], state.ratio);
+      state.dirty = true; draw();
+    }
+  };
+  canvas.onpointerup = canvas.onpointercancel = () => { state.drag = null; };
+  canvas.onkeydown = (event) => {
+    if (state.busy || !state.box || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+    if (["ArrowLeft", "ArrowRight"].includes(event.key) && !event.altKey) return;
+    event.preventDefault();
+    const step = event.shiftKey ? 10 : 1;
+    move(event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0,
+      event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0, state.box);
+  };
+  const save = async () => {
+    if (state.busy || !state.box) return false;
+    state.busy = true; state.drag = null; update(); status("Applying crop…");
+    try {
+      const file = shots[state.index].file;
+      const result = await api(endpoint(), { method: "PUT", body: { ratio: state.ratio, box: state.box,
+        source_digest: state.info.source_digest, keep_original: $("ce-keep-original").checked } });
+      drafts.delete(file);
+      if (result.copy) {
+        shots.splice(state.index + 1, 0, { ...shots[state.index], file: result.file });
+        state.index++;
+      } else {
+        shots[state.index].file = result.file;
+        if (editorName === d.name) renameDatasetSelection(file, result.file);
+        if (selectedFiles.delete(file)) selectedFiles.add(result.file);
+      }
+      state.dirty = false; state.preview = false;
+      datasetMediaRevisions.set(d.name, (datasetMediaRevisions.get(d.name) || 0) + 1);
+      await loadShelf(); await reloadEditor(); await load(); return true;
+    } catch (error) { status(error.message); toast(error.message); return false; }
+    finally { state.busy = false; update(); }
+  };
+  const navigate = async (step) => {
+    if (state.busy || state.drag || shots.length < 2) return;
+    stashPreview();
+    if (state.dirty && !state.preview && !await save()) return;
+    state.index = (state.index + step + shots.length) % shots.length; await load();
+  };
+  $("ce-prev").onclick = () => navigate(-1); $("ce-next").onclick = () => navigate(1);
+  const unbindArrowNavigation = bindEditorArrowNavigation(card, "ce-prev", "ce-next");
+  const finishCrop = () => {
+    card._cropEditorCleanup(); closeModal();
+  };
+  $("ce-save").onclick = async () => {
+    if (await save() && !drafts.size) finishCrop();
+  };
+  $("ce-apply-all").onclick = async () => {
+    if (state.busy || !drafts.size) return;
+    stashPreview();
+    if (!await nestConfirm("Apply pending face frames", `Apply ${drafts.size} pending frame(s)? Replacement crops clear their resize stage. Close-up copies leave existing training images untouched.`, "Apply all")) return;
+    state.busy = true; state.drag = null; update();
+    let applied = 0;
+    let completed = false;
+    try {
+      for (const [file, draft] of [...drafts]) {
+        status(`Applying ${applied + 1} / ${drafts.size + applied} · ${file}`);
+        const result = await api(`/api/datasets/${encodeURIComponent(d.name)}/manual-crop/${encodeURIComponent(file)}`, {
+          method: "PUT", body: draft,
+        });
+        const shot = shots.find((item) => item.file === file);
+        if (result.copy) shots.push({ ...shot, file: result.file });
+        else {
+          shot.file = result.file;
+          if (editorName === d.name) renameDatasetSelection(file, result.file);
+          if (selectedFiles.delete(file)) selectedFiles.add(result.file);
+        }
+        drafts.delete(file); applied++;
+      }
+      toast(`Applied ${applied} face frame(s).`);
+      completed = true;
+    } catch (error) {
+      toast(`Applied ${applied} frame(s); ${error.message}. Remaining previews kept.`);
+    } finally {
+      datasetMediaRevisions.set(d.name, (datasetMediaRevisions.get(d.name) || 0) + 1);
+      try { await loadShelf(); await reloadEditor(); await load(); }
+      catch (error) { status(error.message); toast(error.message); }
+      state.busy = false; update();
+      if (completed) finishCrop();
+    }
+  };
+  $("ce-restore").onclick = async () => {
+    if (state.busy || !state.info?.cropped) return;
+    const copy = state.info.copy;
+    if (copy && !await nestConfirm("Remove close-up",
+      "Remove this added close-up, its caption, mask and crop/resize backups? The source training image stays untouched.",
+      "Remove")) return;
+    state.busy = true; update();
+    try {
+      const result = await api(`${endpoint()}/restore`, { method: "POST", body: {} });
+      if (editorName === d.name) renameDatasetSelection(shots[state.index].file, result.removed ? null : result.file);
+      drafts.delete(shots[state.index].file);
+      const wasSelected = selectedFiles.delete(shots[state.index].file);
+      if (result.removed) {
+        shots.splice(state.index, 1);
+        state.index = Math.min(state.index, shots.length - 1);
+      } else {
+        shots[state.index].file = result.file;
+        if (wasSelected) selectedFiles.add(result.file);
+      }
+      state.dirty = false; state.preview = false;
+      datasetMediaRevisions.set(d.name, (datasetMediaRevisions.get(d.name) || 0) + 1);
+      await loadShelf(); await reloadEditor();
+      if (shots.length) await load();
+      else { state.busy = false; card._cropEditorCleanup(); closeModal(); }
+    } catch (error) { status(error.message); toast(error.message); }
+    finally { state.busy = false; update(); }
+  };
+  const beforeUnload = (event) => { if (state.dirty || drafts.size) { event.preventDefault(); event.returnValue = ""; } };
+  window.addEventListener("resize", draw); window.addEventListener("beforeunload", beforeUnload);
+  card._cropEditorCleanup = () => {
+    unbindArrowNavigation();
+    window.removeEventListener("resize", draw); window.removeEventListener("beforeunload", beforeUnload);
+    delete card._cropEditorCleanup; delete card._cropEditorClose;
+    delete card.dataset.processing;
+  };
+  card._cropEditorClose = async () => {
+    if (state.busy) return;
+    if ((state.dirty || drafts.size) && !await nestConfirm("Discard crop changes", "Discard unapplied crop changes and pending face frames?", "Discard")) return;
+    card._cropEditorCleanup(); closeModal();
+  };
+  $("ce-close").onclick = closeModal;
+  load();
+}
+$("open-manual-crop").onclick = () => openCropEditor();
 function openMasks(shot = null) {
   const d = datasetByName(editorName);
   if (!d) return;
+  const targets = selectedDatasetShots(d, shot);
   const kind = d.kind || "person";
   const floor = Number(d.floor ?? 0.1);
   const options = KINDS.map(([key, label]) => `<option value="${key}" ${key === kind ? "selected" : ""}>${esc(label)}</option>`).join("");
-  openModal(`<h2>Masks</h2>
-    <p class="note">Mask areas that should be the focus of training.</p>
+  openModal(`<h2>${esc(datasetToolTitle("Masks", d, shot))}</h2>
+    <p class="note">${shot ? `${esc(shot.file)}. ` : ""}Mask areas that should be the focus of training.</p>
     <label class="field">What the mask shows<select id="mask-kind">${options}</select></label>
     <label class="field"><span class="field-heading">Background weight<strong class="field-value" id="mask-floor-label">${floor.toFixed(2)}</strong></span>
       <span class="field-help">How much of the background still counts.</span>
       <input id="mask-floor" type="range" min="0" max="0.4" step="0.01" value="${floor}"></label>
     ${shot ? "" : `<label class="check"><input id="mask-overwrite" type="checkbox" ${d.overwrite ? "checked" : ""}> Replace masks already there</label>`}
     <div class="modal-actions">
-      ${shot ? "" : `<button class="tool-btn" id="mask-clear-all" type="button" style="margin-right:auto">Clear all masks</button>`}
+      ${shot ? "" : `<button class="tool-btn" id="mask-clear-all" type="button" style="margin-right:auto">Clear ${clipSelected.size ? "selected" : "all"} masks</button>`}
       <button class="tool-btn" id="mask-edit" type="button">Edit masks</button>
       <button class="primary" id="mask-run" type="button">${shot ? "Make mask" : "Make masks"}</button>
       <button class="tool-btn" id="mask-stop" type="button">Stop</button>
@@ -4700,15 +5246,15 @@ function openMasks(shot = null) {
     if ($("mask-overwrite")) d.overwrite = $("mask-overwrite").checked;
     const stop = $("mask-stop");
     stop.disabled = true;
-    try { await makeMasks(d, shot); }
+    try { await makeMasks(d, shot, targets); }
     catch (error) { toast(error.message); }
     finally { stop.disabled = false; }
   };
   $("mask-stop").onclick = () => stopDatasetTool("masks");
   if ($("mask-clear-all")) $("mask-clear-all").onclick = async () => {
-    if (!await nestConfirm("Clear all masks", `Remove all masks from ${d.name}?`, "Clear all")) return;
+    if (!await nestConfirm("Clear masks", `Remove masks from ${targets.length} image(s) in ${d.name}?`, "Clear")) return;
     try {
-      await api(`/api/datasets/${encodeURIComponent(d.name)}/masks`, { method: "DELETE" });
+      await api(`/api/datasets/${encodeURIComponent(d.name)}/masks`, { method: "DELETE", body: { files: targets.map((item) => item.file) } });
       await refreshShotMasks(d.name);
       toast("Masks cleared.");
     } catch (error) { toast(error.message); }
@@ -4743,11 +5289,12 @@ function maskEditorExpand(pixels, width, height, radius) {
   return result;
 }
 function openMaskEditor(initialShot = null) {
-  const d = datasetByName(editorName);
+  const dataset = datasetByName(editorName);
+  const d = dataset ? { ...dataset, shots: selectedDatasetShots(dataset, initialShot) } : null;
   if (!d || !d.shots.length) { toast("No pictures to edit."); return; }
   const state = { index: Math.max(0, d.shots.findIndex((shot) => shot.file === initialShot?.file)),
     image: null, mask: null, dirty: false, saving: false, loading: false, undo: [], stroke: null, selectedTool: "brush", pickTarget: null, eraseValue: 0 };
-  openModal(`<div class="mask-editor-header"><h2 id="me-title">Mask editor</h2>
+  openModal(`<div class="mask-editor-header"><h2 id="me-title">${esc(datasetToolTitle("Mask editor", dataset, initialShot))}</h2>
     <div class="mask-editor-nav" aria-label="Picture navigation"><button class="tool-btn" id="me-prev" type="button">Previous</button>
       <span class="mask-editor-name" id="me-name"></span><button class="tool-btn" id="me-next" type="button">Next</button></div></div>
     <div class="mask-editor-workspace">
@@ -4769,7 +5316,7 @@ function openMaskEditor(initialShot = null) {
       <h3>Whole-mask effect</h3>
       <label class="mask-control" for="me-expand"><span class="mask-control-head">Expand radius <output id="me-expand-value">8 px</output></span><input id="me-expand" type="range" min="1" max="32" value="8"></label>
       <button class="tool-btn mask-expand-apply" id="me-expand-apply" type="button">Expand &amp; feather mask</button>
-      <p class="mask-editor-shortcuts"><kbd>Ctrl</kbd> Eraser &nbsp; <kbd>Shift</kbd> Blur<br><kbd>Ctrl+Z</kbd> Undo &nbsp; <kbd>[</kbd> <kbd>]</kbd> Brush size<br><kbd>1</kbd> Overlay &nbsp; <kbd>2</kbd> Mask &nbsp; <kbd>3</kbd> Picture<br><br>Click a color square, then the mask to sample it. White trains fully; black ignores pixels.</p>
+      <p class="mask-editor-shortcuts"><kbd>Ctrl</kbd> Eraser &nbsp; <kbd>Shift</kbd> Blur<br><kbd>Ctrl+Z</kbd> Undo &nbsp; <kbd>[</kbd> <kbd>]</kbd> Brush size<br><kbd>Left</kbd> Previous image &nbsp; <kbd>Right</kbd> Next image<br><kbd>1</kbd> Overlay &nbsp; <kbd>2</kbd> Mask &nbsp; <kbd>3</kbd> Picture<br><br>Click a color square, then the mask to sample it. White trains fully; black ignores pixels.</p>
     </aside></div>
     <div class="mask-brush-outline" id="me-outline" aria-hidden="true" hidden></div>
     <div class="mask-editor-footer"><p class="hint" id="me-status" role="status" aria-live="polite"></p>
@@ -4882,6 +5429,7 @@ function openMaskEditor(initialShot = null) {
   const beforeUnload = (event) => { if (state.dirty) { event.preventDefault(); event.returnValue = ""; } };
   window.addEventListener("beforeunload", beforeUnload);
   card._maskEditorCleanup = () => {
+    unbindArrowNavigation();
     window.removeEventListener("keydown", showTool);
     window.removeEventListener("keydown", adjustSize, true);
     window.removeEventListener("keyup", showTool);
@@ -4979,12 +5527,14 @@ function openMaskEditor(initialShot = null) {
     if (await save() && (initialShot || d.shots.length === 1)) closeModal();
   };
   const go = async (delta) => {
+    if (state.saving || state.loading || state.stroke || d.shots.length < 2) return;
     if (state.dirty && !await save()) return;
     state.index = (state.index + delta + d.shots.length) % d.shots.length;
     await load();
   };
   $("me-prev").onclick = () => go(-1);
   $("me-next").onclick = () => go(1);
+  const unbindArrowNavigation = bindEditorArrowNavigation(card, "me-prev", "me-next");
   $("me-view").onchange = draw;
   $("me-zoom").oninput = () => { $("me-zoom-value").textContent = `${$("me-zoom").value}%`; draw(); updateOutline(); };
   const rememberUndo = () => {
@@ -5189,13 +5739,14 @@ function showClipMenu(event, shot) {
 function showImageMenu(event, shot) {
   const menu = $("clip-menu");
   if (!menu || !shot) return;
-  menu.innerHTML = `<button type="button" data-menu="crop">Image Resize</button><hr><button type="button" data-menu="edit">Edit mask</button><button type="button" data-menu="clear" ${shot.has_mask ? "" : "disabled"}>Clear mask</button><button type="button" data-menu="create">Create mask</button>`;
+  menu.innerHTML = `<button type="button" data-menu="manual-crop">Crop image</button><button type="button" data-menu="crop">Image Resize</button><hr><button type="button" data-menu="edit">Edit mask</button><button type="button" data-menu="clear" ${shot.has_mask ? "" : "disabled"}>Clear mask</button><button type="button" data-menu="create">Create mask</button>`;
   placeMenu(menu, event);
   menu.onclick = async (click) => {
     const picked = click.target.closest("[data-menu]");
     if (!picked || picked.disabled) return;
     hideClipMenu();
-    if (picked.dataset.menu === "crop") { openFaceCrop(shot); return; }
+    if (picked.dataset.menu === "crop") { openImageResize(shot); return; }
+    if (picked.dataset.menu === "manual-crop") { openCropEditor(shot); return; }
     if (picked.dataset.menu === "edit") { openMaskEditor(shot); return; }
     if (picked.dataset.menu === "create") { openMasks(shot); return; }
     const d = datasetByName(editorName);
@@ -5212,6 +5763,11 @@ $("grid").addEventListener("dblclick", (event) => {
   clipPlayTimer = 0;
   stopClipPreview();
   const d = datasetByName(editorName);
+  const image = event.target.closest(".pic[data-shot]:not(.clip)");
+  if (d && image && !event.target.closest("textarea, input, select, button:not([data-expand])")) {
+    toggleImageLightbox(Number(image.dataset.shot));
+    return;
+  }
   const card = event.target.closest(".clip");
   if (!d || !card || event.target.closest("textarea, button")) return;
   openClipBench(d.shots[Number(card.dataset.shot)]);
@@ -5234,7 +5790,7 @@ $("open-masks").onclick = () => openMasks();
 $("show-all-masks").onclick = () => {
   const d = datasetByName(editorName);
   if (!d || !d.shots) return;
-  const masked = d.shots.filter((shot) => shot.has_mask);
+  const masked = selectedDatasetShots(d).filter((shot) => shot.has_mask);
   if (!masked.length) { toast("No masks in this dataset yet."); return; }
   const show = masked.some((shot) => !shot.show);
   masked.forEach((shot) => { shot.show = show; });
@@ -5270,9 +5826,9 @@ function bindQueueResize() {
 }
 bindQueueResize();
 $("select-all").onclick = () => {
-  if (selected.size === datasets.length) selected.clear();
+  if (selected.size) selected.clear();
   else datasets.forEach((d) => selected.add(d.name));
-  renderCards();
+  refreshDatasetSelection();
 };
 async function archiveDatasets(names) {
   if (!names.length) { toast("Select datasets to archive."); return; }
@@ -5290,6 +5846,17 @@ async function archiveDatasets(names) {
 $("archive").onclick = () => archiveDatasets([...selected]);
 $("restore").onclick = openRestore;
 $("create-dataset").onclick = openCreateDataset;
+$("editor-refresh").onclick = async () => {
+  if (!editorName) return;
+  const button = $("editor-refresh");
+  button.disabled = true;
+  try {
+    datasetMediaRevisions.set(editorName, (datasetMediaRevisions.get(editorName) || 0) + 1);
+    await reloadEditor();
+    toast("Dataset folder rescanned.");
+  } catch (error) { toast(error.message); }
+  finally { button.disabled = false; }
+};
 $("refresh").onclick = async () => {
   try { await loadShelf(); toast("Rescanned Datasets/."); }
   catch (error) { toast(error.message); }
@@ -5306,7 +5873,7 @@ $("queue-refresh").onclick = async () => {
   catch (error) { toast(error.message); }
 };
 $("queue-select-all").onclick = () => {
-  if (queueSelected.size === jobs.length && jobs.length) {
+  if (queueSelected.size) {
     setQueueSelection([], "");
   } else {
     setQueueSelection(jobs.map((job) => job.name), jobs[0] ? jobs[0].name : "");
@@ -5348,10 +5915,16 @@ bindPaintSelection($("queue-body"), ".queue-row[data-job]",
   (row) => queueSelected.has(row.dataset.job),
   (row, on) => {
     if (on) queueSelected.add(row.dataset.job); else queueSelected.delete(row.dataset.job);
-    queueSelectionAnchor = row.dataset.job;
     row.classList.toggle("selected", on);
+    row.setAttribute("aria-label", `${row.dataset.job}${on ? ", selected" : ""}`);
   }, updateQueueToolbar,
-  (event) => event.shiftKey || Boolean(event.target.closest("button, input, label")));
+  (event) => Boolean(event.target.closest("button, input, label")),
+  (row, event) => selectQueueRow(row.dataset.job, { ctrl: event.ctrlKey || event.metaKey, shift: event.shiftKey }));
+$("queue-body").addEventListener("keydown", (event) => {
+  if (!event.target.matches(".queue-row[data-job]") || ![" ", "Enter"].includes(event.key)) return;
+  event.preventDefault();
+  selectQueueRow(event.target.dataset.job, { ctrl: event.ctrlKey || event.metaKey, shift: event.shiftKey });
+});
 $("queue-body").addEventListener("click", async (event) => {
   const enable = event.target.closest(".queue-enable");
   const edit = event.target.closest("[data-edit-job]");
@@ -5408,7 +5981,6 @@ $("queue-body").addEventListener("change", async (event) => {
       return;
     }
     await api("/api/jobs/hold", { method: "POST", body: { name, hold: !holdBox.checked } });
-    setQueueSelection([name], name);
     await loadJobs();
   } catch (error) {
     toast(error.message);

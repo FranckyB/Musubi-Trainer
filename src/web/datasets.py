@@ -400,6 +400,7 @@ def edit_captions(
     trigger: str = "",
     ignore_case: bool = True,
     write: bool = False,
+    files: list[str] | None = None,
 ) -> dict[str, object]:
     """Preview or apply a find/replace and words added at the start or end.
 
@@ -414,7 +415,8 @@ def edit_captions(
         raise DatasetError("Dataset folder not found.", 404)
     changed = 0
     samples: list[dict[str, object]] = []
-    for image in media_sources(dataset):
+    images = [media_file(dataset, file) for file in files] if files is not None else media_sources(dataset)
+    for image in images:
         path = image.with_suffix(".txt")
         original = path.read_text(encoding="utf-8") if path.is_file() else ""
         updated = original

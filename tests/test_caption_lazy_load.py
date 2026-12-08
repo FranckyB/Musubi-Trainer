@@ -5,6 +5,7 @@ import importlib
 import json
 import sys
 import unittest
+import threading
 from pathlib import Path
 from unittest import mock
 
@@ -49,7 +50,8 @@ class CaptionLazyLoadTests(unittest.TestCase):
             "sys.modules",
             {"huggingface_hub": hub, "transformers": transformers, "torch": mock.Mock()},
         ):
-            with mock.patch("src.captioners.common.model_ref", side_effect=boom("model_ref")):
+            with mock.patch("src.captioners.common.model_ref", side_effect=boom("model_ref")), \
+                 mock.patch("src.captioners.encoder_choices.configured_encoders", return_value=[]):
                 rows = list_captioners()
         self.assertFalse(calls)
         ids = [row["id"] for row in rows]
@@ -188,6 +190,67 @@ class CaptionLazyLoadTests(unittest.TestCase):
             self.assertEqual(caption_image("joycaption", "Descriptive", Path("0001.png")), "ada")
         self.assertEqual(unloaded, [])
         _resident["id"] = ""
+
+    def test_training_guard_unloads_every_captioner_and_blocks_new_caption_calls(self) -> None:
+        from contextlib import ExitStack
+        from src.captioners import _resident, training_captioner_guard
+
+        modules = ("florence_promptgen", "florence_large", "joycaption", "qwen35", "qwen3vl", "wd_tagger")
+        with ExitStack() as stack:
+            unloads = [stack.enter_context(mock.patch(f"src.captioners.{name}.unload_model")) for name in modules]
+            _resident["id"] = "qwen3-vl-4b"
+            with training_captioner_guard():
+                self.assertEqual(_resident["id"], "")
+                for unload in unloads:
+                    unload.assert_called_once()
+                with self.assertRaisesRegex(RuntimeError, "while training"):
+                    caption_image("qwen3-vl-4b", "Short", Path("image.png"))
+            with mock.patch("src.captioners._caption_image", return_value="caption"):
+                self.assertEqual(caption_image("joycaption", "Descriptive", Path("image.png")), "caption")
+
+    def test_training_waits_for_active_caption_before_unloading(self) -> None:
+        from src.captioners import training_captioner_guard
+        caption_started = threading.Event()
+        caption_finish = threading.Event()
+        training_entered = threading.Event()
+        training_started = threading.Event()
+        order = []
+
+        def caption(*_args):
+            caption_started.set()
+            self.assertTrue(caption_finish.wait(3))
+            order.append("caption finished")
+            return "caption"
+
+        def train():
+            training_started.set()
+            with training_captioner_guard():
+                order.append("training")
+                training_entered.set()
+
+        with mock.patch("src.captioners._caption_image", side_effect=caption), \
+             mock.patch("src.captioners.unload_captioner", side_effect=lambda: order.append("unload")):
+            caption_thread = threading.Thread(target=lambda: caption_image("test", "", Path("image.png")))
+            train_thread = threading.Thread(target=train)
+            caption_thread.start()
+            self.assertTrue(caption_started.wait(3))
+            train_thread.start()
+            self.assertTrue(training_started.wait(3))
+            self.assertFalse(training_entered.wait(0.05))
+            caption_finish.set()
+            caption_thread.join(3); train_thread.join(3)
+            self.assertFalse(caption_thread.is_alive())
+            self.assertFalse(train_thread.is_alive())
+        self.assertEqual(order, ["caption finished", "unload", "training"])
+
+    def test_training_failure_releases_captioning_guard(self) -> None:
+        from src.captioners import training_captioner_guard
+        with mock.patch("src.captioners.unload_captioner"):
+            with self.assertRaisesRegex(RuntimeError, "trainer failed"):
+                with training_captioner_guard():
+                    raise RuntimeError("trainer failed")
+        with mock.patch("src.captioners._caption_image", return_value="caption"):
+            self.assertEqual(caption_image("test", "", Path("image.png")), "caption")
 
     def test_qwen_load_drops_the_previous_checkpoint_before_allocating(self) -> None:
         from src.captioners import qwen3vl

@@ -29,6 +29,61 @@ class _Scripts(HTMLParser):
 
 
 class WebFrontendTests(unittest.TestCase):
+    def test_resize_restore_does_not_require_confirmation(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        start = html.index("  restoreButton.onclick = async () =>")
+        restore = html[start:html.index("  refreshResizeHistory();", start)]
+        self.assertNotIn("nestConfirm", restore)
+        self.assertIn('setModalToolProcessing("crops", d.name, true)', restore)
+        self.assertIn("/resize/restore", restore)
+        self.assertIn("catch (error)", restore)
+
+    def test_crop_restore_only_confirms_close_up_deletion(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        restore = html[html.index('$("ce-restore").onclick ='):html.index('const beforeUnload', html.index('$("ce-restore").onclick ='))]
+        self.assertIn('if (copy && !await nestConfirm("Remove close-up"', restore)
+        self.assertNotIn('"Restore original"', restore)
+        self.assertIn('api(`${endpoint()}/restore`, { method: "POST", body: {} })', restore)
+        self.assertIn('if (state.busy || !state.info?.cropped) return;', restore)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify editor arrow navigation")
+    def test_editor_arrows_use_navigation_buttons_and_cleanup(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        helper = html[html.index("function bindEditorArrowNavigation("):html.index("function openCropEditor(")]
+        script = """
+const assert = require("node:assert/strict");
+let listener, removed, previous=0, next=0;
+const card={}, nodes={"modal-card":card,modal:{hidden:false},nest:{hidden:true},picker:{hidden:true},
+  prev:{disabled:false,click(){previous++;}},next:{disabled:false,click(){next++;}}};
+const $=id=>nodes[id];
+const window={addEventListener(type,fn){assert.equal(type,"keydown");listener=fn;},
+  removeEventListener(type,fn){assert.equal(type,"keydown");removed=fn;}};
+""" + helper + """
+const cleanup=bindEditorArrowNavigation(card,"prev","next");
+let prevented=0;
+const key=(key,extra={})=>listener({key,target:{isContentEditable:false,closest:()=>null},
+  preventDefault(){prevented++;},...extra});
+key("ArrowLeft");key("ArrowRight");
+assert.equal(previous,1);assert.equal(next,1);assert.equal(prevented,2);
+for(const flag of ["ctrlKey","metaKey","altKey","shiftKey","defaultPrevented"]) key("ArrowRight",{[flag]:true});
+key("ArrowDown");
+key("ArrowRight",{target:{isContentEditable:true}});
+key("ArrowRight",{target:{closest:()=>({})}});
+nodes.nest.hidden=false;key("ArrowRight");nodes.nest.hidden=true;
+nodes.picker.hidden=false;key("ArrowRight");nodes.picker.hidden=true;
+nodes.modal.hidden=true;key("ArrowRight");nodes.modal.hidden=false;
+nodes["modal-card"]={};key("ArrowRight");nodes["modal-card"]=card;
+assert.equal(next,1,"ignore form controls, modifiers, overlays and replaced dialogs");
+nodes.next.disabled=true;key("ArrowRight");
+assert.equal(next,1,"busy or single-image navigation is disabled");
+cleanup();assert.equal(removed,listener);
+"""
+        result = subprocess.run(["node"], input=script, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for prefix in ("ce", "me"):
+            self.assertIn(f'bindEditorArrowNavigation(card, "{prefix}-prev", "{prefix}-next")', html)
+        self.assertEqual(html.count("    unbindArrowNavigation();"), 2)
+
     def test_mask_editor_is_available_from_dialog_and_image_menu(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
         self.assertRegex(html, r"(?m)^function openMaskEditor\(initialShot = null\)")
@@ -186,6 +241,8 @@ for (const [id, value] of Object.entries({"split-min":"4", "split-max":"9", "spl
 const $ = id => controls[id];
 const editorName = "Voice";
 const datasetByName = () => ({name:"Voice",shots:[{stem:"one",file:"one.wav"}]});
+const selectedDatasetShots = d => d.shots;
+const datasetToolTitle = title => title;
 const AUDIO_LANGUAGES = ["English"], esc = value => value, isVideoShot = () => false;
 const openModal = () => {}, closeModal = () => {}, toolFeedbackHtml = () => "", toast = () => {};
 const stopDatasetTool = () => {};
@@ -290,39 +347,398 @@ const runAudio = async (task, stems) => {submitted = audioBody(task, stems);};
         self.assertRegex(html, r'id="open-masks"[^>]*>Masks</button>\s*<button class="mask-toggle" id="show-all-masks"')
         self.assertIn('.mask-toggle[aria-pressed="true"]', html)
 
-    def test_face_crop_is_an_image_sheet_and_keeps_the_other_tools(self) -> None:
+    def test_resize_is_resize_only_and_defaults_to_two_megapixels(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
-        self.assertRegex(html, r'id="open-dupes"[^>]*>Duplicates</button>\s*<button class="tool-btn" id="open-crop"[^>]*>Image Resize</button>')
+        self.assertRegex(html, r'id="open-dupes"[^>]*>Duplicates</button>\s*<button class="tool-btn" id="open-manual-crop"[^>]*>Crop images</button>\s*<button class="tool-btn" id="open-crop"[^>]*>Image Resize</button>')
         self.assertIn('"open-crop"', html[html.index("function syncEditorTools"):html.index("function statusClass")])
-        self.assertIn('openModal(', html[html.index("function openFaceCrop"):html.index("$(\"open-crop\").onclick")])
-        dialog = html[html.index("function openFaceCrop"):html.index("$(\"open-crop\").onclick")]
+        dialog = html[html.index("function openImageResize"):html.index("$(\"open-crop\").onclick")]
         self.assertIn(', "sheet")', dialog)
-        face = dialog.index('value="face" checked>')
-        both = dialog.index('value="resize_face">')
-        resized = dialog.index('value="resize">')
-        self.assertLess(face, both)
-        self.assertLess(both, resized)
+        self.assertIn('mode: "resize"', dialog)
+        self.assertIn('value === "2.0" ? "selected"', dialog)
+        self.assertNotIn('name="crop-mode"', dialog)
         self.assertIn("crop-pairs", dialog)
         self.assertIn('data-setting-help="Target megapixels"', dialog)
-        self.assertIn("attachSettingHelp", html[html.index("function openFaceCrop"):html.index("$(\"open-crop\").onclick")])
+        self.assertIn("attachSettingHelp", dialog)
         self.assertNotIn("crop-detector", dialog)
         self.assertNotIn("crop-yolo", dialog)
         self.assertNotIn("Anime / furry", dialog)
-        self.assertIn('id="crop-padding" type="number" min="0" max="300" step="1" value="30"', dialog)
-        self.assertIn('id="crop-min" type="number" min="0" max="10000" step="1" value="512"', dialog)
-        self.assertIn('value="face" selected>Face only', dialog)
-        self.assertIn('value="auto" selected>Auto', dialog)
-        self.assertIn('value="largest" selected>Largest face', dialog)
-        self.assertIn("If it cannot find a usable face, it writes nothing.", dialog)
-        self.assertIn("moves the original to originals/", dialog)
+        self.assertNotIn('id="crop-padding"', dialog)
+        self.assertNotIn('id="crop-min"', dialog)
         self.assertNotIn("Face close-ups only", dialog)
         self.assertNotIn("Detail crops", dialog)
-        self.assertIn("Head and shoulders", dialog)
-        self.assertIn("Upper body", dialog)
-        self.assertIn("value=\"auto\"", dialog)
+        self.assertNotIn("Head and shoulders", dialog)
+        self.assertNotIn("Upper body", dialog)
         self.assertNotIn("YOLO", dialog)
         self.assertIn("border-radius: 0", html[html.index("input[type=\"checkbox\"]"):html.index("input[type=\"checkbox\"]:focus-visible")])
         self.assertNotIn("open-crop", html[html.index("id=\"open-captions\""):html.index("id=\"open-masks\"")])
+
+    def test_dataset_selection_is_always_on_with_modifier_ranges(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        handler = html[html.index('$("grid").addEventListener("click", async'):html.index('const videoExpand =')]
+        self.assertIn('selectDatasetItem(selectionRow, event)', handler)
+        self.assertIn('textarea, input, select, button:not([data-expand])', handler)
+        selection = html[html.index("function selectDatasetItem"):html.index('$("clip-select-all").onclick')]
+        self.assertIn('event.shiftKey', selection)
+        self.assertIn('event.ctrlKey || event.metaKey', selection)
+        self.assertNotIn('clipSelectionActive', html)
+        self.assertNotIn('id="open-delete-clips"', html)
+        self.assertIn('Double-click to view full size.', html)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify library selection")
+    def test_library_selection_matches_editor_and_preserves_open_controls(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        paint = html[html.index("function bindPaintSelection("):html.index("function openSendToComfy(")]
+        selection = html[html.index("function refreshDatasetSelection("):html.index('$("cards").addEventListener("contextmenu"')]
+        toggle = html[html.index('$("select-all").onclick ='):html.index("async function archiveDatasets(")]
+        script = """
+const assert = require("node:assert/strict");
+const datasets = ["A","B","C","D"].map(name=>({name}));
+let selected = new Set(), datasetSelectionAnchor = null, opened = [], target = null;
+const handlers = {};
+const controls = new Map();
+const rows = datasets.map(d=>({
+  dataset:{name:d.name}, classList:{toggle(){}}, focus(){}, setPointerCapture(){},
+  hit:{setAttribute(key,value){this[key]=value;}},
+  querySelector(){return this.hit;},
+  closest(selector){return selector === "[data-edit]" ? null : this;}
+}));
+const host = {contains:row=>rows.includes(row),querySelectorAll:()=>rows,
+  addEventListener(type,fn,capture){(handlers[type] ||= []).push({fn,capture});}};
+controls.set("cards",host);
+const $ = id=>{if(!controls.has(id))controls.set(id,{});return controls.get(id);};
+const document = {querySelectorAll:()=>rows, elementFromPoint:()=>target};
+const openEditor = name=>opened.push(name);
+""" + paint + selection + toggle + """
+const click = (i, modifiers={}) => handlers.click.find(h=>!h.capture).fn({target:rows[i],...modifiers});
+click(0); click(2);
+assert.deepEqual([...selected],["C"]);
+click(2);
+assert.equal(selected.size,0,"clicking the only selected dataset clears selection");
+click(2);
+click(0,{ctrlKey:true});
+assert.deepEqual([...selected],["C","A"]);
+click(0);
+assert.deepEqual([...selected],["C"],"deselecting preserves other datasets");
+click(0,{ctrlKey:true});
+click(2,{metaKey:true});
+assert.deepEqual([...selected],["A"]);
+click(2,{shiftKey:true});
+assert.deepEqual([...selected],["C"],"range anchors follow the last toggled item");
+click(0); click(2,{shiftKey:true});
+assert.deepEqual([...selected],["A","B","C"]);
+click(3,{ctrlKey:true}); click(2,{ctrlKey:true,shiftKey:true});
+assert.equal(selected.size,4);
+$("select-all").onclick();
+assert.equal(selected.size,0);
+assert.equal($("select-all").textContent,"Select all");
+$("select-all").onclick();
+assert.equal(selected.size,4);
+assert.equal($("select-all").textContent,"Clear selection");
+const keyboard=handlers.keydown[0].fn;
+selected.clear();
+keyboard({key:"Enter",target:rows[1],preventDefault(){}});
+assert.deepEqual([...selected],["B"]);
+handlers.dblclick[0].fn({target:rows[1]});
+assert.deepEqual(opened,["B"]);
+const edit={dataset:{edit:"D"}};
+handlers.click.find(h=>!h.capture).fn({target:{closest:()=>edit}});
+assert.deepEqual(opened,["B","D"]);
+assert.deepEqual([...selected],["B"],"Edit must not change selection");
+handlers.pointerdown[0].fn({target:rows[0],pointerType:"mouse",button:0,pointerId:1,preventDefault(){}});
+target=rows[2];
+handlers.pointermove[0].fn({pointerId:1,clientX:0,clientY:0});
+handlers.pointerup[0].fn();
+assert.deepEqual([...selected],["A","B","C"],"drag extends a fresh single selection");
+let suppressed=false;
+handlers.click.find(h=>h.capture).fn({detail:1,preventDefault(){},stopImmediatePropagation(){suppressed=true;}});
+assert.equal(suppressed,true,"painted pointer click must not replace the range");
+assert.equal(rows[1].hit["aria-pressed"],"true");
+"""
+        result = subprocess.run(["node"], input=script, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify job selection")
+    def test_job_selection_matches_dataset_gestures_and_keeps_controls_separate(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        helpers = html[html.index("function queueJobIndex("):html.index("function renderQueue(")]
+        select = html[html.index("function selectQueueRow("):html.index("function hideJobMenu(")]
+        paint = html[html.index("function bindPaintSelection("):html.index("function openSendToComfy(")]
+        binding = html[html.index('bindPaintSelection($("queue-body")'):html.index('$("queue-body").addEventListener("click", async')]
+        toggle = html[html.index('$("queue-select-all").onclick ='):html.index('$("queue-hold-selected").onclick =')]
+        script = """
+const assert = require("node:assert/strict");
+const jobs = ["A","B","C","D"].map(name=>({name,status:"queued"}));
+let queueSelected = new Set(), queueSelectionAnchor = "", target = null;
+const controls = new Map(), handlers = {};
+const rows = jobs.map(job=>({dataset:{job:job.name},classList:{toggle(){}},focus(){},setPointerCapture(){},
+  matches:()=>true,setAttribute(key,value){this[key]=value;},
+  closest(selector){return selector === "button, input, label" ? null : this;}}));
+const host = {contains:row=>rows.includes(row),querySelectorAll:()=>rows,
+  addEventListener(type,fn,capture){(handlers[type] ||= []).push({fn,capture});}};
+controls.set("queue-body",host);
+const $ = id=>{if(!controls.has(id))controls.set(id,{});return controls.get(id);};
+const document={elementFromPoint:()=>target};
+const renderQueue=()=>updateQueueToolbar();
+""" + helpers + select + paint + binding + toggle + """
+selectQueueRow("A");selectQueueRow("C");
+assert.deepEqual([...queueSelected],["C"]);
+selectQueueRow("C");
+assert.equal(queueSelected.size,0,"ordinary clicking selected row deselects it");
+selectQueueRow("C");
+selectQueueRow("A",{ctrl:true});
+assert.deepEqual([...queueSelected],["C","A"]);
+selectQueueRow("A");
+assert.deepEqual([...queueSelected],["C"],"other selected jobs stay selected");
+selectQueueRow("A",{ctrl:true});
+selectQueueRow("C",{ctrl:true});
+assert.deepEqual([...queueSelected],["A"]);
+selectQueueRow("A");selectQueueRow("C",{shift:true});
+assert.deepEqual([...queueSelected],["A","B","C"]);
+selectQueueRow("D",{ctrl:true});
+selectQueueRow("C",{ctrl:true,shift:true});
+assert.equal(queueSelected.size,4);
+assert.equal($("queue-selection-count").textContent,"4/4 selected");
+assert.equal($("queue-select-all").textContent,"Clear selection");
+$("queue-select-all").onclick();
+assert.equal(queueSelected.size,0);
+assert.equal($("queue-delete-selected").disabled,true,"no job selection never means all");
+assert.equal($("queue-selection-count").textContent,"0/4 selected");
+$("queue-select-all").onclick();
+assert.equal(queueSelected.size,4);
+queueSelected.clear();
+handlers.keydown[0].fn({key:"Enter",target:rows[1],preventDefault(){}});
+assert.deepEqual([...queueSelected],["B"]);
+handlers.keydown[0].fn({key:" ",target:rows[3],metaKey:true,preventDefault(){}});
+assert.deepEqual([...queueSelected],["B","D"]);
+const down=(row,extra={})=>handlers.pointerdown[0].fn({target:row,pointerType:"mouse",button:0,pointerId:1,preventDefault(){},...extra});
+down(rows[0]);target=rows[2];
+handlers.pointermove[0].fn({pointerId:1,clientX:0,clientY:0});
+handlers.pointerup[0].fn();
+assert.deepEqual([...queueSelected],["A","B","C"]);
+assert.equal(queueSelectionAnchor,"A","drag does not move the range anchor");
+let suppressed=false;
+handlers.click[0].fn({detail:1,preventDefault(){},stopImmediatePropagation(){suppressed=true;}});
+assert.equal(suppressed,true);
+down({closest:selector=>selector==="button, input, label"?{}:rows[3]});
+assert.deepEqual([...queueSelected],["A","B","C"],"enable/edit/reorder controls do not select");
+assert.equal(rows[1]["aria-label"],"B, selected");
+"""
+        result = subprocess.run(["node"], input=script, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_selection_controls_precede_tools_and_titles_include_scope(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        for refresh in ("refresh", "queue-refresh", "editor-refresh"):
+            self.assertRegex(html, r'id="' + refresh + r'"[^>]*>[^<]*</button>\s*<span class="toolbar-separator" role="separator" aria-orientation="vertical"></span>')
+        for count, first_tool in [
+            ("dataset-selection-count", "archive"),
+            ("queue-selection-count", "queue-hold-selected"),
+            ("clip-selection-count", "add-files"),
+        ]:
+            self.assertLess(html.index(f'id="{count}"'), html.index(f'id="{first_tool}"'))
+        self.assertEqual(html.count('class="selection-controls" role="group"'), 3)
+        for title in ("Captions", "Masks", "Image Resize", "Crop editor", "Mask editor", "Duplicates", "Edit captions"):
+            self.assertIn(f'datasetToolTitle("{title}",', html)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify dataset refresh")
+    def test_refresh_is_first_and_editor_rescans_with_preview_invalidation(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        for toolbar, refresh in [
+            ('<div class="toolbar">', "refresh"),
+            ('<div class="toolbar queue-tools">', "queue-refresh"),
+            ('<div class="editor-bar">', "editor-refresh"),
+        ]:
+            self.assertRegex(html, re.escape(toolbar) + r'\s*<button[^>]*id="' + refresh + '"')
+        handler = html[html.index('$("editor-refresh").onclick ='):html.index('$("refresh").onclick =')]
+        script = """
+const assert = require("node:assert/strict");
+let editorName="Demo", calls=0, fail=false;
+const button={}, $=()=>button, messages=[], toast=message=>messages.push(message);
+const datasetMediaRevisions=new Map();
+const reloadEditor=async()=>{
+  assert.equal(button.disabled,true);
+  calls++;
+  if(fail) throw Error("Rescan failed");
+};
+""" + handler + """
+(async()=>{
+  await button.onclick();
+  assert.equal(calls,1);
+  assert.equal(datasetMediaRevisions.get("Demo"),1);
+  assert.equal(button.disabled,false);
+  assert.equal(messages.pop(),"Dataset folder rescanned.");
+  fail=true;
+  await button.onclick();
+  assert.equal(messages.pop(),"Rescan failed");
+  assert.equal(button.disabled,false);
+  assert.equal(datasetMediaRevisions.get("Demo"),2);
+  editorName=null;
+  await button.onclick();
+  assert.equal(calls,2);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""
+        result = subprocess.run(["node"], input=script, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_resize_dialog_uses_current_status_and_restore(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        dialog = html[html.index("function openImageResize"):html.index('$("open-crop").onclick')]
+        self.assertNotIn("crop-log", html)
+        self.assertNotIn("showCropResults", html)
+        self.assertIn('toolFeedbackHtml("crops", d.name', dialog)
+        self.assertIn('.modal.face-crop .crop-face-only[hidden] { display: none; }', html)
+        self.assertNotIn("crop-face-only", dialog)
+        self.assertIn('$("crop-run").disabled = modalIsProcessing()', dialog)
+        self.assertIn('id="crop-restore-resize"', dialog)
+        self.assertIn('/resize-history', dialog)
+        self.assertIn('/resize/restore', dialog)
+        self.assertIn('Any crop is kept', dialog)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify dataset selection")
+    def test_selection_gestures_scope_fallback_and_renames(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        helpers = html[html.index("function selectedDatasetShots("):html.index('$("clip-delete-selected").onclick')]
+        script = """
+const assert = require("node:assert/strict");
+const editorName = "demo", clipSelected = new Set();
+let clipSelectionAnchor = null;
+const shots = ["a.jpg","b.jpg","c.jpg","d.jpg"].map((file) => ({file}));
+const d = {shots}, datasetByName = () => d, isImageDataset = () => true;
+const nodes = new Map(), rows = shots.map((shot, i) => ({dataset:{shot:String(i)},
+  classList:{toggle(){}},setAttribute(){}}));
+const $ = id => {
+  if (!nodes.has(id)) nodes.set(id,{classList:{toggle(){}},addEventListener(){}});
+  return nodes.get(id);
+};
+const document = {querySelectorAll:() => rows};
+const bindPaintSelection = () => {};
+""" + helpers + """
+assert.deepEqual(selectedDatasetShots(), shots, "no selection means all");
+selectDatasetItem(rows[0], {});
+selectDatasetItem(rows[2], {});
+assert.deepEqual([...clipSelected], ["c.jpg"], "ordinary clicks replace selection");
+selectDatasetItem(rows[2], {});
+assert.equal(clipSelected.size,0,"clicking the only selected image clears selection");
+selectDatasetItem(rows[2], {});
+selectDatasetItem(rows[0], {ctrlKey:true});
+assert.deepEqual(selectedDatasetShots().map(s=>s.file), ["a.jpg","c.jpg"]);
+selectDatasetItem(rows[0], {});
+assert.deepEqual([...clipSelected],["c.jpg"],"other selected images stay selected");
+selectDatasetItem(rows[0], {ctrlKey:true});
+selectDatasetItem(rows[2], {metaKey:true});
+assert.deepEqual([...clipSelected], ["a.jpg"]);
+selectDatasetItem(rows[0], {});
+selectDatasetItem(rows[2], {shiftKey:true});
+assert.deepEqual([...clipSelected], ["a.jpg","b.jpg","c.jpg"]);
+selectDatasetItem(rows[3], {ctrlKey:true});
+selectDatasetItem(rows[2], {shiftKey:true,ctrlKey:true});
+assert.equal(clipSelected.size,4,"Ctrl+Shift preserves earlier selection");
+selectDatasetItem(rows[0], {shiftKey:true});
+assert.deepEqual([...clipSelected], ["a.jpg","b.jpg","c.jpg","d.jpg"]);
+assert.deepEqual(selectedDatasetShots(d,shots[1]),[shots[1]],"context tools override selection");
+$("clip-select-all").onclick();
+assert.equal(clipSelected.size,0);
+assert.deepEqual(selectedDatasetShots(),shots);
+$("clip-select-all").onclick();
+assert.equal(clipSelected.size,4);
+clipSelected.clear();
+selectDatasetItem(rows[0], {});
+renameDatasetSelection("a.jpg","a.png");
+shots[0].file="a.png";
+refreshClipSelection();
+assert.deepEqual([...clipSelected],["a.png"]);
+assert.equal($("clip-selection-count").textContent,"1/4 selected");
+assert.equal($("clip-selection-count").title,"Tools apply to: 1 selected image");
+assert.equal($("clip-select-all").textContent,"Clear selection");
+assert.equal(clipSelectionAnchor,"a.png");
+renameDatasetSelection("a.png",null);
+assert.equal(clipSelected.size,0);
+assert.equal(clipSelectionAnchor,null);
+refreshClipSelection();
+assert.equal($("clip-selection-count").textContent,"0/4 selected");
+assert.equal($("clip-selection-count").title,"Tools apply to: all 4 images");
+assert.equal(datasetToolTitle("Image Resize",d),"Image Resize — All 4 images");
+clipSelected.add("b.jpg");
+assert.equal(datasetToolTitle("Image Resize",d),"Image Resize — 1 image selected");
+assert.equal(datasetToolTitle("Masks",d,shots[3]),"Masks — 1 image selected");
+"""
+        result = subprocess.run(["node"], input=script, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_manual_crop_editor_has_fixed_ratios_restore_and_navigation(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        editor = html[html.index("function manualCropBox"):html.index("function openMasks")]
+        self.assertIn('id="open-manual-crop"', html)
+        self.assertIn('data-menu="manual-crop">Crop image', html)
+        self.assertIn("openCropEditor(shot)", html)
+        for ratio in ("3x4", "4x3", "1x1"):
+            self.assertIn(f'data-crop-ratio="{ratio}"', editor)
+        self.assertLess(editor.index('data-crop-ratio="3x4"'), editor.index('data-crop-ratio="1x1"'))
+        self.assertLess(editor.index('data-crop-ratio="1x1"'), editor.index('data-crop-ratio="4x3"'))
+        self.assertIn('id="ce-reset"', editor)
+        self.assertIn('state.ratio = state.info.default_ratio', editor)
+        self.assertIn('manualCropBox(state.info.width, state.info.height, state.ratio)', editor)
+        self.assertNotIn('id="ce-size"', editor)
+        self.assertNotIn('id="ce-ratio"', editor)
+        self.assertIn('>Apply crop</button>', editor)
+        self.assertIn('resizeManualCrop(state.drag.box', editor)
+        self.assertIn('Crop applied to dataset (original shown here)', editor)
+        self.assertEqual(editor.count('datasetMediaRevisions.set(d.name'), 3)
+        self.assertNotIn('value="free"', editor)
+        self.assertIn('id="ce-restore"', editor)
+        self.assertIn('id="ce-prev"', editor)
+        self.assertIn('id="ce-next"', editor)
+        self.assertIn('state.dirty && !state.preview && !await save()', editor)
+        self.assertIn('id="ce-auto-scope"', editor)
+        self.assertIn('value="selected"', editor)
+        self.assertIn('value="all"', editor)
+        self.assertIn('id="ce-keep-original" type="checkbox"', editor)
+        self.assertIn('/face-frames', editor)
+        self.assertIn('stashPreview()', editor)
+        self.assertIn('id="ce-apply-all"', editor)
+        self.assertIn('`${endpoint()}/source?v=', editor)
+        self.assertIn('_cropEditorCleanup', editor)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify crop geometry")
+    def test_manual_crop_handles_preserve_ratio_and_stay_inside_image(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        helpers = html[html.index("function manualCropBox"):html.index("function openCropEditor")]
+        checks = """
+const assert = require("node:assert/strict");
+"""
+        checks += helpers + """
+for (const ratio of ["3x4", "4x3", "1x1"]) {
+  const [rw,rh] = {"3x4":[3,4],"4x3":[4,3],"1x1":[1,1]}[ratio];
+  const box = manualCropBox(1200,1000,ratio,0.6);
+  for (const handle of ["nw","ne","sw","se","n","s","w","e"]) {
+    for (const point of [[-200,-200],[600,500],[2000,2000]]) {
+      const [x1,y1,x2,y2] = resizeManualCrop(box,handle,point,[1200,1000],ratio);
+      assert.equal((x2-x1)*rh,(y2-y1)*rw);
+      assert.ok(x1>=0 && y1>=0 && x2<=1200 && y2<=1000 && x2>x1 && y2>y1);
+    }
+  }
+}
+assert.deepEqual(resizeManualCrop([300,100,900,900],"se",[600,500],[1200,1000],"3x4"),[300,100,600,500]);
+assert.deepEqual(resizeManualCrop([300,100,900,900],"e",[600,500],[1200,1000],"3x4"),[300,300,600,700]);
+"""
+        result = subprocess.run(["node"], input=checks, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify image refresh URLs")
+    def test_crop_revision_refreshes_images_masks_and_thumbnails(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        helpers = html[html.index("const datasetMediaRevisions"):html.index("let runTimer")]
+        checks = 'const assert = require("node:assert/strict");\n' + helpers + """
+assert.equal(mediaUrl("Test","one.png"),"/media/Test/one.png");
+datasetMediaRevisions.set("Test",1);
+assert.equal(mediaUrl("Test","one.png"),"/media/Test/one.png?v=1");
+assert.equal(maskUrl("Test","one"),"/media/Test/mask/one?v=1");
+assert.equal(revisedMediaUrl("/media/Test/one.png","Test"),mediaUrl("Test","one.png"));
+datasetMediaRevisions.set("Test",2);
+assert.equal(mediaUrl("Test","one.png"),"/media/Test/one.png?v=2");
+"""
+        result = subprocess.run(["node"], input=checks, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_image_menu_opens_face_crop_for_that_picture(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
@@ -332,17 +748,17 @@ const runAudio = async (task, stems) => {submitted = audioBody(task, stems);};
             menu,
             r'data-menu="crop">Image Resize</button><hr><button type="button" data-menu="edit">Edit mask',
         )
-        self.assertIn('if (picked.dataset.menu === "crop") { openFaceCrop(shot); return; }', menu)
-        opener = html[html.index("function openFaceCrop("):html.index('$("open-crop").onclick')]
+        self.assertIn('if (picked.dataset.menu === "crop") { openImageResize(shot); return; }', menu)
+        opener = html[html.index("function openImageResize("):html.index('$("open-crop").onclick')]
         self.assertIn('const target = shot && typeof shot.file === "string" ? shot : null;', opener)
         self.assertIn("${esc(target.file)}", opener)
-        self.assertIn("move the original to originals/", opener)
+        self.assertIn("keeping a separate pre-resize backup", opener)
         self.assertIn("if (target) body.file = target.file;", opener)
         self.assertIn(', "sheet")', opener)
-        self.assertIn('$("open-crop").onclick = () => openFaceCrop();', html)
+        self.assertIn('$("open-crop").onclick = () => openImageResize();', html)
         self.assertRegex(
             html,
-            r'id="open-dupes"[^>]*>Duplicates</button>\s*<button class="tool-btn" id="open-crop"[^>]*>Image Resize</button>',
+            r'id="open-manual-crop"[^>]*>Crop images</button>\s*<button class="tool-btn" id="open-crop"[^>]*>Image Resize</button>',
         )
         self.assertIn(".clip-menu { position: fixed; z-index: 9; min-width: 196px; background: #2b3038;", html)
 
@@ -400,7 +816,8 @@ const setModalToolProcessing = () => {};
 const updateModalToolStatus = () => {};
 const pollTool = (...args) => { polled=args; };
 """
-        checks += refresh + make + """
+        scope = html[html.index("function selectedDatasetShots("):html.index("function datasetToolScope(")]
+        checks += "const clipSelected = new Set();\n" + scope + refresh + make + """
 (async () => {
   await makeMasks(current,shots[0]);
   assert.equal(requested.file,"one.png");
@@ -419,6 +836,10 @@ const pollTool = (...args) => { polled=args; };
   await refreshShotMasks("test",polled[4]);
   assert.ok(shots.every(shot=>shot.show));
   assert.equal(controls["show-all-masks"]["aria-pressed"],"true");
+  clipSelected.add("two.png");
+  await makeMasks(current);
+  assert.deepEqual(requested.files,["two.png"]);
+  assert.deepEqual(polled[4],["two"]);
   shots.forEach(shot=>{shot.show=false;});
   await refreshShotMasks("test");
   assert.ok(shots.every(shot=>!shot.show),"ordinary refresh preserves user display choices");
@@ -428,8 +849,55 @@ const pollTool = (...args) => { polled=args; };
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('await refreshShotMasks(status.dataset, showMasks)', html)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify completion lifecycle")
+    def test_tool_completion_closes_only_its_successful_unstopped_dialog(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
+        helpers = html[html.index("async function stopDatasetTool("):html.index("async function restoreToolActivity(")]
+        checks = """
+const assert = require("node:assert/strict");
+const feedback = {dataset:{tool:"audio",dataset:"Test"},textContent:""};
+let current = feedback, closed = 0, timer, toolTimer = null, editorName = "Other";
+let status = {state:"running",dataset:"Test",message:"Working",done:0,total:1};
+const card = {dataset:{}};
+const $ = id => id === "modal-card" ? card : id === "modal-tool-status" ? current : null;
+const api = async path => path.endsWith("/cancel") ? {...status,message:"Stopping"} : status;
+const setModalToolProcessing = () => {}, updateModalToolStatus = () => {};
+const toolProgressMessage = s => s.message, toolKindLabel = () => "Audio";
+const setToolStatus = () => {}, toast = () => {}, log = () => {};
+const refreshShotCaptions = async () => {}, refreshShotMasks = async () => {};
+const loadShelf = async () => {}, reloadEditor = async () => {};
+const closeModal = () => closed++;
+const setInterval = fn => (timer=fn,1), clearInterval = () => {};
+"""
+        checks += helpers + """
+(async () => {
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  pollTool("audio",status,"Test"); await settle();
+  status = {...status,state:"done"}; await timer();
+  assert.equal(closed,1,"success closes");
+  closed=0; status={...status,state:"running"};
+  pollTool("audio",status,"Test"); await settle();
+  await stopDatasetTool("audio");
+  assert.equal(closed,0,"active Stop stays open");
+  status={...status,state:"done"}; await timer();
+  assert.equal(closed,0,"cancelled completion stays open");
+  await stopDatasetTool("audio");
+  assert.equal(closed,1,"idle Stop closes");
+  closed=0; status={...status,state:"error"};
+  pollTool("audio",status,"Test"); await settle();
+  assert.equal(closed,0,"errors stay open");
+  status={...status,state:"running"};
+  pollTool("audio",status,"Test"); await settle();
+  current={dataset:{tool:"audio",dataset:"Test"}};
+  status={...status,state:"done"}; await timer();
+  assert.equal(closed,0,"replacement dialog stays open");
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node"], input=checks, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify processing dismissal")
-    def test_processing_dialog_requires_successful_stop_to_close(self) -> None:
+    def test_processing_dialog_stop_cancels_without_closing_until_idle(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
         helpers = html[html.index("function toolFeedbackHtml("):html.index("function pollTool(")]
         close = html[html.index("function closeModal("):html.index("function renderSettings(")]
@@ -442,10 +910,11 @@ const cancel = {disabled:false};
 const $ = id => ({"modal-card":card,"audio-status":feedback,modal,"modal-close":cancel})[id] || null;
 const esc = value => value;
 const closeNest = () => {};
-let fail = true, requests = [], errors = [];
+let fail = true, running = true, requests = [], errors = [];
 const api = async (path,options) => {
   requests.push([path,options.body]);
   if(fail) throw Error("Cannot stop");
+  return {state:running ? "running" : "done",dataset:"test",message:"Stopping"};
 };
 const toast = message => errors.push(message);
 """
@@ -462,6 +931,11 @@ const toast = message => errors.push(message);
   assert.deepEqual(errors,["Cannot stop"]);
   assert.equal(feedback.textContent,"Cannot stop");
   fail = false;
+  await stopDatasetTool("audio");
+  assert.equal(modal.hidden,false,"active cancellation must keep the window open");
+  assert.equal(feedback.dataset.stopRequested,"true");
+  running = false;
+  setModalToolProcessing("audio","test",false);
   await stopDatasetTool("audio");
   assert.equal(modal.hidden,true);
   assert.equal(modalIsProcessing(),false);
@@ -543,7 +1017,7 @@ const history = {
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify audio completion")
-    def test_batch_fix_audio_stays_open_for_playback_and_selected_revert(self) -> None:
+    def test_batch_fix_audio_closes_on_success_but_not_error_or_replacement(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
         dialog = html[html.index("function openFixAudio("):html.index("function refreshClipSelection(")]
         poll = html[html.index("function pollTool("):html.index("async function restoreToolActivity(")]
@@ -555,6 +1029,7 @@ let elements = {}, closed = 0, completion, toolTimer, editorName = "test";
 let status = {state:"running",dataset:"test",done:0};
 const $ = id => elements[id] || null;
 const datasetByName = () => ({name:"test",shots:[]});
+const isImageDataset = () => false;
 const esc = value => value;
 const openModal = () => {
   elements = Object.fromEntries(["modal-card","modal-close","audio-stop","audio-run","modal-tool-status","fix-review","fix-review-audio","fix-review-clip","fix-review-revert"].map(id =>
@@ -607,31 +1082,20 @@ const clearInterval = () => {};
   assert.equal(closed,0);
   status.state = "done";
   await completion();
-  assert.equal(closed,0);
-  assert.equal($("fix-review").hidden,false);
-  assert.ok($("fix-review-audio").src.startsWith("/media/test/other.wav?review="));
-  assert.equal($("fix-review-revert").disabled,false);
-  status.state = "running";
-  await $("fix-review-revert").onclick();
-  assert.deepEqual(task,{task:"revert",stems:["other"]});
-  assert.equal($("fix-review-revert").disabled,true);
-  backup = false; status.state = "done";
-  await completion();
-  assert.equal($("fix-review-revert").disabled,true);
-  assert.ok($("fix-review-audio").src.startsWith("/media/test/other.mp3?review="));
+  assert.equal(closed,1);
   status.state = "running";
   openFixAudio();
   await $("audio-run").onclick();
   openModal();
   status.state = "done";
   await completion();
-  assert.equal(closed,0, "must not close a replacement dialog");
+  assert.equal(closed,1, "must not close a replacement dialog");
   status.state = "running";
   openFixAudio();
   await $("audio-run").onclick();
   status.state = "error";
   await completion();
-  assert.equal(closed,0, "errors must stay visible");
+  assert.equal(closed,1, "errors must stay visible");
   assert.equal($("audio-run").disabled,false);
   assert.equal($("modal-card").dataset.processing,undefined);
   assert.equal($("modal-tool-status").textContent,"progress");
@@ -691,7 +1155,7 @@ const updateModalToolStatus = (_kind,_dataset,text) => { message=text; };
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify bulk clip deletion")
     def test_bulk_clip_delete_uses_shared_selection_and_one_confirmation(self) -> None:
         html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text()
-        dialog = html[html.index("function refreshClipSelection("):html.index('$("open-fix-audio").onclick')]
+        dialog = html[html.index("function datasetToolScope("):html.index('$("open-fix-audio").onclick')]
         click = html[html.index('$("grid").addEventListener("click", async (event) =>'):html.index("function readCaptionForm(")]
         script = r"""
 const assert=require("node:assert/strict");
@@ -701,7 +1165,7 @@ const listeners={};
 const setTimeout=callback=>{playbackTimer=callback;return 1;}, clearTimeout=()=>{};
 let shelf=0,reloaded=0,closed=0;
 const editorName="Voice & audio";
-let clipSelectionActive=false,clipPlayTimer=0;
+let clipSelectionAnchor=null,clipPlayTimer=0;
 const clipSelected=new Set();
 const dataset={name:editorName,media:"audio",shots:[
   {stem:"one & two",file:"one & two.wav"},{stem:"three",file:"three.wav"},{stem:"keep",file:"keep.wav"},
@@ -710,7 +1174,7 @@ const $=id=>elements[id]||null, datasetByName=()=>dataset, isImageDataset=d=>d.m
 const esc=String, captionTimers=new Map(), waveCache=new Map();
 const makeNode=()=>({disabled:false,dataset:{},textContent:"",classList:{toggle(){}},setAttribute(){},
   addEventListener(type,handler){listeners[type]=handler;}});
-elements=Object.fromEntries(["grid","open-delete-clips","clip-selection-tools","clip-select-all",
+elements=Object.fromEntries(["grid","open-transcribe","clip-selection-tools","clip-select-all",
   "clip-selection-count","clip-delete-selected","modal-card","modal-close"].map(id=>[id,makeNode()]));
 const rows=dataset.shots.map((shot,index)=>Object.assign(makeNode(),{dataset:{shot:String(index)}}));
 const document={querySelectorAll:()=>rows,querySelector:()=>({})};
@@ -729,23 +1193,21 @@ const loadShelf=async()=>{shelf++;}, reloadEditor=async()=>{reloaded++;};
 const toast=message=>messages.push(message), log=message=>messages.push(message);
 """ + dialog + click + r"""
 (async()=>{
-  $("open-delete-clips").onclick();
-  assert.equal($("clip-selection-tools").hidden,false);
+  refreshClipSelection();
+  assert.equal($("clip-selection-tools").hidden,true);
   assert.equal($("clip-delete-selected").disabled,true);
-  assert.equal(clipSelectionIgnored({target:{closest:()=>({})}}),true,"playback and editing controls stay separate");
-  assert.equal(clipSelectionIgnored({target:{closest:()=>null}}),false,"card names/borders select");
-  await listeners.click({target:{closest:selector=>selector===".pic[data-shot]" ? rows[0] : null}});
+  await listeners.click({preventDefault(){},target:{closest:selector=>selector===".pic[data-shot]" ? rows[0] : null}});
   assert.equal(clipSelected.has("one & two.wav"),true);
   await listeners.click({target:{closest:selector=>{
     if(selector===".pic[data-shot]" || selector===".clip") return rows[0];
-    if(selector==="button, textarea, .frame") return {};
+    if(selector===".frame") return {};
     return null;
   }}});
   assert.equal(clipSelected.size,1,"playback must not alter selection");
   playbackTimer();
   assert.equal(played,1,"waveform still plays while selecting");
   painted.select(rows[1],true); painted.refresh();
-  assert.equal($("clip-selection-count").textContent,"2 selected");
+  assert.equal($("clip-selection-count").textContent,"2/3 selected");
   confirmation=false;
   await $("clip-delete-selected").onclick();
   assert.equal(confirmed.length,1);
@@ -762,8 +1224,8 @@ const toast=message=>messages.push(message), log=message=>messages.push(message)
   for (const media of ["image","video"]) {
     dataset.media=media; failed=""; requests=[];confirmed=[];
     clipSelected.clear();refreshClipSelection();
-    assert.equal($("clip-selection-tools").hidden,false);
-    await listeners.click({target:{closest:selector=>selector===".pic[data-shot]" ? rows[0] : null}});
+    assert.equal($("clip-selection-tools").hidden,true);
+    await listeners.click({preventDefault(){},target:{closest:selector=>selector===".pic[data-shot]" ? rows[0] : null}});
     assert.equal(clipSelected.size,1);
     await $("clip-delete-selected").onclick();
     assert.equal(confirmed.length,1);
@@ -772,9 +1234,9 @@ const toast=message=>messages.push(message), log=message=>messages.push(message)
   }
   requests=[];confirmed=[];failed="three";closed=1;
   $("clip-select-all").onclick();
-  assert.equal($("clip-selection-count").textContent,"3 selected");
+  assert.equal($("clip-selection-count").textContent,"3/3 selected");
   $("clip-select-all").onclick();
-  assert.equal($("clip-selection-count").textContent,"0 selected");
+  assert.equal($("clip-selection-count").textContent,"0/3 selected");
   $("clip-select-all").onclick();
   await $("clip-delete-selected").onclick();
   assert.equal(confirmed.length,1);assert.equal(requests.length,3);
@@ -788,7 +1250,7 @@ const toast=message=>messages.push(message), log=message=>messages.push(message)
 """
         result = subprocess.run(["node"], input=script, text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('id="open-delete-clips"', html)
+        self.assertNotIn('id="open-delete-clips"', html)
         self.assertIn('.clip-selection-tools[hidden] { display: none; }', html)
         self.assertNotIn('$("open-delete-clips").hidden = image;', html)
         self.assertIn('.pic.selected { background: #213750; border-color: #3c608b; }', html)
@@ -1108,12 +1570,12 @@ assert.equal(stopped, false);
         html = (Path(__file__).resolve().parents[1] / "src" / "web" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn("Mask areas that should be the focus of training.", html)
         mask_dialog = html[html.index("function openMasks(shot = null)"):html.index('$("open-audio").onclick')]
-        self.assertIn('<p class="note">Mask areas that should be the focus of training.</p>', mask_dialog)
+        self.assertIn('datasetToolTitle("Masks", d, shot)', mask_dialog)
         self.assertIn('function openMasks(shot = null)', html)
         self.assertIn('overwrite: shot ? true : Boolean(d.overwrite)', html)
-        self.assertIn('...(shot ? { file: shot.file } : {})', html)
+        self.assertIn('files: targets.map((item) => item.file)', html)
         self.assertIn('shot ? "" : `<button class="tool-btn" id="mask-clear-all"', html)
-        self.assertIn('await nestConfirm("Clear all masks"', html)
+        self.assertIn('await nestConfirm("Clear masks"', html)
         self.assertIn('function showImageMenu(event, shot)', html)
         self.assertIn('>Clear mask</button>', html)
         self.assertIn('>Create mask</button>', html)

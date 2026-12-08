@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import ast
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,7 @@ from pathlib import Path
 import threading
 import tomllib
 import urllib.request
+from unittest.mock import Mock
 
 REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
@@ -597,6 +599,53 @@ class QueueActionTests(unittest.TestCase):
         (existing / "keep").write_text("safe", encoding="utf-8")
         self.assertEqual(self.queue.duplicate_job("AdaRun")["name"], "AdaRun_copy_2")
         self.assertEqual((existing / "keep").read_text(encoding="utf-8"), "safe")
+
+    def test_duplicate_preserves_missing_dataset_references(self) -> None:
+        source = self.queue._read("AdaRun")
+        source["datasets_json"] = json.dumps([
+            {"name": "Ada", "num_repeats": 3},
+            {"name": "Archived", "num_repeats": 7},
+        ])
+        self.queue._write(source)
+        (self.datasets / "Ada").rmdir()
+        duplicate = self.queue.duplicate_job("AdaRun")
+        stored = self.queue._read(duplicate["name"])
+        self.assertEqual(stored["datasets_json"], source["datasets_json"])
+        self.assertEqual(duplicate["datasets"], ["Ada", "Archived"])
+        self.assertEqual(stored["status"], "queued")
+        self.assertFalse((self.datasets / "Ada").exists())
+        self.assertFalse((self.datasets / "Archived").exists())
+        with self.assertRaises(DatasetError):
+            prepare_job_folder(self.jobs, self.datasets, stored)
+
+    def test_desktop_duplicate_does_not_prepare_or_require_datasets(self) -> None:
+        tree = ast.parse((REPO / "src/app.py").read_text(encoding="utf-8"))
+        function = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "duplicate_job")
+        job = self.queue._read("AdaRun")
+        queue = [job]
+        save = Mock()
+        context = {
+            "job_queue": queue,
+            "selected_queue_index": lambda: 0,
+            "unique_job_name": lambda name: name,
+            "training_job_dir_path": lambda name: self.jobs / name,
+            "save_job_to_disk": save,
+            "messagebox": Mock(),
+            "root": Mock(),
+            **{name: Mock() for name in (
+                "save_job_order", "refresh_job_queue_list", "set_queue_selection",
+                "update_start_button_state", "log",
+            )},
+        }
+        exec(compile(ast.Module(body=[function], type_ignores=[]), "src/app.py", "exec"), context)
+        (self.datasets / "Ada").rmdir()
+        context["duplicate_job"]()
+        self.assertEqual(len(queue), 2)
+        self.assertEqual(queue[1]["training_name"], "AdaRun_copy")
+        self.assertEqual(queue[1]["datasets_json"], job["datasets_json"])
+        self.assertEqual(queue[1]["status"], "queued")
+        save.assert_called_once_with(queue[1])
+        context["messagebox"].showerror.assert_not_called()
 
     def test_force_recache_and_reset_remove_only_job_artifacts(self) -> None:
         original_settings = self.queue._read("AdaRun")

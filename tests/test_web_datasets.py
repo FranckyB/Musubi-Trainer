@@ -333,6 +333,78 @@ class DatasetApiTests(unittest.TestCase):
         self.assertFalse((dataset / "masks" / "0002.png").exists())
         self.assertTrue((dataset / "0002.png").exists())
 
+    def test_selected_tools_keep_unselected_files_unchanged(self) -> None:
+        import numpy as np
+
+        dataset = self.root / "Ada"
+        _rgb(dataset / "0002.jpg", (2000, 1500))
+        _rgb(dataset / "0003.png", (1600, 1200))
+        (dataset / "0002.txt").write_text("soft light", encoding="utf-8")
+        unselected = {file: (dataset / file).read_bytes() for file in ("0001.png", "0001.txt", "0001-masklabel.png")}
+        original_jpeg = (dataset / "0002.jpg").read_bytes()
+        app = App(self.root, self.archives)
+        server = TrainerServer(("127.0.0.1", 0), app)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_address[1]}/api/datasets/Ada/"
+
+        def request(path: str, body: dict | None = None, method: str = "POST") -> dict:
+            data = json.dumps(body).encode() if body is not None else None
+            req = urllib.request.Request(base + path, data=data, method=method,
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req) as response:
+                return json.load(response)
+
+        def wait(kind: str) -> dict:
+            deadline = time.monotonic() + 5
+            while app.jobs.snapshot(kind)["state"] == "running" and time.monotonic() < deadline:
+                time.sleep(0.01)
+            result = app.jobs.snapshot(kind)
+            self.assertEqual(result["state"], "done", result)
+            return result
+
+        request("text", {"files": ["0002.jpg"], "prefix": "portrait", "write": True})
+        self.assertEqual((dataset / "0002.txt").read_text(), "portrait, soft light")
+        result = request("duplicates", {"files": ["0001.png", "0003.png"]})
+        for group in result["groups"]:
+            self.assertNotIn("0002.jpg", [group["keep"]["file"], *[item["file"] for item in group["copies"]]])
+        self.assertTrue(result["groups"])
+
+        class FakeSegmenter:
+            def classes(self, image: Image.Image) -> np.ndarray:
+                planes = np.zeros((image.height, image.width, 6), dtype=np.float32)
+                planes[:, :, 2] = 1.0
+                return planes
+
+        with patch("src.dataset_masks.open_segmenter", return_value=FakeSegmenter()):
+            request("masks", {"files": ["0003.png"], "overwrite": True})
+            self.assertEqual(wait("mask")["total"], 1)
+        self.assertTrue((dataset / "masks/0003.png").exists())
+        request("masks", {"files": ["0003.png"]}, "DELETE")
+        self.assertFalse((dataset / "masks/0003.png").exists())
+
+        request("crops", {"files": ["0002.jpg", "0003.png"], "mode": "resize", "megapixels": 0.25})
+        self.assertEqual(wait("crop")["total"], 2)
+        with Image.open(dataset / "0002.png") as image:
+            self.assertAlmostEqual(image.width * image.height / 1_000_000, 0.25, delta=0.002)
+        history = request("resize-history", method="GET")
+        self.assertEqual(history["originals"]["0002.png"], "0002.jpg")
+        result = request("resize/restore", {"files": ["0002.png"]})
+        self.assertEqual(result["renamed"], {"0002.png": "0002.jpg"})
+        self.assertEqual((dataset / "0002.jpg").read_bytes(), original_jpeg)
+        self.assertEqual(request("resize-history", method="GET")["files"], ["0003.png"])
+        for file, before in unselected.items():
+            self.assertEqual((dataset / file).read_bytes(), before, file)
+
+        for files in ([], None, "0001.png", [1], ["../0001.png"], ["0001.png", "missing.png"]):
+            for path in ("text", "duplicates", "masks", "crops", "resize/restore"):
+                with self.subTest(path=path, files=files), self.assertRaises(urllib.error.HTTPError) as error:
+                    request(path, {"files": files, "prefix": "bad", "write": True, "mode": "resize"})
+                self.assertIn(error.exception.code, (400, 404))
+                error.exception.close()
+        self.assertEqual((dataset / "0001.txt").read_bytes(), unselected["0001.txt"])
+
     def test_clear_masks_rejects_running_generation(self) -> None:
         jobs = ToolJobs(self.root)
         jobs._begin("mask", "Ada", 1)

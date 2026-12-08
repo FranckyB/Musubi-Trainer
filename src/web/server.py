@@ -105,6 +105,15 @@ def default_archives_root(datasets_root: Path | None = None) -> Path:
     return root.parent / "Archives"
 
 
+def _selected_files(body: dict) -> list[str] | None:
+    if "files" not in body:
+        return None
+    files = body["files"]
+    if not isinstance(files, list) or not files or any(not isinstance(file, str) or not file for file in files):
+        raise DatasetError("Select valid files.")
+    return list(dict.fromkeys(files))
+
+
 class ToolJobs:
     def __init__(self, datasets_root: Path) -> None:
         self.datasets_root = datasets_root
@@ -138,7 +147,8 @@ class ToolJobs:
         with self._lock:
             return dict(self._bucket(kind))
 
-    def start_masks(self, name: str, kind: str, floor: float, overwrite: bool, filename: str | None = None) -> dict[str, object]:
+    def start_masks(self, name: str, kind: str, floor: float, overwrite: bool, filename: str | None = None,
+                    files: list[str] | None = None) -> dict[str, object]:
         if kind not in KINDS:
             raise DatasetError("Unknown mask kind.")
         if floor < 0 or floor > 1:
@@ -146,7 +156,9 @@ class ToolJobs:
         dataset = dataset_dir(self.datasets_root, name)
         if not dataset.is_dir():
             raise DatasetError("Dataset folder not found.", 404)
-        images = [training_image_file(dataset, filename)] if filename is not None else None
+        images = [training_image_file(dataset, file) for file in files] if files is not None else None
+        if filename is not None:
+            images = [training_image_file(dataset, filename)]
         self._begin("mask", name, len(images) if images is not None else len(training_images(dataset)))
 
         def worker() -> None:
@@ -314,21 +326,30 @@ class ToolJobs:
             options = parse_options(body)
         except ValueError as exc:
             raise DatasetError(str(exc)) from exc
-        problem = detector_problem(options)
-        if problem:
-            raise DatasetError(problem)
-        sources = source_images(dataset)
+        sources = training_images(dataset) if options.mode == "resize" else source_images(dataset)
+        files = _selected_files(body)
+        if files is not None:
+            chosen = {training_image_file(dataset, file).resolve() for file in files}
+            sources = [path for path in sources if path.resolve() in chosen]
         filename = body.get("file")
         if filename is not None:
             if not isinstance(filename, str) or not filename:
                 raise DatasetError("Select an image file.")
             image = training_image_file(dataset, filename)
-            if is_output_name(image.name):
+            if options.mode != "resize" and is_output_name(image.name):
                 raise DatasetError("That picture is already a crop. Face crop uses the original.")
             chosen = image.resolve()
             sources = [path for path in sources if path.resolve() == chosen]
         if not sources:
             raise DatasetError("Nothing to crop.")
+        if options.mode != "resize":
+            from .manual_crop import guard_automatic_crop
+
+            for image in sources:
+                guard_automatic_crop(dataset, image)
+        problem = detector_problem(options)
+        if problem:
+            raise DatasetError(problem)
         self._begin("crop", name, len(sources))
 
         def worker() -> None:
@@ -345,12 +366,102 @@ class ToolJobs:
                     message = "Stopped. " + message
                 with self._lock:
                     self._crop["results"] = list(report.results)
-                self._finish("crop", message)
+                self._finish("crop", message, completed=not self._cancelled("crop"))
             except Exception as exc:
                 self._fail("crop", str(exc))
 
         threading.Thread(target=worker, daemon=True).start()
         return self.snapshot("crop")
+
+    def start_face_frames(self, name: str, body: dict) -> dict[str, object]:
+        from ..dataset_face_crop import detector_problem, load_face_detector, parse_options
+        from .manual_crop import crop_info, propose_face_crop
+
+        files = body.get("files")
+        if not isinstance(files, list) or not files or any(not isinstance(file, str) or not file for file in files):
+            raise DatasetError("Select images to auto-frame.")
+        files = list(dict.fromkeys(files))
+        try:
+            options = parse_options({**body, "mode": "face"})
+        except ValueError as exc:
+            raise DatasetError(str(exc)) from exc
+        for file in files:
+            crop_info(self.datasets_root, name, file)
+        problem = detector_problem(options)
+        if problem:
+            raise DatasetError(problem)
+        self._begin("crop", name, len(files))
+
+        def worker() -> None:
+            frames = []
+            skipped = errors = 0
+            try:
+                detect = load_face_detector(options, log=lambda line: self._note("crop", line))
+                for index, file in enumerate(files, start=1):
+                    if self._cancelled("crop"):
+                        break
+                    try:
+                        frame = propose_face_crop(self.datasets_root, name, file, options, detect)
+                        if "box" in frame:
+                            frames.append(frame)
+                        else:
+                            skipped += 1
+                        message = frame["message"]
+                    except Exception as exc:
+                        errors += 1
+                        message = f"Could not frame image: {exc}"
+                        _logger.exception("Face preview failed for %s/%s", name, file)
+                    self._progress("crop", index, f"{file}: {message}")
+                with self._lock:
+                    self._crop["frames"] = frames
+                summary = f"{len(frames)} face frames ready; {skipped} skipped; {errors} errors. Review before applying."
+                if self._cancelled("crop"):
+                    summary = "Stopped. " + summary
+                self._finish("crop", summary, completed=not self._cancelled("crop"))
+            except Exception as exc:
+                self._fail("crop", str(exc))
+
+        threading.Thread(target=worker, daemon=True).start()
+        return self.snapshot("crop")
+
+    def manual_crop(self, name: str, filename: str, body: dict | None = None, *, restore: bool = False) -> dict:
+        from .manual_crop import restore_crop, save_crop
+
+        with self._lock:
+            if any(job["state"] == "running" and job["dataset"] == name
+                   for job in (self._mask, self._caption, self._audio, self._crop)):
+                raise DatasetError("Stop dataset tools before manually cropping or restoring images.", 409)
+            result = restore_crop(self.datasets_root, name, filename) if restore else save_crop(
+                self.datasets_root, name, filename, body or {})
+            _logger.info("Manual crop %s: %s -> %s", "restore" if restore else "save", filename, result["file"])
+            return result
+
+    def restore_resizes(self, name: str, filename: str | None = None, selected: list[str] | None = None) -> dict:
+        from .manual_crop import resize_history, restore_resize
+
+        with self._lock:
+            if any(job["state"] == "running" and job["dataset"] == name
+                   for job in (self._mask, self._caption, self._audio, self._crop)):
+                raise DatasetError("Stop dataset tools before restoring resized images.", 409)
+            files = [filename] if filename is not None else resize_history(self.datasets_root, name)["files"]
+            if selected is not None and filename is None:
+                dataset = dataset_dir(self.datasets_root, name)
+                for file in selected:
+                    training_image_file(dataset, file)
+                files = [file for file in files if file in selected]
+            if not files:
+                raise DatasetError("No tracked resize versions to restore.")
+            restored = []
+            renamed = {}
+            for file in files:
+                try:
+                    original = restore_resize(self.datasets_root, name, file)["file"]
+                    restored.append(original)
+                    renamed[file] = original
+                except DatasetError as exc:
+                    raise DatasetError(f"Restored {len(restored)} images; could not restore {file}: {exc}", exc.status) from exc
+            _logger.info("Restored pre-resize versions in %s: %s", name, restored)
+            return {"restored": restored, "renamed": renamed}
 
     def _crop_progress(self, done: int, line: str, results: list[dict[str, str]]) -> None:
         with self._lock:
@@ -678,6 +789,42 @@ class TrainerHandler(BaseHTTPRequestHandler):
             unload_captioner()
             self._json(200, {"ok": True})
             return
+        if len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "face-frames" and method == "POST":
+            self._json(200, app.jobs.start_face_frames(parts[2], self._body()))
+            return
+        if len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "resize-history" and method == "GET":
+            from .manual_crop import resize_history
+
+            self._json(200, resize_history(app.datasets_root, parts[2]))
+            return
+        if len(parts) == 5 and parts[:2] == ["api", "datasets"] and parts[3:] == ["resize", "restore"] and method == "POST":
+            body = self._body()
+            filename = body.get("file")
+            if filename is not None and (not isinstance(filename, str) or not filename):
+                raise DatasetError("Select an image file.")
+            self._json(200, app.jobs.restore_resizes(parts[2], filename, _selected_files(body)))
+            return
+        if len(parts) in (5, 6) and parts[:2] == ["api", "datasets"] and parts[3] == "manual-crop":
+            from .manual_crop import crop_info, crop_source
+
+            if method == "GET" and len(parts) == 5:
+                self._json(200, crop_info(app.datasets_root, parts[2], parts[4]))
+                return
+            if method == "GET" and len(parts) == 6 and parts[5] == "source":
+                data = crop_source(app.datasets_root, parts[2], parts[4])
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            if method == "PUT" and len(parts) == 5:
+                self._json(200, app.jobs.manual_crop(parts[2], parts[4], self._body()))
+                return
+            if method == "POST" and len(parts) == 6 and parts[5] == "restore":
+                self._json(200, app.jobs.manual_crop(parts[2], parts[4], restore=True))
+                return
         if method == "GET" and parts == ["api", "mask-kinds"]:
             self._json(200, {"kinds": [[key, label] for key, label in KINDS.items()]})
             return
@@ -1028,7 +1175,7 @@ class TrainerHandler(BaseHTTPRequestHandler):
             self._json(200, app.jobs.start_crops(parts[2], self._body()))
             return
         if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "duplicates":
-            self._json(200, find_duplicates(app.datasets_root, parts[2]))
+            self._json(200, find_duplicates(app.datasets_root, parts[2], _selected_files(self._body())))
             return
         if method == "POST" and len(parts) == 5 and parts[:2] == ["api", "datasets"] and parts[3:5] == ["duplicates", "move"]:
             body = self._body()
@@ -1049,6 +1196,7 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 trigger=str(body.get("trigger", "")),
                 ignore_case=bool(body.get("ignore_case", True)),
                 write=bool(body.get("write", False)),
+                files=_selected_files(body),
             ))
             return
         if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "replace":
@@ -1076,6 +1224,7 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 float(body.get("floor", 0.1)),
                 bool(body.get("overwrite", False)),
                 filename,
+                _selected_files(body),
             )
             self._json(200, job)
             return
@@ -1099,7 +1248,14 @@ class TrainerHandler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True})
             return
         if method == "DELETE" and len(parts) in (4, 5) and parts[:2] == ["api", "datasets"] and parts[3] == "masks":
-            app.jobs.clear_masks(parts[2], parts[4] if len(parts) == 5 else None)
+            files = _selected_files(self._body()) if len(parts) == 4 else None
+            if files is not None:
+                for file in files:
+                    training_image_file(dataset_dir(app.datasets_root, parts[2]), file)
+                for file in files:
+                    app.jobs.clear_masks(parts[2], file)
+            else:
+                app.jobs.clear_masks(parts[2], parts[4] if len(parts) == 5 else None)
             self._json(200, {"ok": True})
             return
         if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "captions":

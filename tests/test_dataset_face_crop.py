@@ -30,6 +30,7 @@ from src.dataset_face_crop import (
     frame_box,
     insightface_model_dir,
     parse_options,
+    output_size,
     run_crops,
     source_images,
     subject_box,
@@ -47,8 +48,26 @@ def _wait(jobs: ToolJobs, timeout: float = 5) -> dict:
 
 
 class RatioTests(unittest.TestCase):
-    def test_target_area_matches_fizgig_one_megapixel(self) -> None:
-        self.assertEqual(target_area(1.0), 992 * 992)
+    def test_target_area_uses_the_selected_megapixels(self) -> None:
+        for mp in (0.25, 0.37, 0.5, 0.75, 1.0, 1.5, 2.0, 2.4, 3.0, 4.2):
+            with self.subTest(mp=mp):
+                area = target_area(mp)
+                self.assertEqual(area, round(mp * 1_000_000))
+                for size in ((6000, 4000), (4000, 6000), (4000, 4000), (8000, 1000)):
+                    width, height = output_size(size, area)
+                    self.assertLessEqual(width * height, area)
+                    self.assertGreaterEqual(width * height, area * 0.995)
+                    self.assertLessEqual(abs(width - height * size[0] / size[1]), 8)
+
+    def test_resize_does_not_upscale_even_a_narrow_image(self) -> None:
+        self.assertEqual(output_size((800, 600), target_area(2)), (800, 600))
+        width, height = output_size((8, 100000), target_area(0.25))
+        self.assertLessEqual(width, 8)
+        self.assertLessEqual(height, 100000)
+
+    def test_infinite_minimum_face_is_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Min face width"):
+            parse_options({"min_face": float("inf")})
 
     def test_auto_ratio_picks_the_nearest_frame(self) -> None:
         self.assertEqual(choose_ratio(0.70), "3x4")
@@ -199,6 +218,26 @@ class RunTests(unittest.TestCase):
             self.assertLess(image.size[0] * image.size[1], 2000 * 1500)
             self.assertLessEqual(image.size[0] * image.size[1], target_area(0.25))
 
+    def test_two_megapixel_resize_is_displayed_as_two_megapixels(self) -> None:
+        self._save("large.jpg", (4000, 3000))
+        report = run_crops(self.folder, CropOptions(mode="resize", megapixels=2.0))
+        self.assertEqual(report.errors, 0)
+        with Image.open(self.folder / "large.png") as image:
+            self.assertLessEqual(image.width * image.height, 2_000_000)
+            self.assertGreaterEqual(image.width * image.height, 1_990_000)
+            self.assertEqual(f"{image.width * image.height / 1e6:.1f}", "2.0")
+
+    def test_resize_refuses_a_png_belonging_to_another_source(self) -> None:
+        source = self._save("same.jpg", (2000, 1500))
+        other = self._save("same.png", (1200, 900), (120, 90, 60))
+        originals = {path: path.read_bytes() for path in (source, other)}
+        report = run_crops(self.folder, CropOptions(mode="resize", megapixels=0.25), images=[source])
+        self.assertEqual(report.errors, 1)
+        self.assertIn("Refusing to replace existing image", report.results[0]["line"])
+        for path, data in originals.items():
+            self.assertEqual(path.read_bytes(), data)
+        self.assertFalse((self.folder / "originals").exists())
+
     def test_detail_crop_is_square_and_skips_a_small_picture(self) -> None:
         big = self._save("texture.png", (1200, 1000))
         small = self._save("small.png", (200, 180))
@@ -241,13 +280,34 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(status["results"]), 1)
         self.assertTrue(str(status["results"][0]["file"]).startswith("one.jpg"))
 
-    def test_a_crop_file_is_refused(self) -> None:
+    def test_stopped_crop_job_preserves_actual_progress(self) -> None:
+        self._save("one.jpg", (800, 600))
+        self._save("two.jpg", (800, 600))
+        jobs = ToolJobs(self.root)
+        from src.dataset_face_crop import CropReport
+
+        def cancelled_run(*args, **kwargs):
+            results = [{"file": "one.jpg", "line": "one.jpg: resized"}]
+            kwargs["progress"](1, results[0]["line"], results)
+            jobs.cancel("crop")
+            return CropReport(resized=1, results=results)
+
+        with patch("src.dataset_face_crop.run_crops", side_effect=cancelled_run):
+            jobs.start_crops("People", {"mode": "resize"})
+            status = _wait(jobs)
+        self.assertEqual(status["state"], "done")
+        self.assertEqual(status["done"], 1)
+        self.assertEqual(status["total"], 2)
+        self.assertTrue(status["message"].startswith("Stopped."))
+
+    def test_a_crop_file_can_be_resized_without_recropping(self) -> None:
         self._save("shot.png", (900, 900))
         shutil.copyfile(self.folder / "shot.png", self.folder / "shot__resized.png")
         jobs = ToolJobs(self.root)
-        with self.assertRaises(DatasetError) as caught:
-            jobs.start_crops("People", {"mode": "resize", "megapixels": "0.25", "file": "shot__resized.png"})
-        self.assertIn("already a crop", str(caught.exception))
+        jobs.start_crops("People", {"mode": "resize", "megapixels": "0.25", "file": "shot__resized.png"})
+        status = _wait(jobs)
+        self.assertEqual(status["state"], "done")
+        self.assertIn("Pre-resize version can be restored", status["results"][0]["line"])
 
     def test_outputs_are_not_cropped_again(self) -> None:
         self._save("shot.png", (900, 900))
@@ -371,7 +431,8 @@ class MissingFaceTests(unittest.TestCase):
         self.assertFalse(list(self.folder.glob("0015__shoulders_*.png")))
         plain = run_crops(self.folder, CropOptions(mode="resize", megapixels=4.2))
         self.assertEqual(plain.resized, 1)
-        self.assertTrue((self.folder / "originals" / "0015_2.png").is_file())
+        self.assertFalse((self.folder / "originals" / "0015_2.png").exists())
+        self.assertEqual((self.folder / "originals" / "0015.png").read_bytes(), before)
         self.assertFalse((self.folder / "originals_2").exists())
         self.assertFalse((self.folder / "originals_1").exists())
 

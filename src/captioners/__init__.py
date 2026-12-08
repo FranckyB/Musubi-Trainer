@@ -6,6 +6,9 @@ lives in this package.
 from __future__ import annotations
 
 from pathlib import Path
+from contextlib import contextmanager
+import threading
+from collections.abc import Iterator
 
 CAPTIONERS: tuple[dict[str, object], ...] = (
     {
@@ -26,6 +29,8 @@ CAPTIONERS: tuple[dict[str, object], ...] = (
 
 # The id whose weights are on the GPU. Switching ids unloads that model first.
 _resident: dict[str, str] = {"id": ""}
+_MODEL_LOCK = threading.RLock()
+_training_count = 0
 
 
 def _encoder_rows() -> list[dict[str, object]]:
@@ -89,6 +94,11 @@ def captioner_by_id(model_id: str) -> dict[str, object] | None:
 
 
 def unload_captioner() -> None:
+    with _MODEL_LOCK:
+        _unload_captioner()
+
+
+def _unload_captioner() -> None:
     from .florence_large import unload_model as unload_florence_large
     from .florence_promptgen import unload_model as unload_florence
     from .joycaption import unload_model as unload_joycaption
@@ -99,6 +109,20 @@ def unload_captioner() -> None:
     for unload in (unload_florence, unload_florence_large, unload_qwen, unload_qwen35, unload_joycaption, unload_wd):
         unload()
     _resident["id"] = ""
+
+
+@contextmanager
+def training_captioner_guard() -> Iterator[None]:
+    """Finish any active caption call, release every model, and block new loads."""
+    global _training_count
+    with _MODEL_LOCK:
+        unload_captioner()
+        _training_count += 1
+    try:
+        yield
+    finally:
+        with _MODEL_LOCK:
+            _training_count -= 1
 
 
 def _release_if_switching(model_id: str) -> None:
@@ -117,6 +141,21 @@ def caption_image(
     max_tokens: int = 120,
     instruction: str = "",
     concept: str = "",
+) -> str:
+    with _MODEL_LOCK:
+        if _training_count:
+            raise RuntimeError("Captioning is unavailable while training is running.")
+        return _caption_image(model_id, task, image_path, trigger, max_tokens, instruction, concept)
+
+
+def _caption_image(
+    model_id: str,
+    task: str,
+    image_path: Path,
+    trigger: str,
+    max_tokens: int,
+    instruction: str,
+    concept: str,
 ) -> str:
     item = captioner_by_id(model_id)
     if item is None:

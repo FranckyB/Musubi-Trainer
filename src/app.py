@@ -4764,28 +4764,11 @@ def _launch_ui_impl() -> int:
         source_name = source.get("job_name", "job")
         source_dataset = source.get("dataset_name", "").strip()
         new_name = unique_job_name(f"{source_name}_copy")
-        if not source_dataset:
-            messagebox.showerror("Duplicate failed", "Source job has no dataset assigned.", parent=root)
-            return
-
-        resolution_value = get_positive_int_setting(source, "resolution", DEFAULT_RESOLUTION, minimum=64)
-        raw_datasets = source.get("datasets_json", "")
-        if raw_datasets:
-            try:
-                dup_datasets: list[dict] = json.loads(raw_datasets)
-            except Exception:
-                dup_datasets = [{"name": source_dataset, "num_repeats": 1}]
-        else:
-            dup_datasets = [{"name": source_dataset, "num_repeats": 1}]
+        training_dir_path = training_job_dir_path(new_name)
+        output_dir_path = training_dir_path / "output"
         try:
-            training_dir_path, output_dir_path, created_captions = ensure_training_job_structure(
-                training_name=new_name,
-                datasets=dup_datasets,
-                resolution=resolution_value,
-                default_caption_keyword=settings_state.get(app_settings.DEFAULT_CAPTION_KEYWORD_KEY, ""),
-                model_name=source.get("model", ""),
-            )
-        except Exception as exc:
+            output_dir_path.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
             messagebox.showerror("Duplicate failed", str(exc), parent=root)
             return
 
@@ -4807,7 +4790,7 @@ def _launch_ui_impl() -> int:
         set_queue_selection(insert_at)
         update_start_button_state()
         log(
-            f"[Queue] Duplicated job: {source_name} -> {new_name} (source dataset: {source_dataset}, captions added: {created_captions})"
+            f"[Queue] Duplicated job: {source_name} -> {new_name} (source dataset: {source_dataset})"
         )
 
     def _job_cache_dirs(job: dict) -> list[Path]:
@@ -6095,7 +6078,11 @@ def _launch_ui_impl() -> int:
                                 run_job_kwargs["blocks_to_swap"] = get_non_negative_int_setting(job, "blocks_to_swap", 0)
                                 run_job_kwargs.update(_moss_run_job_kwargs(job))
 
-                            exit_code = job_run_fn(job_runtime_config, **run_job_kwargs)
+                            from .captioners import training_captioner_guard
+
+                            log("[Queue] Unloading caption models before training.")
+                            with training_captioner_guard():
+                                exit_code = job_run_fn(job_runtime_config, **run_job_kwargs)
 
                             if (
                                 exit_code != 0

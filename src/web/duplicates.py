@@ -90,12 +90,13 @@ def _card(record: _Record) -> dict[str, object]:
     return {"file": record.path.name, "w": record.w, "h": record.h}
 
 
-def find_duplicates(root: Path, name: str) -> dict[str, object]:
+def find_duplicates(root: Path, name: str, files: list[str] | None = None) -> dict[str, object]:
     dataset = dataset_dir(root, name)
     if not dataset.is_dir():
         raise DatasetError("Dataset folder not found.", 404)
     records = []
-    for path in training_images(dataset):
+    images = [training_image_file(dataset, file) for file in files] if files is not None else training_images(dataset)
+    for path in images:
         try:
             records.append(_Record(path))
         except OSError:
