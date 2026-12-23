@@ -12,13 +12,15 @@ The resize, face pick, and detail-crop spot follow Fizgig's Image Prep
   width/height is closest on a log scale. An exact tie prefers 3×4, then
   1×1, then 4×3. A fixed ratio skips that choice.
 
-Original files are never moved, deleted, or overwritten. New files are
-written beside them.
+Face-only crops are written beside their originals. Resize modes move
+originals into ``originals/`` and write resized PNGs beside that folder.
 
 People's faces use InsightFace buffalo_l (RetinaFace + gender/age), the same
-finder Fizgig uses. Anime, furry, and drawn faces use Fizgig's YOLO ONNX
-path (the deepghs anime head model when no other ``.onnx`` is set). There is
-no third detector.
+finder Fizgig uses. The first run downloads ``det_10g.onnx`` and
+``genderage.onnx`` into InsightFace's model folder when they are not already
+there, and checks each file. Anime, furry, and drawn faces use Fizgig's YOLO
+ONNX path (the deepghs anime head model when no other ``.onnx`` is set); that
+model is downloaded the same way. There is no third detector.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ import hashlib
 import math
 import os
 import random
+import shutil
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,6 +45,7 @@ BUCKET = 16
 MIN_FACE_PX = 400
 MEGAPIXELS = ("0.25", "0.37", "0.5", "0.75", "1.0", "1.5", "2.0", "2.4", "3.0", "4.2")
 MODES = ("resize_face", "resize", "face", "detail")
+ORIGINALS_DIR = "originals"
 FACE_MODES = ("resize_face", "face")
 ZOOMS = ("face", "shoulders", "upper")
 RATIOS = ("auto", "1x1", "3x4", "4x3")
@@ -66,8 +70,19 @@ RATIO_ASPECT = {"1x1": 1.0, "3x4": 0.75, "4x3": 4.0 / 3.0}
 # Tie order for choose_ratio: min() keeps the first of an equal distance.
 RATIO_PREFERENCE = ("3x4", "1x1", "4x3")
 
+# Fizgig's two buffalo_l files (public-data/insightface, pinned). InsightFace
+# looks in ~/.insightface/models/buffalo_l and would otherwise fetch the whole
+# pack. A file that is already there is left alone.
+INSIGHTFACE_REPO = "public-data/insightface"
+INSIGHTFACE_REVISION = "33c1063c49c785b7652d3fd529f86fa4f149392b"
+INSIGHTFACE_FILES = {
+    "det_10g.onnx": "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
+    "genderage.onnx": "4fde69b1c810857b88c64a335084f1c3fe8f01246c9a191b48c7bb756d6652fb",
+}
+_MODEL_LOCK = threading.Lock()
+
 # Fizgig's default anime/furry head model (deepghs, MIT). Used only when the
-# YOLO finder is selected and no local .onnx was given.
+# YOLO finder is selected and no local .onnx was given. The first run downloads it.
 DEFAULT_YOLO = {
     "repo": "deepghs/anime_head_detection",
     "file": "head_detect_v2.0_s/model.onnx",
@@ -99,13 +114,13 @@ class FaceBox:
 
 @dataclass
 class CropOptions:
-    mode: str = "resize_face"
+    mode: str = "face"
     megapixels: float = 1.0
     face: str = "largest"
     zoom: str = "face"
     ratio: str = "auto"
-    padding: float = 20.0
-    min_face: int = MIN_FACE_PX
+    padding: float = 30.0
+    min_face: int = 512
     detector: str = "insightface"
     yolo_model: str = ""
 
@@ -153,7 +168,7 @@ class CropReport:
 
 def parse_options(body: dict) -> CropOptions:
     """Check the sheet's fields. Raises ValueError with a sentence for the UI."""
-    mode = str(body.get("mode") or "resize_face")
+    mode = str(body.get("mode") or "face")
     if mode not in MODES:
         raise ValueError("Pick what to do.")
     raw_mp = str(body.get("megapixels") if body.get("megapixels") is not None else "1.0").strip()
@@ -169,21 +184,18 @@ def parse_options(body: dict) -> CropOptions:
     if ratio not in RATIOS:
         raise ValueError("Pick a ratio.")
     try:
-        padding = float(body.get("padding", 20))
+        padding = float(body.get("padding", 30))
     except (TypeError, ValueError):
         raise ValueError("Padding is a percentage.") from None
     if not math.isfinite(padding) or not 0 <= padding <= 300:
         raise ValueError("Padding is a percentage from 0 to 300.")
     try:
-        min_face = int(float(body.get("min_face", MIN_FACE_PX)))
-    except (TypeError, ValueError):
+        min_face = int(float(body.get("min_face", 512)))
+    except (TypeError, ValueError, OverflowError):
         raise ValueError("Min face width is a number of pixels.") from None
     if min_face < 0 or min_face > 10000:
         raise ValueError("Min face width is from 0 to 10000 px.")
-    detector = str(body.get("detector") or "insightface")
-    if detector not in DETECTORS:
-        raise ValueError("Pick a face finder.")
-    yolo = str(body.get("yolo_model") or "").strip().strip('"')
+    # People use InsightFace. The sheet does not offer a YOLO finder, and this run does not download one.
     return CropOptions(
         mode=mode,
         megapixels=float(raw_mp),
@@ -192,18 +204,14 @@ def parse_options(body: dict) -> CropOptions:
         ratio=ratio,
         padding=padding,
         min_face=min_face,
-        detector=detector,
-        yolo_model=yolo,
+        detector="insightface",
+        yolo_model="",
     )
 
 
 def target_area(mp: float) -> int:
-    """Training's target area: the square side floored to the 16px bucket.
-
-    1.0 MP is 992×992, the same figure Fizgig's prep uses.
-    """
-    side = max(BUCKET, int(math.sqrt(max(0.0, mp) * 1_000_000)) // BUCKET * BUCKET)
-    return side * side
+    """Requested pixel area, without training-bucket rounding."""
+    return max(1, round(mp * 1_000_000))
 
 
 def output_size(size: tuple[int, int], area: int) -> tuple[int, int]:
@@ -212,13 +220,13 @@ def output_size(size: tuple[int, int], area: int) -> tuple[int, int]:
         return width, height
     scale = math.sqrt(area / (width * height))
     return (
-        max(BUCKET, int(width * scale) // BUCKET * BUCKET),
-        max(BUCKET, int(height * scale) // BUCKET * BUCKET),
+        max(1, int(width * scale)),
+        max(1, int(height * scale)),
     )
 
 
 def resize_image(img: Image.Image, area: int) -> tuple[Image.Image, bool]:
-    """Shrink to about ``area`` pixels, aspect kept, never upscaling."""
+    """Shrink toward ``area`` pixels, aspect kept to pixel precision, never upscaling."""
     if img.size[0] * img.size[1] <= area:
         return img, False
     new = output_size(img.size, area)
@@ -373,17 +381,6 @@ def _crop_mask(dataset: Path, source: Path, output: Path, box: tuple[int, int, i
     _atomic_png(cropped, mask_path_for(dataset, output))
 
 
-def _resize_mask(dataset: Path, source: Path, output: Path, size: tuple[int, int]) -> None:
-    mask_file = mask_path_for(dataset, source)
-    if not mask_file.is_file():
-        return
-    with Image.open(mask_file) as mask:
-        mask = mask.convert("L")
-        if mask.size != size:
-            mask = mask.resize(size, Image.NEAREST)
-        _atomic_png(mask, mask_path_for(dataset, output))
-
-
 def _detail_map(gray: Image.Image) -> np.ndarray:
     values = np.asarray(gray, dtype=np.float32)
     return np.abs(np.diff(values, axis=0))[:, :-1] + np.abs(np.diff(values, axis=1))[:-1, :]
@@ -424,6 +421,23 @@ def detail_spot(cx: float, cy: float, width: int, height: int, side: int) -> tup
     return min(max(0, round(cx - side / 2)), width - side), min(max(0, round(cy - side / 2)), height - side)
 
 
+def face_too_small(face_width: int, image_size: tuple[int, int], min_face: int) -> bool:
+    """True when a face in a large photo is under the minimum and should be skipped.
+
+    A low-resolution picture cannot contain a face of ``min_face`` pixels, so a
+    real face there is still cropped. A small face in a large photo is not.
+    """
+    if min_face <= 0 or face_width >= min_face:
+        return False
+    width, height = image_size
+    if max(width, height) <= min_face:
+        return False
+    short_side = min(width, height)
+    if short_side > 0 and face_width * 4 >= short_side:
+        return False
+    return True
+
+
 def select_face(faces: list[FaceBox], target: str) -> tuple[FaceBox | None, str]:
     """Fizgig's face target: largest, or largest of one gender, falling back to the largest."""
     if not faces:
@@ -443,6 +457,19 @@ def _line(file_name: str, text: str) -> dict[str, str]:
     return {"file": file_name, "line": f"{file_name}: {text}"}
 
 
+def load_face_detector(options: CropOptions, log: Callable[[str], None] | None = None) -> Callable[[Image.Image], list[FaceBox]]:
+    if options.detector in ("insightface", "auto"):
+        try:
+            import insightface  # noqa: F401
+        except ImportError:
+            pass
+        else:
+            ensure_insightface_models(log=log)
+    model = FaceFinder(options.detector, options.yolo_model)
+    model.load()
+    return model.detect
+
+
 def run_crops(
     dataset: Path,
     options: CropOptions,
@@ -450,15 +477,19 @@ def run_crops(
     detect: Callable[[Image.Image], list[FaceBox]] | None = None,
     stop: Callable[[], bool] | None = None,
     progress: Callable[[int, str, list[dict[str, str]]], None] | None = None,
+    images: list[Path] | None = None,
 ) -> CropReport:
-    """Run one prep over the dataset's own pictures. Derivatives are not sources."""
+    """Run one prep over dataset pictures. Only resize accepts crop derivatives.
+
+    ``images`` limits the run to those files.
+    """
     report = CropReport()
-    images = source_images(dataset)
+    images = (training_images(dataset) if options.mode == "resize" else source_images(dataset)) if images is None else [
+        path for path in images if options.mode == "resize" or not is_output_name(path.name)
+    ]
     finder = detect
     if finder is None and options.uses_faces:
-        model = FaceFinder(options.detector, options.yolo_model)
-        model.load()
-        finder = model.detect
+        finder = load_face_detector(options, log=lambda line: progress(0, line, []) if progress else None)
 
     def stopped() -> bool:
         return bool(stop and stop())
@@ -481,6 +512,24 @@ def run_crops(
     return report
 
 
+def _resize_and_archive(dataset: Path, path: Path, area: int, report: CropReport) -> None:
+    """Resize from the full-resolution stage and preserve independent resize history."""
+    from .web.manual_crop import resize_image_file
+
+    result = resize_image_file(dataset, path, area)
+    original_size, resized_size = result["before"], result["after"]
+    report.resized += 1
+    change = (
+        f"resized {original_size[0]}×{original_size[1]} → {resized_size[0]}×{resized_size[1]} as {result['file']}"
+        if original_size != resized_size else
+        f"already at or under the target size, kept as {result['file']}"
+    )
+    report.results.append(_line(
+        path.name,
+        f"{change}. Original moved to {result['backup']}. Pre-resize version can be restored.",
+    ))
+
+
 def _one(
     dataset: Path,
     path: Path,
@@ -489,42 +538,68 @@ def _one(
     area: int,
     report: CropReport,
 ) -> None:
+    if options.mode == "resize":
+        _resize_and_archive(dataset, path, area, report)
+        return
+    from .web.manual_crop import guard_automatic_crop
+
+    guard_automatic_crop(dataset, path)
     image = load_image(path)
-    original_size = image.size
-    if options.resizes:
-        resized, changed = resize_image(image, area)
-        if changed:
-            dest = path.with_name(f"{path.stem}__resized.png")
-            _reject_same_file(path, dest)
-            _atomic_png(resized, dest)
-            _resize_mask(dataset, path, dest, resized.size)
-            report.resized += 1
+    chosen: FaceBox | None = None
+    note = ""
+    crop_only = options.mode == "face"
+    if options.crops_faces:
+        if finder is None:
+            report.no_face += 1
             report.results.append(_line(
                 path.name,
-                f"resized {original_size[0]}×{original_size[1]} → {resized.size[0]}×{resized.size[1]} "
-                f"as {dest.name}. Original kept.",
+                "no face, no crop. Original kept." if crop_only else "no face, no crop.",
             ))
-        elif options.mode == "resize":
-            report.left_alone += 1
-            report.results.append(_line(path.name, "already at or under the target size. Original kept."))
+            if crop_only:
+                return
+        else:
+            faces = finder(image)
+            chosen, note = select_face(faces, options.face)
+            if chosen is None:
+                report.no_face += 1
+                report.results.append(_line(
+                    path.name,
+                    "no face, no crop. Original kept." if crop_only else "no face, no crop.",
+                ))
+                if crop_only:
+                    return
+            elif face_too_small(chosen.width, image.size, options.min_face):
+                report.too_small += 1
+                report.results.append(_line(
+                    path.name,
+                    f"face is {chosen.width} px wide, under {options.min_face}, skipped."
+                    + (" Original kept." if crop_only else ""),
+                ))
+                chosen = None
+                if crop_only:
+                    return
     if options.mode == "detail":
         _detail(dataset, path, image, options, report)
         return
-    if not options.crops_faces or finder is None:
-        return
-    faces = finder(image)
-    chosen, note = select_face(faces, options.face)
-    if chosen is None:
-        report.no_face += 1
-        report.results.append(_line(path.name, "no face, no crop. Original kept."))
-        return
-    if chosen.width < options.min_face:
-        report.too_small += 1
-        report.results.append(_line(
-            path.name,
-            f"face is {chosen.width} px wide, under {options.min_face}, skipped. Original kept.",
-        ))
-        return
+    if chosen is not None:
+        _write_crop(dataset, path, image, options, chosen, note, area, report, keep_original=not options.resizes)
+    if options.resizes:
+        _resize_and_archive(dataset, path, area, report)
+    return
+
+
+def _write_crop(
+    dataset: Path,
+    path: Path,
+    image: Image.Image,
+    options: CropOptions,
+    chosen: FaceBox,
+    note: str,
+    area: int,
+    report: CropReport,
+    *,
+    keep_original: bool,
+) -> None:
     _intended, visible = subject_box(chosen.bbox, options.zoom, options.padding, image.size)
     ratio = options.ratio if options.ratio != "auto" else choose_ratio(
         (visible[2] - visible[0]) / max(1.0, visible[3] - visible[1])
@@ -544,7 +619,8 @@ def _one(
     extra = f" {note}" if note else ""
     report.results.append(_line(
         path.name,
-        f"{RATIO_LABEL[ratio]}, {ZOOM_LABEL[options.zoom]}. Wrote {dest.name}.{extra} Original kept.",
+        f"{RATIO_LABEL[ratio]}, {ZOOM_LABEL[options.zoom]}. Wrote {dest.name}.{extra}"
+        + (" Original kept." if keep_original else ""),
     ))
 
 
@@ -575,6 +651,64 @@ def _reject_same_file(source: Path, dest: Path) -> None:
         raise RuntimeError(f"Refusing to overwrite {source.name}.")
 
 
+def insightface_root() -> Path:
+    """Where InsightFace keeps buffalo_l. INSIGHTFACE_HOME, or ~/.insightface."""
+    raw = os.environ.get("INSIGHTFACE_HOME", "").strip()
+    return Path(raw).expanduser() if raw else Path.home() / ".insightface"
+
+
+def insightface_model_dir() -> Path:
+    return insightface_root() / "models" / "buffalo_l"
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def ensure_insightface_models(log: Callable[[str], None] | None = None) -> Path:
+    """Download det_10g and genderage when they are not already on disk.
+
+    Files the user already has are not replaced. A download that does not match
+    Fizgig's checksum is deleted and the run stops.
+    """
+    folder = insightface_model_dir()
+    with _MODEL_LOCK:
+        folder.mkdir(parents=True, exist_ok=True)
+        missing = [name for name in INSIGHTFACE_FILES if not (folder / name).is_file()]
+        if not missing:
+            return folder
+        try:
+            from huggingface_hub import hf_hub_download
+        except Exception as exc:
+            raise RuntimeError("Could not download the face finder. huggingface_hub is not installed.") from exc
+        for name in missing:
+            if log:
+                log(f"Downloading the face finder ({name})…")
+            dest = folder / name
+            tmp = dest.with_name(name + ".download")
+            try:
+                got = Path(hf_hub_download(
+                    repo_id=INSIGHTFACE_REPO,
+                    filename=f"models/buffalo_l/{name}",
+                    revision=INSIGHTFACE_REVISION,
+                ))
+                if _sha256(got) != INSIGHTFACE_FILES[name]:
+                    raise RuntimeError(f"The face finder download ({name}) didn't match its checksum.")
+                shutil.copyfile(got, tmp)
+                os.replace(tmp, dest)
+            except RuntimeError:
+                tmp.unlink(missing_ok=True)
+                raise
+            except Exception as exc:
+                tmp.unlink(missing_ok=True)
+                raise RuntimeError(f"Could not download the face finder ({name}).") from exc
+        return folder
+
+
 def detector_problem(options: CropOptions) -> str:
     """A sentence when this finder cannot start, or "" when it can."""
     if not options.uses_faces:
@@ -591,10 +725,7 @@ def detector_problem(options: CropOptions) -> str:
                     "Resize only and detail crops still work."
                 )
         else:
-            model = Path.home() / ".insightface" / "models" / "buffalo_l" / "det_10g.onnx"
-            if options.detector == "insightface" and not model.is_file():
-                return "InsightFace's det_10g.onnx is not in ~/.insightface/models/buffalo_l."
-            if options.detector == "auto" and model.is_file():
+            if options.detector == "auto" and (insightface_model_dir() / "det_10g.onnx").is_file():
                 return ""
     if options.detector in ("yolo", "auto"):
         try:
@@ -631,16 +762,21 @@ class FaceFinder:
             raise RuntimeError(problem or "No face finder is available.")
 
     def _load_insight(self) -> None:
-        model = Path.home() / ".insightface" / "models" / "buffalo_l" / "det_10g.onnx"
-        if not model.is_file():
+        try:
+            folder = ensure_insightface_models()
+        except RuntimeError:
             if self.detector == "insightface":
-                raise RuntimeError("InsightFace's det_10g.onnx is not in ~/.insightface/models/buffalo_l.")
+                raise
+            return
+        if not (folder / "det_10g.onnx").is_file():
+            if self.detector == "insightface":
+                raise RuntimeError("The face finder did not download.")
             return
         from insightface.app import FaceAnalysis
 
         app = FaceAnalysis(
             name="buffalo_l",
-            root=str(Path.home() / ".insightface"),
+            root=str(insightface_root()),
             allowed_modules=["detection", "genderage"],
             providers=["CPUExecutionProvider"],
         )
@@ -880,4 +1016,3 @@ def _parse_names(meta: dict) -> dict[int, str] | None:
         return {int(key): str(value) for key, value in parsed.items()}
     except Exception:
         return None
-

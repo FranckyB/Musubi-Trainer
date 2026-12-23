@@ -14,13 +14,7 @@ CHOICES_KEY = "caption_choices"
 _QWEN_TASKS = set(PROFILE_LABELS)
 _TASKS = {
     "florence-promptgen": {"Caption", "Detailed caption", "More detailed caption", "Tags"},
-    "florence-large": {"Caption", "Detailed caption", "More detailed caption"},
-    "qwen3-vl-8b": _QWEN_TASKS,
-    "qwen3-vl-4b": _QWEN_TASKS,
-    "qwen3-vl-8b-convrot": _QWEN_TASKS,
-    "qwen3-vl-4b-convrot": _QWEN_TASKS,
     "joycaption": {"Descriptive", "Straightforward", "Stable Diffusion prompt", "Art critic"},
-    "wd-eva02": {"Booru tags"},
 }
 
 
@@ -32,12 +26,19 @@ def default_model() -> str:
 def normalize_choices(raw: object) -> dict[str, object]:
     source = raw if isinstance(raw, dict) else {}
     model = str(source.get("model", "") or "").strip()
-    if model not in _TASKS:
+    if model.endswith("-convrot"):
+        model = model[: -len("-convrot")]
+    from ..captioners.encoder_choices import known_ids
+
+    encoders = known_ids()
+    if model not in _TASKS and model not in encoders:
         model = ""
     task = str(source.get("task", "") or "").strip()
-    if model.startswith("qwen3-vl"):
+    qwen = model in encoders or model.startswith("qwen")
+    if qwen:
         task = LEGACY_TASKS.get(task, task)
-    if model and task not in _TASKS[model]:
+    allowed = _QWEN_TASKS if qwen else _TASKS.get(model, set())
+    if model and task not in allowed:
         task = ""
     instruction = str(source.get("instruction", "") or "").strip()
     concept = str(source.get("concept", "") or "").strip()
@@ -64,8 +65,8 @@ def read_choices(settings: dict[str, str] | None = None) -> dict[str, object]:
     except json.JSONDecodeError:
         parsed = {}
     choices = normalize_choices(parsed)
-    if choices["model"] and not choices["task"]:
-        choices["task"] = DEFAULT_PROFILE_LABEL if str(choices["model"]).startswith("qwen3-vl") else ""
+    if choices["model"] and not choices["task"] and choices["model"] not in _TASKS:
+        choices["task"] = DEFAULT_PROFILE_LABEL
     return choices
 
 

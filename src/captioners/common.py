@@ -51,10 +51,51 @@ def torch_device() -> tuple[str, Any]:
 
 
 def empty_cuda_cache() -> None:
+    """Return unused CUDA blocks to the driver.
+
+    Call this only after the model object has been dropped. ``empty_cache`` does
+    not free tensors that are still referenced.
+    """
+    try:
+        import gc
+
+        gc.collect()
+    except Exception:
+        pass
     try:
         import torch
 
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
+            ipc_collect = getattr(torch.cuda, "ipc_collect", None)
+            if callable(ipc_collect):
+                ipc_collect()
     except Exception:
         return
+
+
+def release_loaded(slot: dict[str, Any], *fields: str) -> None:
+    """Move the cached model off the GPU and free it before the next load.
+
+    The slot fields are cleared first. The temporary list is cleared before
+    garbage collection, so a later ``empty_cache`` can return those blocks.
+    """
+    held: list[Any] = [slot.get(field) for field in fields]
+    for field in fields:
+        slot[field] = None
+    index = 0
+    while index < len(held):
+        obj = held[index]
+        held[index] = None
+        index += 1
+        if obj is None:
+            continue
+        try:
+            mover = getattr(obj, "to", None)
+            if callable(mover):
+                mover("cpu")
+        except Exception:
+            pass
+        obj = None
+    held.clear()
+    empty_cuda_cache()

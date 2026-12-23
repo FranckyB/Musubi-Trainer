@@ -87,10 +87,9 @@ class CaptionerTests(unittest.TestCase):
 
         modules = {
             "src.captioners.florence_promptgen": "florence-promptgen",
-            "src.captioners.florence_large": "florence-large",
             "src.captioners.qwen3vl": "qwen3-vl-4b",
+            "src.captioners.qwen35": "qwen3.5-9b",
             "src.captioners.joycaption": "joycaption",
-            "src.captioners.wd_tagger": "wd-eva02",
         }
         originals = {}
         for module_name in modules:
@@ -104,7 +103,9 @@ class CaptionerTests(unittest.TestCase):
         finally:
             for module_name, original in originals.items():
                 __import__(module_name, fromlist=["caption_file"]).caption_file = original
-        self.assertEqual(calls, ["florence-promptgen", "florence-large", "qwen3-vl-4b", "joycaption", "wd-eva02", "qwen3-vl-4b"])
+            from src.captioners import _resident
+            _resident["id"] = ""
+        self.assertEqual(calls, ["florence-promptgen", "qwen3-vl-4b", "qwen3.5-9b", "joycaption", "qwen3-vl-4b"])
 
     def test_tag_thresholds(self) -> None:
         names = ["smile", "1girl", "sensitive"]
@@ -116,8 +117,9 @@ class CaptionerTests(unittest.TestCase):
         self.assertIn("straightforward", prompt_for("Straightforward").lower())
 
     def test_qwen_profiles_use_fizgig_instructions(self) -> None:
-        labels = [item["tasks"] for item in CAPTIONERS if item["id"] == "qwen3-vl-4b"][0]
-        self.assertEqual(labels, list(PROFILE_LABELS))
+        labels = list(PROFILE_LABELS)
+        self.assertNotIn("florence-large", [item["id"] for item in CAPTIONERS])
+        self.assertNotIn("wd-eva02", [item["id"] for item in CAPTIONERS])
         self.assertEqual(labels[0], "Training caption (person or character)")
         self.assertEqual(labels[-1], "Style — contents only (trigger word names the style)")
         self.assertNotIn("Custom…", labels)
@@ -196,4 +198,6 @@ class CaptionerTests(unittest.TestCase):
         for item in CAPTIONERS:
             if item["id"] == model_id:
                 return item["tasks"][0]
+        if model_id.startswith("qwen"):
+            return PROFILE_LABELS[0]
         return "Caption"

@@ -63,9 +63,15 @@ server errors include their traceback. Routine polling requests are not logged.
    Video thumbnails use cached still frames rather than loading every video. Click a video thumbnail
    in the editor to open a fitted full-size viewer with playback controls; click outside to close.
    Audio/video toolbars offer Transcribe all (language and caption overwrite), Fix audio, and Auto-split.
-   Select items enables click-and-drag selection directly on card names/borders in every dataset editor.
-   Image/video previews, audio playback, captions, masks and Edit remain available while selecting. Selected cards
-   use blue fill/frame, with Select all/none, a selected count, and Delete selected below the grid.
+   Click an image or a card's name/border to select it. Ctrl+click (Cmd+click on macOS)
+   toggles individual items; Shift+click selects a range, and Ctrl+Shift adds a range.
+   Drag across cards to extend selection. Select all/none and the selected count are in the toolbar;
+   no selection means tools operate on all items. Captioning, masks (including mask-editor navigation),
+   crop, resize, text edits, duplicate checks and audio tools respect the selection.
+   An individual item's context-menu tool targets only that item.
+   Double-click an image to preview it; video previews, audio playback, captions, masks and Edit
+   remain available while selecting. Crop images precedes Image Resize in the toolbar.
+   Selected cards use blue fill/frame, with Delete selected below the grid.
    Delete selected asks once before removing the chosen files, captions, masks and saved originals;
    unselected items are kept. Failed deletions are reported by filename and remain selected for retry.
    Transcription and Auto-split retry on CPU if Whisper's CUDA libraries cannot load;
@@ -136,8 +142,58 @@ server errors include their traceback. Routine polling requests are not logged.
    or all available masks during batch generation.
    The mask visibility toggle sits beside Masks and matches the toolbar button height.
    Right-click a dataset on the library page to open its folder, archive it, or delete it.
-   The Caption and Masks dialogs omit the activity log; Stop requests cancellation and closes the
-   dialog. A shared bottom status panel shows full training status on the front page and compact
+   **Image Resize** is resize-only and defaults to **2 MP**.
+   Larger images shrink toward the selected megapixel area,
+   preserving their aspect ratio to pixel precision without rounding to training buckets or upscaling.
+   Pre-resize versions are preserved in `originals/`.
+   Existing PNGs belonging to another source are never replaced.
+   **Crop images** (or right-click an image and choose **Crop image**) opens a manual crop
+   workspace with three quick-access 3:4, 1:1, and 4:3 ratio buttons. Drag a corner or edge
+   to resize the frame while keeping its ratio; drag inside to move it, or use Up/Down
+   and Alt+Left/Right (Shift moves 10 pixels). In both Crop and Edit masks, Left/Right
+   navigates to the previous/next image, saving changes just like the navigation buttons.
+   Arrow keys retain their normal behavior while adjusting input fields and sliders.
+   Previous/Next applies changed crops before navigating;
+   **Apply crop** refreshes dataset images and thumbnails immediately and closes the editor
+   when no face previews remain; **Apply pending frames** closes it after the batch succeeds.
+   The editor continues to show the original for further adjustments. Crops replace the training image with
+   a PNG while preserving the original bytes and mask under `originals/manual-crops/`.
+   Reopening a cropped image displays the full original for re-cropping. **Restore original**
+   restores the full image and its original mask, replacing any subsequent mask edits.
+   Captions are retained. Stop running dataset tools before cropping or restoring.
+   Crop and resize have separate history: **crop -> resize** resizes the full-resolution
+   cropped image, not the uncropped original. Repeated resizing starts from that same
+   pre-resize image, avoiding cumulative downscaling. **Restore pre-resize** in Image Resize
+   restores that image and mask while keeping the crop; the dataset-wide button restores
+   all tracked resized images without a confirmation prompt. **Restore original** in Crop editor removes both stages immediately,
+   without a confirmation prompt. Removing an added close-up still asks for confirmation.
+   Manual cropping after a resize always opens the original, not downscaled pixels.
+   Applying a new crop clears the old resize stage; resize again afterward.
+   Automatic face/detail cropping requires restoring the pre-resize version first.
+   Images without tracked history use their current file as the source; same-named older
+   archives are never assumed to be their original or overwritten.
+   New crop frames default to the closest preset ratio (square images use 1:1);
+   reopening an existing crop keeps its saved ratio.
+   **Reset frame** selects the original image's closest preset and restores the largest
+   centered frame. It changes only the preview until **Apply crop** is clicked.
+   **Auto-frame faces** is part of Crop images, with current-image, selected-image, and
+   all-image scopes. Select images in the dataset grid before opening the tool to use
+   selected-image scope. Face detection uses the preserved original, even after resizing.
+   Zoom, padding, minimum face width, face selection, and preset ratio control the suggestions.
+   Previous/Next reviews face previews without applying them, retaining your adjustments;
+   **Apply crop** applies the current frame, or **Apply pending frames** applies the batch
+   after confirmation. No usable face means no change. Stop retains completed suggestions.
+   **Keep original as a training image** adds a separate `__face_<ratio>.png` close-up
+   with a copied caption and cropped mask, leaving the existing training image untouched.
+   Added close-ups have independent reversible crop/resize history; **Remove close-up**
+   deletes the added image and its associated caption, mask, and backups without changing
+   the source image. Editing an added close-up updates it in place rather than adding
+   nested copies. Without this option, face frames use the usual replacement-crop history.
+   The Caption, Masks, and Image Resize dialogs show only the current item/status, not a growing
+   activity log. Processing dialogs close after successful completion, but remain open after
+   errors or cancellation. Stop cancels an active job without closing the dialog; when idle,
+   Stop closes it. Face-frame suggestions stay open for review before applying.
+   A shared bottom status panel shows full training status on the front page and compact
    activity in datasets, even after dialogs close. Show logs expands the combined application and
    dataset-tool output; drag its resize handle (or use Up/Down keys) to adjust its height.
    Running tools are reconnected after a page refresh.
@@ -469,13 +525,27 @@ The right-click **Reset Job (Fresh Start)** action uses the same confirmation an
 Copies already sent to ComfyUI are untouched. Held jobs remain paused; running jobs must be stopped first.
 
 Right-click a job and choose **Duplicate Job** to create a fresh queued copy beside it,
-including its settings and datasets but not its output, caches, or training progress.
+including its settings and dataset references but not its output, caches, or training progress.
+Referenced datasets may be missing or archived; they are only required when training starts.
 The source can remain running; the copy becomes eligible to run while the queue is active.
+Before each training job, all resident caption models (including Qwen) are unloaded.
+An active caption call finishes before unloading; new caption model calls are blocked
+until the training job ends, including when it fails or is stopped.
 
-Datasets, job rows, and EMA checkpoints share click-and-drag selection: click to toggle,
-or hold and sweep across items to select/deselect several. Selected items use blue highlights.
+Dataset cards, items inside a dataset, and job rows use file-browser selection: click selects one,
+or deselects an already-selected item without changing the others.
+Ctrl/Cmd-click toggles an item, Shift-click selects a range, and Ctrl/Cmd+Shift-click adds a range.
+Drag across cards or rows to extend selection. Select all / Clear selection and an N/total selected
+counter are grouped before the tools, with a visual separator. Refresh comes first in all three
+toolbars. Inside a dataset, Refresh rescans its folder for externally added or removed files,
+reloads previews, and preserves selections for files that still exist.
+Open a dataset using Edit or double-click; double-click an image to preview it.
+Dataset tool headings show the affected count, such as "Image Resize - 3 images selected"
+or "Image Resize - All 32 images". Clearing selection makes tools apply to all dataset items;
+the counter tooltip also explains that scope. Jobs still require explicit selection for bulk actions.
+Selection-only dialogs retain click-to-toggle and drag-to-select/deselect behavior.
 Dataset thumbnails do not start native image dragging. Job controls and reorder handles remain separate.
-Multi-selection UI convention: use whole-item toggle selection with click-and-drag painting,
+Multi-selection UI convention: use whole-item selection with click-and-drag painting,
 not selection checkboxes. Highlight with a lighter blue fill and frame, without a left accent bar.
 In selection dialogs (including Restore and EMA), place Select all/none below the items.
 Restore datasets and Restore jobs open with no items selected; select the items to restore.

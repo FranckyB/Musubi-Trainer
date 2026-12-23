@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .common import empty_cuda_cache, model_ref, with_trigger
+from .common import model_ref, release_loaded, with_trigger
 
 MODEL_ID = "fancyfeast/llama-joycaption-beta-one-hf-llava"
 FOLDER_NAME = "llama-joycaption-beta-one-hf-llava"
@@ -51,6 +51,8 @@ def _use_four_bit() -> bool:
 def _load(ref: str) -> tuple[Any, Any]:
     if _loaded["model"] is not None and _loaded["ref"] == ref:
         return _loaded["model"], _loaded["processor"]
+    if _loaded["model"] is not None:
+        unload_model()
 
     import torch
     from transformers import AutoProcessor, LlavaForConditionalGeneration
@@ -79,11 +81,8 @@ def _load(ref: str) -> tuple[Any, Any]:
 
 
 def unload_model() -> None:
-    model = _loaded.get("model")
-    _loaded.update(ref="", model=None, processor=None)
-    if model is not None:
-        del model
-    empty_cuda_cache()
+    release_loaded(_loaded, "model", "processor")
+    _loaded["ref"] = ""
 
 
 def caption_file(image_path: Path, task: str, trigger: str = "", max_tokens: int = 120) -> str:
