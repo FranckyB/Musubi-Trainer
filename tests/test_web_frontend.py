@@ -592,7 +592,7 @@ const reloadEditor=async()=>{
         self.assertIn('id="crop-restore-resize"', dialog)
         self.assertIn('/resize-history', dialog)
         self.assertIn('/resize/restore', dialog)
-        self.assertIn('Any crop is kept', dialog)
+        self.assertIn('Aspect ratio and crop are kept', dialog)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to verify dataset selection")
     def test_selection_gestures_scope_fallback_and_renames(self) -> None:
@@ -1698,7 +1698,9 @@ for (const name of ["Model", "Network", "Network dim", "Network alpha", "Optimiz
   "Learning rate", "Use mask", "Timestep sampling", "Weighting scheme", "Discrete flow shift",
   "Resolution", "Batch size", "Grad accumulation", "Data loader workers", "Blocks to swap",
   "LTX mode", "Sample prompts", "Trainers root", "Musubi", "sd-scripts", "Hugging Face token",
-  "ComfyUI models path", "Preferred preset"]) {
+  "ComfyUI models path", "Preferred preset", "Quantize BF16 transformer to ConvRot INT8",
+  "Prune BF16 transformer AdaLN", "MiniMax guidance loss (recommended)",
+  "Text encoder blocks to swap", "Swap ring buffers"]) {
   assert.ok(SETTING_HELP[name], `Missing help for ${name}`);
   assert.ok(SETTING_HELP[name].length <= 220, `Help is too long for ${name}`);
 }
@@ -1864,10 +1866,10 @@ assert.ok(modelPicker("").includes("No ready models"));
         declarations = parser.scripts[0].split("let modelCatalog =", 1)[0]
         checks = """
 const assert = require("node:assert/strict");
-for (const profiles of Object.values(PRESETS)) {
+for (const [family, profiles] of Object.entries(PRESETS)) {
   for (const profile of profiles) {
-    assert.equal(profile.dim, 8);
-    assert.equal(profile.alpha, 8);
+    assert.equal(profile.dim, family === "MiniMax" ? 16 : 8);
+    assert.equal(profile.alpha, family === "MiniMax" ? 16 : 8);
     assert.equal(profile.compile, false);
   }
 }
@@ -1875,6 +1877,9 @@ for (const profile of PRESETS["FLUX.2"]) assert.equal(profile.sampling, "flux2_s
 for (const profile of PRESETS.Krea2) assert.equal(profile.sampling, "krea2_shift");
 assert.equal(PRESETS.MiniMax[0].sampling, "uniform");
 assert.equal(PRESETS.MiniMax[0].shift, 1);
+assert.equal(PRESETS.MiniMax[0].blocks, 48);
+assert.equal(PRESETS.MiniMax[0].minimaxGuidance, true);
+assert.equal(PRESETS.MiniMax[0].minimaxTextSwap, 50);
 assert.equal(PRESETS.Wan[0].sampling, "shift");
 assert.equal(PRESETS.Wan[0].shift, 3);
 assert.equal(PRESETS["Z-Image"][0].shift, 2);
@@ -1889,6 +1894,30 @@ assert.equal(PRESETS["MOSS-Image"][0].shift, 1);
         result = subprocess.run(
             ["node"], input=declarations + checks, text=True, capture_output=True, check=False
         )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed to evaluate JavaScript presets")
+    def test_minimax_saved_options_and_legacy_defaults(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "src/web/static/index.html").read_text(encoding="utf-8")
+        preset = html[html.index("function preset("):html.index('const KLEIN =')]
+        reader = html[html.index("function presetFromSaved("):html.index("function bindDatasetPicker(")]
+        checks = """
+const assert = require("node:assert/strict");
+const legacy = presetFromSaved({name: "old", values: {}});
+assert.equal(legacy.minimaxGuidance, false);
+assert.equal(legacy.minimaxTextSwap, 0);
+assert.equal(legacy.minimaxRing, 2);
+const saved = presetFromSaved({name: "new", values: {
+  minimax_guidance_loss: "1", minimax_text_encoder_blocks_to_swap: "50",
+  minimax_block_swap_ring_size: "1", minimax_convrot_int8: "1", minimax_prune_adaln: "1",
+}});
+assert.equal(saved.minimaxGuidance, true);
+assert.equal(saved.minimaxTextSwap, 50);
+assert.equal(saved.minimaxRing, 1);
+assert.equal(saved.minimaxInt8, true);
+assert.equal(saved.minimaxPrune, true);
+"""
+        result = subprocess.run(["node"], input=preset + reader + checks, text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_ui_does_not_use_native_browser_dialogs(self) -> None:

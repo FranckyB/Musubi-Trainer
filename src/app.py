@@ -3295,6 +3295,25 @@ def _launch_ui_impl() -> int:
         }
         if job_run_fn is _run_job_moss:
             run_job_kwargs_all.update(_moss_run_job_kwargs(job))
+        if job_run_fn is _run_job_minimax:
+            run_job_kwargs_all.update({
+                "minimax_guidance_loss": flag_to_bool(job.get("minimax_guidance_loss", "0")),
+                "minimax_text_encoder_blocks_to_swap": int(job.get("minimax_text_encoder_blocks_to_swap", "0") or "0"),
+                "minimax_block_swap_ring_size": int(job.get("minimax_block_swap_ring_size", "2") or "2"),
+                "minimax_convrot_int8": flag_to_bool(job.get("minimax_convrot_int8", "0")),
+                "minimax_prune_adaln": flag_to_bool(job.get("minimax_prune_adaln", "0")),
+            })
+            try:
+                model_paths = json.loads(settings_state.get(app_settings.MODEL_PATHS_KEY, "{}") or "{}")
+                minimax_paths = model_paths.get("minimax-h3", {})
+                for component in ("video_vae", "audio_vae"):
+                    raw_path = str(minimax_paths.get(component, "") or "").strip()
+                    if raw_path:
+                        run_job_kwargs_all[f"{component}_path"] = Path(raw_path).expanduser()
+            except (json.JSONDecodeError, AttributeError, TypeError) as exc:
+                if not silent:
+                    log(f"MiniMax H3 model paths are invalid: {exc}")
+                return False
 
         _raw_data_loader_workers = str(job.get("max_data_loader_n_workers", "") or "").strip()
         if _raw_data_loader_workers:
@@ -6050,6 +6069,16 @@ def _launch_ui_impl() -> int:
                                     except ValueError:
                                         run_job_kwargs["turbo_lora_multiplier"] = 1.0
                             elif job_run_fn is _run_job_minimax:
+                                run_job_kwargs.update({
+                                    "minimax_guidance_loss": flag_to_bool(job.get("minimax_guidance_loss", "0")),
+                                    "minimax_text_encoder_blocks_to_swap": int(job.get("minimax_text_encoder_blocks_to_swap", "0") or "0"),
+                                    "minimax_block_swap_ring_size": int(job.get("minimax_block_swap_ring_size", "2") or "2"),
+                                    "minimax_convrot_int8": flag_to_bool(job.get("minimax_convrot_int8", "0")),
+                                    "minimax_prune_adaln": flag_to_bool(job.get("minimax_prune_adaln", "0")),
+                                })
+                                run_job_kwargs["lr_scheduler"] = str(job.get("lr_scheduler", "constant") or "constant")
+                                run_job_kwargs["lr_warmup_steps"] = get_non_negative_int_setting(job, "lr_warmup_steps", 0)
+                                run_job_kwargs["gradient_accumulation_steps"] = get_positive_int_setting(job, "gradient_accumulation_steps", 1, minimum=1)
                                 try:
                                     model_paths_payload = json.loads(settings_state.get(app_settings.MODEL_PATHS_KEY, "{}") or "{}")
                                 except Exception:

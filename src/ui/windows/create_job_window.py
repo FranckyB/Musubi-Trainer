@@ -1736,13 +1736,15 @@ class CreateJobWindow:
             _cudnn_check,
         ]
 
-        def _layout_visible_flags(is_sd_scripts: bool, is_moss: bool) -> None:
+        def _layout_visible_flags(is_sd_scripts: bool, is_moss: bool, is_minimax: bool) -> None:
             for widget in _flag_display_order:
                 widget.grid_remove()
 
             if is_moss:
                 # MOSS-Image has no FP8 path (ConvRot int8 instead) and exposes the CUDA switches.
                 visible_flags: list[WidgetType] = [_compile_check, _sdxl_grad_ckpt_check, _gc_check, _tf32_check, _cudnn_check]
+            elif is_minimax:
+                visible_flags = [_compile_check, _tf32_check, _gc_check, _cudnn_check]
             else:
                 visible_flags = [_compile_check, _fp8_check]
                 if is_sd_scripts:
@@ -1791,7 +1793,7 @@ class CreateJobWindow:
                 else:
                     widget.grid_remove()
 
-            _layout_visible_flags(is_sd_scripts, family_name == "MOSS-Image")
+            _layout_visible_flags(is_sd_scripts, family_name == "MOSS-Image", family_name == "MiniMax")
 
         def sync_optimizer_controls() -> None:
             optimizer_value = train_optimizer_var.get().strip().lower()
@@ -2031,9 +2033,9 @@ class CreateJobWindow:
                 "max_data_loader_n_workers": _recommended_data_loader_workers_text(),
             },
             "MiniMax": {
-                "optimizer_type": "prodigy",
-                "optimizer_args": self.DEFAULT_PRODIGY_OPTIMIZER_ARGS,
-                "learning_rate": self.DEFAULT_LEARNING_RATE,
+                "optimizer_type": "adamw8bit",
+                "optimizer_args": "",
+                "learning_rate": "1e-4",
                 "train_steps": str(self.DEFAULT_TRAIN_STEPS),
                 "save_every_n_steps": _default_save_every_from_settings,
                 "network_dim": "16",
@@ -2041,8 +2043,8 @@ class CreateJobWindow:
                 "lr_scheduler": "constant",
                 "lr_warmup_steps": "0",
                 "gradient_accumulation_steps": "1",
-                "blocks_to_swap": "32",
-                "timestep_sampling": "sigma",
+                "blocks_to_swap": "48",
+                "timestep_sampling": "uniform",
                 "resolution": "512",
                 "batch_size": "1",
                 "max_data_loader_n_workers": _recommended_data_loader_workers_text(),
@@ -3034,6 +3036,16 @@ class CreateJobWindow:
                     "hold": (existing_job or {}).get("hold", "1"),
                     "status": "queued",
                 }
+                if selected_model_name == "minimax-h3":
+                    previous_minimax = existing_job if existing_job and existing_job.get("model") == selected_model_name else {}
+                    defaults = {
+                        "minimax_guidance_loss": "0" if previous_minimax else "1",
+                        "minimax_text_encoder_blocks_to_swap": "0" if previous_minimax else "50",
+                        "minimax_block_swap_ring_size": "2",
+                        "minimax_convrot_int8": "0",
+                        "minimax_prune_adaln": "0",
+                    }
+                    new_job.update({key: previous_minimax.get(key, default) for key, default in defaults.items()})
 
                 new_job["status"] = self.detect_job_status(new_job)
 

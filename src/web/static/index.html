@@ -921,7 +921,7 @@ const PRESETS = {
     preset("LTX Larger Dataset", "adamw8bit", "2e-4", 3000, 8, 8, { res: 1920, blocks: 1, ltxMode: "Image Training" }),
     preset("LTX Audio Training", "adamw8bit", "7e-5", 1000, 8, 8, { res: 64, repeats: 4, ltxMode: "Audio Training" }),
   ],
-  MiniMax: [preset("MiniMax H3", "adamw8bit", "1e-4", 2000, 8, 8, { res: 768, blocks: 4, sampling: "uniform", shift: 1, gradckpt: true })],
+  MiniMax: [{ ...preset("MiniMax H3", "adamw8bit", "1e-4", 2000, 16, 16, { res: 512, blocks: 48, sampling: "uniform", shift: 1, gradckpt: true }), minimaxGuidance: true, minimaxTextSwap: 50, minimaxRing: 2 }],
   "MOSS-Image": [preset("MOSS-Image", "adamw8bit", "1e-4", 3000, 8, 8, { res: 1024, sampling: "sigma", weighting: "logit_normal", shift: 1, gradckpt: true })],
   Wan: [preset("Wan", "adamw8bit", "2e-4", 1500, 8, 8, { res: 1024, fp8: true, sampling: "shift", shift: 3, repeats: 4, gradckpt: true })],
   "Z-Image": [preset("Z-Image", "adamw8bit", "1e-4", 1500, 8, 8, { res: 1024, sampling: "shift", shift: 2, gradckpt: true })],
@@ -2170,12 +2170,17 @@ const SETTING_HELP = {
   "Discrete flow shift": "Adjusts the noise-level distribution for compatible samplers. Some dynamic samplers do not use this value.",
   "Data loader workers": "Number of worker processes preparing data. More can help feed the GPU, but uses more CPU and RAM.",
   "Blocks to swap": "Moves model blocks between GPU and CPU to save VRAM. More swapping generally slows training.",
+  "Text encoder blocks to swap": "Streams 0-50 MiniMax text-encoder layers from CPU during text caching. 0 disables swapping; 50 minimizes VRAM. Uses system RAM and can slow caching; does not reduce training-step VRAM.",
+  "Swap ring buffers": "GPU buffers used to stream swapped MiniMax transformer blocks. 2 overlaps transfers with computation for speed; 1 uses less VRAM but removes that overlap. Only affects transformer block swapping.",
   "Enable Torch Compile": "Optimizes the PyTorch graph. It may improve throughput after a longer startup and compilation.",
   "Enable FP8 (Low VRAM)": "Uses lower-precision weights where supported to reduce VRAM. Speed and stability depend on the hardware and model.",
   "Enable Gradient Checkpointing (Low VRAM, Slower)": "Saves VRAM by recomputing activations during training, usually at the cost of speed.",
   "Enable CPU offload for checkpointing": "Moves checkpointing data to CPU memory to save more VRAM, but may be much slower.",
   "Enable Allow TF32": "Allows TF32 math on supported NVIDIA GPUs. It can improve speed with a small precision tradeoff.",
   "Enable cuDNN benchmark": "Lets cuDNN choose fast convolution algorithms. Most useful when input shapes are stable.",
+  "Quantize BF16 transformer to ConvRot INT8": "Quantizes a BF16 MiniMax transformer at load time to reduce weight VRAM. Prequantized ConvRot INT8 files are detected automatically. Triton accelerates the kernels; without it, training is slower.",
+  "Prune BF16 transformer AdaLN": "Compresses MiniMax's AdaLN projections at load time, reducing weight memory and block-transfer cost with near-identical outputs. Use a BF16 source, not a prequantized INT8 file. Already-pruned files need no flag.",
+  "MiniMax guidance loss (recommended)": "Helps preserve MiniMax's distilled behavior during LoRA training. Uses scale 4 and minimum sigma 0.15, adding an unconditional forward on most steps. Increases compute and may increase VRAM; not a preview setting.",
   "Resolution": "Target training size in pixels. Higher resolutions generally need more VRAM and time.",
   "Batch size": "Number of examples processed together per training step. Larger batches need more VRAM.",
   "Grad accumulation": "Accumulates gradients over multiple batches before each optimizer update, increasing effective batch size without the same VRAM cost.",
@@ -2553,6 +2558,11 @@ function presetFromSaved(record) {
   built.optimizerArgs = values.optimizer_args || "";
   built.lokr = values.lokr_factor || "-1";
   built.accum = Number(values.gradient_accumulation_steps) || 1;
+  built.minimaxGuidance = on("minimax_guidance_loss");
+  built.minimaxTextSwap = Number(values.minimax_text_encoder_blocks_to_swap) || 0;
+  built.minimaxRing = Number(values.minimax_block_swap_ring_size) || 2;
+  built.minimaxInt8 = on("minimax_convrot_int8");
+  built.minimaxPrune = on("minimax_prune_adaln");
   built.ltxTarget = values.ltx_lora_target_preset || (ltxMode === "Audio Training" ? "audio" : "t2v");
   built.firstFrame = values.ltx_first_frame_conditioning_p || "0.5";
   built.gemma = values.ltx_gemma_load_in_4bit !== "0";
@@ -2714,6 +2724,11 @@ async function openJob(existingName = "") {
       res: p.res,
       lokr: p.lokr || "-1",
       blocks: p.blocks || 0,
+      minimaxGuidance: !!p.minimaxGuidance,
+      minimaxTextSwap: p.minimaxTextSwap ?? 0,
+      minimaxRing: p.minimaxRing ?? 2,
+      minimaxInt8: !!p.minimaxInt8,
+      minimaxPrune: !!p.minimaxPrune,
       sampling: p.sampling || "sigma",
       weighting: p.weighting || "none",
       shift: p.shift ?? "",
@@ -2773,6 +2788,8 @@ async function openJob(existingName = "") {
     takeNum("res", "Resolution");
     take("lokr", "LoKr factor");
     takeNum("blocks", "Blocks to swap");
+    takeNum("minimaxTextSwap", "Text encoder blocks to swap");
+    takeNum("minimaxRing", "Swap ring buffers");
     take("sampling", "Timestep sampling");
     take("weighting", "Weighting scheme");
     take("shift", "Discrete flow shift");
@@ -2789,6 +2806,9 @@ async function openJob(existingName = "") {
     takeBox("tf32", "Allow TF32");
     takeBox("cudnn", "cuDNN");
     takeBox("gemma", "Gemma load in 4-bit");
+    takeBox("minimaxGuidance", "MiniMax guidance loss");
+    takeBox("minimaxInt8", "Quantize BF16 transformer");
+    takeBox("minimaxPrune", "Prune BF16 transformer");
     if (hasBox("Use mask")) maskedChoice = readBox("Use mask");
     if (hasBox("Normalize mask loss")) normalizeMaskChoice = readBox("Normalize mask loss");
     $("modal-card").querySelectorAll(".ds-repeats").forEach((input) => {
@@ -2802,8 +2822,8 @@ async function openJob(existingName = "") {
   function samplingSummary(f) {
     return `${f.sampling}, ${f.weighting}, shift ${f.shift}`;
   }
-  function flagsSummary(f, moss) {
-    return `${f.compile ? "compile" : "no compile"} · ${moss ? "no FP8" : f.fp8 ? "FP8" : "no FP8"}`;
+  function flagsSummary(f, moss, family) {
+    return `${f.compile ? "compile" : "no compile"} · ${family === "MiniMax" ? `swap ${f.blocks}/48` : moss ? "no FP8" : f.fp8 ? "FP8" : "no FP8"}`;
   }
   function specificSummary(family, f) {
     if (family === "LTX") return f.ltxMode;
@@ -2815,7 +2835,7 @@ async function openJob(existingName = "") {
     const map = {
       training: trainingSummary(f),
       advanced: samplingSummary(f),
-      flags: flagsSummary(f, moss),
+      flags: flagsSummary(f, moss, family),
       datasets: `${items} images · batch ${f.batch} · repeats ${f.repeats}`,
       specific: specificSummary(family, f),
     };
@@ -2894,6 +2914,7 @@ async function openJob(existingName = "") {
       jobName = multi ? "" : datasetJobName(jobNames[0], model);
     }
     const f = form;
+    if (family === "MiniMax") f.batch = 1;
     const supported = SD_SCRIPTS.has(model) || model === "krea2";
     const moss = model === "moss-image";
     const scripts = SD_SCRIPTS.has(model);
@@ -2915,7 +2936,16 @@ async function openJob(existingName = "") {
           <label class="check"><input type="checkbox" ${f.gemma === false ? "" : "checked"}> Gemma load in 4-bit</label>
         </div>`)
       : "";
-    const flags = moss
+    const flags = family === "MiniMax"
+      ? `<label class="field">Text encoder blocks to swap<input type="number" min="0" max="50" step="1" value="${esc(f.minimaxTextSwap)}"></label>
+         <label class="field">Swap ring buffers<select>${optionsWithCurrent([1, 2], f.minimaxRing)}</select></label>
+         <label class="check"><input type="checkbox" ${f.compile ? "checked" : ""}> Enable Torch Compile</label>
+         <label class="check"><input type="checkbox" ${f.cpu ? "checked" : ""}> Enable CPU offload for checkpointing</label>
+         <label class="check"><input type="checkbox" ${f.tf32 ? "checked" : ""}> Enable Allow TF32</label>
+         <label class="check"><input type="checkbox" ${f.cudnn ? "checked" : ""}> Enable cuDNN benchmark</label>
+         <label class="check"><input type="checkbox" ${f.minimaxInt8 ? "checked" : ""}> Quantize BF16 transformer to ConvRot INT8</label>
+         <label class="check"><input type="checkbox" ${f.minimaxPrune ? "checked" : ""}> Prune BF16 transformer AdaLN</label>`
+      : moss
       ? `<label class="check"><input type="checkbox" ${f.compile ? "checked" : ""}> Enable Torch Compile</label>
          <label class="check"><input type="checkbox" ${f.gradckpt ? "checked" : ""}> Enable Gradient Checkpointing (Low VRAM, Slower)</label>
          <label class="check"><input type="checkbox" ${f.cpu ? "checked" : ""}> Enable CPU offload for checkpointing</label>
@@ -2988,16 +3018,17 @@ async function openJob(existingName = "") {
         ${["FLUX.2", "Wan", "Z-Image", "Qwen-Image", "Krea2", "MOSS-Image"].includes(family) ? `
           <label class="field">Weighting scheme<select>${optionsWithCurrent(["none", "sigma_sqrt", "logit_normal", "mode", "cosmap"], f.weighting)}</select></label>
           <label class="field">Discrete flow shift<input value="${esc(f.shift)}" placeholder="Trainer default; unused by dynamic samplers"></label>` : ""}
-      </div>${family === "MiniMax" ? `<p class="job-help">H3 requires uniform timestep sampling, no loss weighting, and flow shift 1.0; its trainer applies these fixed settings.</p>` : ""}`) : ""}
+        ${family === "MiniMax" ? `<label class="check"><input type="checkbox" ${f.minimaxGuidance ? "checked" : ""}> MiniMax guidance loss (recommended)</label>` : ""}
+      </div>${family === "MiniMax" ? `<p class="job-help">H3 uses uniform sampling, no weighting, and shift 1. Guidance loss preserves distilled behavior, but adds a forward pass and may increase memory use.</p>` : ""}`) : ""}
       ${specific}
-      ${disclosure("flags", "Performance & memory", flagsSummary(f, moss), `<div class="job-cols">
+      ${disclosure("flags", "Performance & memory", flagsSummary(f, moss, family), `<div class="job-cols">
         <label class="field">Data loader workers<input type="number" min="1" step="1" value="${esc(f.workers)}"></label>
-        ${swap ? `<label class="field">Blocks to swap<input type="number" min="0" step="1" value="${esc(f.blocks)}"></label>` : ""}
+        ${swap ? `<label class="field">Blocks to swap<input type="number" min="0" step="1" ${family === "MiniMax" ? 'max="48"' : ""} value="${esc(f.blocks)}"></label>` : ""}
         ${flags}</div>`)}
       ${disclosure("datasets", "Data & batching", `${items} images · batch ${f.batch} · repeats ${f.repeats}`, `<div>
         <div class="job-cols">
           <label class="field">Resolution<select>${optionsWithCurrent(resChoices, f.res)}</select></label>
-          <label class="field">Batch size<input type="number" min="1" step="1" value="${esc(f.batch)}"></label>
+          ${family === "MiniMax" ? `<p class="job-help">Batch size is fixed at 1 for MiniMax.</p>` : `<label class="field">Batch size<input type="number" min="1" step="1" value="${esc(f.batch)}"></label>`}
           <label class="field">Grad accumulation<input type="number" min="1" step="1" value="${esc(f.accum || 1)}"></label>
         </div>
         <div class="job-cols"><label class="field">Repeats for every dataset<input id="repeats" type="number" min="1" step="1" value="${esc(f.repeats)}"></label></div>
@@ -3099,6 +3130,11 @@ async function openJob(existingName = "") {
         lr_warmup_steps: String(form.warmup),
         gradient_accumulation_steps: String(form.accum || 1),
         blocks_to_swap: String(form.blocks || 0),
+        minimax_guidance_loss: form.minimaxGuidance ? "1" : "0",
+        minimax_text_encoder_blocks_to_swap: String(form.minimaxTextSwap),
+        minimax_block_swap_ring_size: String(form.minimaxRing),
+        minimax_convrot_int8: form.minimaxInt8 ? "1" : "0",
+        minimax_prune_adaln: form.minimaxPrune ? "1" : "0",
         timestep_sampling: form.sampling || "",
         weighting_scheme: form.weighting || "",
         discrete_flow_shift: form.shift == null ? "" : String(form.shift),
@@ -3194,6 +3230,10 @@ async function openJob(existingName = "") {
     $("modal-ok").onclick = async () => {
       captureForm();
       const masked = supported && !!($("job-masked") && $("job-masked").checked);
+      if (family === "MiniMax" && (!Number.isInteger(form.minimaxTextSwap) || form.minimaxTextSwap < 0 || form.minimaxTextSwap > 50 || !Number.isInteger(form.blocks) || form.blocks < 0 || form.blocks > 48)) {
+        toast("MiniMax block swaps must be between 0 and 48 for the transformer and 0 and 50 for the text encoder.");
+        return;
+      }
       if (masked && missing.length) { toast("Make a mask for every photo before a masked job."); return; }
       const shared = {
         model, network, masked,
@@ -3238,6 +3278,14 @@ async function openJob(existingName = "") {
         cudnn: !!form.cudnn,
       };
       if (family === "LTX") shared.ltx_gemma_load_in_4bit = form.gemma !== false;
+      if (family === "MiniMax") Object.assign(shared, {
+        fp8: false,
+        minimax_guidance_loss: form.minimaxGuidance,
+        minimax_text_encoder_blocks_to_swap: form.minimaxTextSwap,
+        minimax_block_swap_ring_size: form.minimaxRing,
+        minimax_convrot_int8: form.minimaxInt8,
+        minimax_prune_adaln: form.minimaxPrune,
+      });
       const repeatsFor = (datasetName) => Number(dsRepeats[datasetName]) || shared.repeats;
       const missingDatasets = jobNames.filter((name) => !datasetByName(name));
       if (!jobNames.length || missingDatasets.length) {

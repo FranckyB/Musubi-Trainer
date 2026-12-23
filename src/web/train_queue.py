@@ -1162,6 +1162,22 @@ class TrainQueue:
         }
         if masked is not None:
             job["masked_loss"] = _flag(masked)
+        if model == "minimax-h3":
+            for key in ("minimax_guidance_loss", "minimax_convrot_int8", "minimax_prune_adaln"):
+                if key in spec:
+                    job[key] = _flag(spec[key])
+            for key, maximum, minimum in (
+                ("minimax_text_encoder_blocks_to_swap", 50, 0),
+                ("minimax_block_swap_ring_size", 2, 1),
+            ):
+                if key in spec:
+                    try:
+                        value = int(str(spec[key]))
+                    except (ValueError, TypeError) as exc:
+                        raise DatasetError(f"{key} must be an integer between {minimum} and {maximum}.") from exc
+                    if not minimum <= value <= maximum:
+                        raise DatasetError(f"{key} must be between {minimum} and {maximum}.")
+                    job[key] = str(value)
         job["krea2_normalize_mask_loss"] = _flag(spec.get("krea2_normalize_mask_loss"))
         return job
 
@@ -1536,6 +1552,13 @@ def _run_saved_job(job: dict[str, str], logger: Callable[[str], None], cancel: C
     if model_name == "moss-image":
         kwargs.update(_moss_run_job_kwargs(job))
     if model_name == "minimax-h3":
+        kwargs.update({
+            "minimax_guidance_loss": is_truthy(job.get("minimax_guidance_loss", "0")),
+            "minimax_text_encoder_blocks_to_swap": int(job.get("minimax_text_encoder_blocks_to_swap", "0") or "0"),
+            "minimax_block_swap_ring_size": int(job.get("minimax_block_swap_ring_size", "2") or "2"),
+            "minimax_convrot_int8": is_truthy(job.get("minimax_convrot_int8", "0")),
+            "minimax_prune_adaln": is_truthy(job.get("minimax_prune_adaln", "0")),
+        })
         try:
             paths = json.loads(settings.get(app_settings.MODEL_PATHS_KEY, "{}") or "{}")["minimax-h3"]
             for component in ("video_vae", "audio_vae"):
