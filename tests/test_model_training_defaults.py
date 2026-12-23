@@ -13,6 +13,46 @@ from src.runtime_config import RuntimeConfig
 
 
 class ModelTrainingDefaultsTests(unittest.TestCase):
+    def test_minimax_guidance_and_memory_options_reach_musubi(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            job = root / "job"
+            job.mkdir()
+            (job / "dataset.toml").write_text('[[datasets]]\nvideo_directory = "."\n', encoding="utf-8")
+            weights = root / "weights.safetensors"
+            weights.touch()
+            runtime = RuntimeConfig(root, Path(sys.executable), root, "minimax-h3", weights, weights, weights)
+            options = dict(
+                network_dim=16, network_alpha=16, network_type="lora", lokr_factor=-1,
+                optimizer_type="adamw8bit", optimizer_args="weight_decay=0.02", learning_rate="1e-4", train_steps=10,
+                video_vae_path=weights, audio_vae_path=weights, logger=lambda _: None,
+                do_cache_latents=False, do_cache_text=True, generate_training_args_only=True,
+                minimax_guidance_loss=True, minimax_text_encoder_blocks_to_swap=50,
+                minimax_block_swap_ring_size=1, minimax_convrot_int8=True, minimax_prune_adaln=True,
+                enable_compile_optimizations=True,
+            )
+            with patch.object(train_minimax, "run_command") as launch:
+                train_minimax.run_steps_for_model(runtime, "job", **options)
+            args = launch.call_args.args[0]
+            self.assertEqual(args[args.index("--text_encoder_blocks_to_swap") + 1], "50")
+            self.assertEqual(args[args.index("--uncond_output") + 1], str(job / "minimax_uncond.safetensors"))
+            config = tomllib.loads((job / "training_args.toml").read_text(encoding="utf-8"))
+            self.assertEqual(config["blocks_to_swap"], 48)
+            self.assertEqual(config["block_swap_ring_size"], 1)
+            self.assertTrue(config["convrot_int8"])
+            self.assertTrue(config["prune_adaln"])
+            self.assertTrue(config["compile"])
+            self.assertEqual(config["optimizer_args"], ["weight_decay=0.02"])
+            self.assertEqual(config["h3_guidance_loss_scale"], 4.0)
+            self.assertEqual(config["h3_guidance_loss_sigma_min"], 0.15)
+            self.assertEqual(config["h3_guidance_loss_uncond_cache"], str(job / "minimax_uncond.safetensors"))
+            with self.assertRaisesRegex(RuntimeError, "requires a text cache run"):
+                train_minimax.run_steps_for_model(
+                    runtime, "job", **{**options, "do_cache_text": False, "generate_training_args_only": False}
+                )
+            with self.assertRaisesRegex(ValueError, "between 0 and 50"):
+                train_minimax.run_steps_for_model(runtime, "job", **{**options, "minimax_text_encoder_blocks_to_swap": 51})
+
     def test_minimax_video_and_image_training_use_expected_audio_policy(self) -> None:
         for kind in ("image", "video"):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as temporary:

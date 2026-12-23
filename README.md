@@ -471,17 +471,18 @@ Important limits and expectations:
 - Put standalone audio clips in an audio dataset. Video datasets may have same-stem audio sidecars, but standalone audio mixed with videos must be moved to a separate dataset.
 - Very long clips are therefore not especially useful for MiniMax in the current launcher flow; shorter clips around that range are a better fit.
 - MiniMax H3 has a high VRAM footprint. Even on a `32 GB` GPU, `512x512` with LoRA rank `32` may still run out of memory.
+- New web jobs default to Musubi's guidance-loss recipe (scale 4, minimum sigma 0.15), 48 transformer blocks swapped, 50 text-encoder blocks swapped during caching, and rank 16. Guidance loss adds a forward pass and can increase memory use. Existing jobs and older presets keep their previous loss settings until changed.
+- The web job editor exposes text-encoder swapping, swap ring size, and optional on-the-fly ConvRot INT8 quantization and AdaLN pruning for BF16 transformers. Prequantized and pruned checkpoints are detected automatically; do not enable pruning for a prequantized checkpoint. FP8 transformers are unsupported.
+- MiniMax gradient checkpointing is always enabled and batch size is fixed to 1. Torch Compile runs when selected, but can increase peak VRAM during compilation. The deprecated desktop UI does not expose the new MiniMax-specific controls.
 
 If MiniMax H3 OOMs:
 
-- Lower LoRA `network_dim` / `network_alpha` first. A safer starting point is `16 / 16`.
+- Increase transformer blocks to swap toward 48; this uses more system RAM and can slow training.
+- Set swap ring buffers to 1 and enable CPU offload for checkpointing to reduce VRAM further, at a speed cost. Text encoder swapping addresses text caching rather than the training step.
+- Lower LoRA `network_dim` / `network_alpha` if needed.
 - Keep resolution conservative.
 - Use the job context menu option `Force Recache (Clear Cached Latents)` if you changed source clips and want a clean recache.
 - If the job still does not fit, use a lighter family for the same dataset.
-
-MiniMax-specific note:
-
-- Torch compile is disabled automatically for MiniMax jobs in this launcher because Inductor compile-time benchmarking can cause extra VRAM spikes.
 
 ## Job Workflow
 

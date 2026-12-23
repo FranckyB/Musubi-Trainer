@@ -1,14 +1,4 @@
-"""MiniMax H3 training module for Musubi-Trainer.
-
-The launcher currently maps MiniMax H3 jobs to the documented one-frame image
-LoRA recipe:
-  - latent cache: --task t2va --one_frame
-  - text cache:   --task t2va --one_frame
-  - training:     --task t2va --one_frame --video_only
-
-This matches the launcher's existing image-dataset job creation flow while
-still accepting BF16, pruned, ConvRot INT8, and NVFP4 text-encoder artifacts.
-"""
+"""MiniMax H3 image and joint audio/video training through Musubi."""
 
 from __future__ import annotations
 
@@ -225,6 +215,11 @@ def run_steps_for_model(
     output_dir_override: Path | None = None,
     generate_training_args_only: bool = False,
     blocks_to_swap: int = 0,
+    minimax_guidance_loss: bool = False,
+    minimax_text_encoder_blocks_to_swap: int = 0,
+    minimax_block_swap_ring_size: int = 2,
+    minimax_convrot_int8: bool = False,
+    minimax_prune_adaln: bool = False,
     video_vae_path: Path | None = None,
     audio_vae_path: Path | None = None,
     logger: Callable[[str], None] = print,
@@ -272,6 +267,11 @@ def run_steps_for_model(
     text_encoder_path = require_model_file(runtime_config.text_encoder, "MiniMax-H3 Text Encoder")
     video_vae_resolved = require_model_file(video_vae_path, "MiniMax-H3 Video VAE")
     audio_vae_resolved = require_model_file(audio_vae_path, "MiniMax-H3 Audio VAE")
+    if not 0 <= minimax_text_encoder_blocks_to_swap <= 50:
+        raise ValueError("MiniMax text encoder blocks to swap must be between 0 and 50")
+    if minimax_block_swap_ring_size not in (1, 2):
+        raise ValueError("MiniMax block swap ring size must be 1 or 2")
+    uncond_cache = dataset_config.parent / "minimax_uncond.safetensors"
 
     if do_cache_latents:
         logger(f"[1/3] Caching latents: {model_name}")
@@ -324,6 +324,10 @@ def run_steps_for_model(
         ]
         if use_one_frame:
             cache_text_args.insert(5, "--one_frame")
+        if minimax_text_encoder_blocks_to_swap:
+            cache_text_args.extend(["--text_encoder_blocks_to_swap", str(minimax_text_encoder_blocks_to_swap)])
+        if minimax_guidance_loss:
+            cache_text_args.extend(["--uncond_output", str(uncond_cache)])
         logger(f"  command: {format_command_for_log(cache_text_args)}")
         try:
             run_command(
@@ -368,9 +372,9 @@ def run_steps_for_model(
 
         resolved_blocks_to_swap = max(0, int(blocks_to_swap))
         if resolved_blocks_to_swap <= 0:
-            resolved_blocks_to_swap = 32
+            resolved_blocks_to_swap = 48
             logger(
-                "  memory note: MiniMax H3 now defaults to blocks_to_swap=32 as a balanced 32 GB-friendly path"
+                "  memory note: MiniMax H3 defaults to blocks_to_swap=48, as in the Musubi training example"
             )
         elif resolved_blocks_to_swap > 48:
             logger("  memory note: clamping MiniMax H3 blocks_to_swap to 48 (trainer maximum is 48)")
@@ -379,12 +383,10 @@ def run_steps_for_model(
         if enable_fp8_dit:
             logger("  fp8 note: MiniMax H3 does not support FP8 DiT loading; ignoring the FP8 toggle")
 
-        compile_enabled = bool(enable_compile_optimizations)
-        if compile_enabled:
-            logger(
-                "  compile note: disabling torch compile for MiniMax H3 because Inductor can spike VRAM during graph compilation"
-            )
-            compile_enabled = False
+        if enable_compile_optimizations:
+            logger("  compile note: torch compile can increase peak VRAM during compilation")
+        if minimax_guidance_loss and not do_cache_text and not generate_training_args_only and not uncond_cache.is_file():
+            raise RuntimeError("MiniMax guidance loss requires a text cache run to create minimax_uncond.safetensors.")
 
         model_lines = [
             f"task = {toml_quote('t2va')}",
@@ -421,6 +423,8 @@ def run_steps_for_model(
             optimizer_args_raw = (optimizer_args or "").strip()
             if optimizer_args_raw:
                 optimizer_args_values = [value for value in shlex.split(optimizer_args_raw) if value.strip()]
+        elif optimizer_args.strip():
+            optimizer_args_values = shlex.split(optimizer_args)
 
         optimization_lines = [
             f"optimizer_type = {toml_quote(optimizer_arg)}",
@@ -435,6 +439,12 @@ def run_steps_for_model(
         ]
         if optimizer_args_values:
             optimization_lines.append(f"optimizer_args = {toml_string_list(optimizer_args_values)}")
+        if minimax_guidance_loss:
+            optimization_lines.extend([
+                "h3_guidance_loss_scale = 4.0",
+                "h3_guidance_loss_sigma_min = 0.15",
+                f"h3_guidance_loss_uncond_cache = {toml_quote(str(uncond_cache))}",
+            ])
 
         runtime_lines = [
             'mixed_precision = "bf16"',
@@ -445,7 +455,10 @@ def run_steps_for_model(
             f"max_data_loader_n_workers = {resolved_workers}",
             f"blocks_to_swap = {resolved_blocks_to_swap}",
             "block_swap_h2d_only = true",
-            f"compile = {'true' if compile_enabled else 'false'}",
+            f"block_swap_ring_size = {minimax_block_swap_ring_size}",
+            f"convrot_int8 = {'true' if minimax_convrot_int8 else 'false'}",
+            f"prune_adaln = {'true' if minimax_prune_adaln else 'false'}",
+            f"compile = {'true' if enable_compile_optimizations else 'false'}",
             f"cuda_allow_tf32 = {'true' if enable_cuda_allow_tf32 else 'false'}",
             f"cuda_cudnn_benchmark = {'true' if enable_cuda_cudnn_benchmark else 'false'}",
         ]
@@ -519,7 +532,7 @@ def run_steps_for_model(
                     raise RuntimeError(
                         f"MiniMax H3 training ran out of VRAM ({model_name}).\n"
                         "This is not a model-path problem. MiniMax H3 is using the configured crop/window and still exceeds GPU memory.\n"
-                        "Try lowering resolution, lowering network dim/alpha, or switching to a lighter model family for audio-heavy LoRA work.\n"
+                        "Try increasing blocks to swap (up to 48), setting the swap ring size to 1, enabling checkpoint CPU offload, or lowering resolution.\n"
                         f"Details: {exc}"
                     ) from exc
                 raise RuntimeError(
@@ -573,6 +586,11 @@ def run_job(
     cancel_requested: Callable[[], bool] | None = None,
     on_error: Callable[[str], None] | None = None,
     blocks_to_swap: int = 0,
+    minimax_guidance_loss: bool = False,
+    minimax_text_encoder_blocks_to_swap: int = 0,
+    minimax_block_swap_ring_size: int = 2,
+    minimax_convrot_int8: bool = False,
+    minimax_prune_adaln: bool = False,
     video_vae_path: Path | None = None,
     audio_vae_path: Path | None = None,
 ) -> int:
@@ -695,6 +713,11 @@ def run_job(
             output_name_override=output_name,
             output_dir_override=output_dir,
             blocks_to_swap=blocks_to_swap,
+            minimax_guidance_loss=minimax_guidance_loss,
+            minimax_text_encoder_blocks_to_swap=minimax_text_encoder_blocks_to_swap,
+            minimax_block_swap_ring_size=minimax_block_swap_ring_size,
+            minimax_convrot_int8=minimax_convrot_int8,
+            minimax_prune_adaln=minimax_prune_adaln,
             video_vae_path=video_vae_path,
             audio_vae_path=audio_vae_path,
             logger=logger,

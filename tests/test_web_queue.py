@@ -22,6 +22,47 @@ from src.web.train_queue import TrainQueue, _run_saved_job, prepare_job_folder
 
 
 class QueueActionTests(unittest.TestCase):
+    def test_minimax_options_persist_and_dispatch(self) -> None:
+        from unittest.mock import patch
+        from src import app_settings
+
+        spec = {
+            "name": "MiniRun", "datasets": ["Ada"], "model": "minimax-h3",
+            "minimax_guidance_loss": True, "minimax_text_encoder_blocks_to_swap": 50,
+            "minimax_block_swap_ring_size": 1, "minimax_convrot_int8": True, "minimax_prune_adaln": True,
+        }
+        self.queue.create_jobs([spec])
+        job = self.queue._read("MiniRun")
+        job["training_dir"] = str(self.jobs / "MiniRun")
+        for key in ("minimax_guidance_loss", "minimax_convrot_int8", "minimax_prune_adaln"):
+            self.assertEqual(job[key], "1")
+        self.assertEqual(job["minimax_text_encoder_blocks_to_swap"], "50")
+        self.assertEqual(job["minimax_block_swap_ring_size"], "1")
+        settings = {app_settings.MODEL_PATHS_KEY: json.dumps({
+            "minimax-h3": {"video_vae": "/models/video", "audio_vae": "/models/audio"}
+        })}
+        calls = []
+
+        def fake_run(runtime, *, minimax_guidance_loss, minimax_text_encoder_blocks_to_swap,
+                     minimax_block_swap_ring_size, minimax_convrot_int8, minimax_prune_adaln):
+            calls.append((minimax_guidance_loss, minimax_text_encoder_blocks_to_swap,
+                          minimax_block_swap_ring_size, minimax_convrot_int8, minimax_prune_adaln))
+            return 0
+
+        with patch("src.app_settings.load_settings", return_value=settings), patch(
+            "src.runtime_config.runtime_config_for_model", return_value=self.merge_runtime()
+        ), patch("src.train_dispatch.run_job_for_model", return_value=fake_run):
+            _run_saved_job(job, lambda _: None, lambda: False)
+            for key in list(job):
+                if key.startswith("minimax_"):
+                    job.pop(key)
+            _run_saved_job(job, lambda _: None, lambda: False)
+        self.assertEqual(calls, [(True, 50, 1, True, True), (False, 0, 2, False, False)])
+        self.queue.edit_job("MiniRun", {**spec, "minimax_guidance_loss": False})
+        self.assertEqual(self.queue._read("MiniRun")["minimax_guidance_loss"], "0")
+        with self.assertRaisesRegex(DatasetError, "between 0 and 50"):
+            self.queue.edit_job("MiniRun", {**spec, "minimax_text_encoder_blocks_to_swap": 51})
+
     def test_krea2_normalization_persistence_and_dispatch(self) -> None:
         from unittest.mock import patch
 
